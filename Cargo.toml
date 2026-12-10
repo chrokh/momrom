@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/momrom-core", "crates/momrom-cli"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+repository = "https://github.com/chrokh/momrom"
+
+[workspace.dependencies]
+momrom-core = { path = "crates/momrom-core", version = "0.0.0" }
+clap = { version = "4", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

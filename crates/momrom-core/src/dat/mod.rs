@@ -1,0 +1,500 @@
+//! Parsing and validation of No-Intro Parent/Clone XML DATs.
+//!
+//! Only No-Intro P/C XML is accepted. A DAT without parent/clone information
+//! is rejected with a message telling the user exactly which file to download.
+//! DATs are never bundled or downloaded by momrom.
+//!
+//! Grouping comes from the DAT alone: a [`Group`] is a parent and its clones.
+
+mod parse;
+mod system;
+mod tags;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub use system::System;
+pub use tags::{ExcludableType, NameTags, Revision, UnknownType};
+
+/// Where users download No-Intro DATs. momrom only ever *tells* the user
+/// about this page; it never fetches anything from it.
+pub const NO_INTRO_DOWNLOAD_URL: &str = "https://datomatic.no-intro.org/index.php?page=download";
+
+/// A parsed and validated No-Intro Parent/Clone DAT.
+#[derive(Debug, Clone)]
+pub struct Dat {
+    pub system: System,
+    /// The `<name>` from the DAT header, as written.
+    pub header_name: String,
+    /// The `<version>` from the DAT header, if any.
+    pub version: Option<String>,
+    /// The file the DAT was read from, if it was read from a file.
+    pub source: Option<PathBuf>,
+    pub games: Vec<Game>,
+    /// Parent/clone groups. Every game is in exactly one group.
+    pub groups: Vec<Group>,
+    /// Problems that did not stop parsing.
+    pub warnings: Vec<DatWarning>,
+}
+
+/// Index of a game in [`Dat::games`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GameId(pub usize);
+
+/// One `<game>` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Game {
+    pub name: String,
+    /// The No-Intro `id` attribute, if present.
+    pub id: Option<String>,
+    /// The game's parent, or `None` if the game is a parent itself.
+    pub parent: Option<GameId>,
+    /// `isbios="yes"`, or a name starting with `[BIOS]`.
+    pub is_bios: bool,
+    /// The `<category>` element, if present (e.g. `Games`, `Demos`).
+    pub category: Option<String>,
+    pub tags: NameTags,
+    pub roms: Vec<Rom>,
+}
+
+impl Game {
+    /// Whether any ROM in the game, or the game name, is marked as a bad dump.
+    pub fn is_bad_dump(&self) -> bool {
+        self.tags.bad_dump || self.roms.iter().any(|r| r.status == DumpStatus::BadDump)
+    }
+}
+
+/// One `<rom>` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rom {
+    pub name: String,
+    pub size: u64,
+    pub crc32: Option<u32>,
+    pub sha1: Option<[u8; 20]>,
+    pub status: DumpStatus,
+}
+
+/// The `status` attribute of a `<rom>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DumpStatus {
+    /// No status given.
+    #[default]
+    Good,
+    /// `status="verified"`.
+    Verified,
+    /// `status="baddump"`.
+    BadDump,
+    /// `status="nodump"`: no dump exists, so there is nothing to match.
+    NoDump,
+}
+
+/// A parent and its clones: the unit 1G1R picks one version from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub parent: GameId,
+    /// All games in the group, parent first, then clones in DAT order.
+    pub members: Vec<GameId>,
+}
+
+/// A problem in a DAT that does not stop parsing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DatWarning {
+    /// Clones whose parent is not in the DAT. They are grouped together
+    /// (the first one acts as the parent), since they share a parent.
+    #[error("parent `{reference}` is missing from the DAT; grouping its {} clone(s) without it: {}", games.len(), games.join(", "))]
+    MissingParent {
+        reference: String,
+        games: Vec<String>,
+    },
+    #[error("`{game}` is part of a parent/clone cycle; treating it as its own parent")]
+    ParentCycle { game: String },
+}
+
+/// Why a DAT could not be used.
+#[derive(Debug, thiserror::Error)]
+pub enum DatError {
+    #[error("could not read {}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{}: {source}", path.display())]
+    InFile {
+        path: PathBuf,
+        #[source]
+        source: Box<DatError>,
+    },
+    #[error("not a valid XML DAT: {0}")]
+    Xml(String),
+    #[error(
+        "not a Logiqx XML DAT (no <datafile> with a <header>). Download the \"P/C XML\" DAT from No-Intro: {NO_INTRO_DOWNLOAD_URL}"
+    )]
+    NotLogiqx,
+    #[error(
+        "not a No-Intro DAT. momrom only supports No-Intro \"P/C XML\" DATs: {NO_INTRO_DOWNLOAD_URL}"
+    )]
+    NotNoIntro,
+    #[error(
+        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color and Game Boy Advance"
+    )]
+    UnsupportedSystem { name: String },
+    #[error(
+        "this {system} DAT has no parent/clone information. Download the \"P/C XML\" variant from No-Intro instead: {NO_INTRO_DOWNLOAD_URL}"
+    )]
+    NotParentClone { system: System },
+    #[error(
+        "this is the headered {system} DAT. momrom needs the headerless one, because it skips copier headers when it checks your files. Download the headerless \"P/C XML\" DAT from No-Intro: {NO_INTRO_DOWNLOAD_URL}"
+    )]
+    Headered { system: System },
+    #[error("the DAT contains no games")]
+    Empty,
+    #[error("invalid <rom> in `{game}`: {reason}")]
+    InvalidRom { game: String, reason: String },
+    #[error("found more than one DAT for {system}: {} and {}", first.display(), second.display())]
+    DuplicateSystem {
+        system: System,
+        first: PathBuf,
+        second: PathBuf,
+    },
+    #[error("no usable DAT files found in {}. Download the \"P/C XML\" DATs you need from No-Intro: {NO_INTRO_DOWNLOAD_URL}", dir.display())]
+    NoDatsFound { dir: PathBuf },
+}
+
+impl Dat {
+    /// Parse and validate a DAT from XML text.
+    pub fn parse_str(xml: &str) -> Result<Dat, DatError> {
+        let raw = parse::parse_xml(xml)?;
+        build(raw)
+    }
+
+    /// Parse and validate a DAT file.
+    pub fn from_path(path: &Path) -> Result<Dat, DatError> {
+        let text = fs::read_to_string(path).map_err(|source| DatError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let mut dat = Dat::parse_str(&text).map_err(|e| DatError::InFile {
+            path: path.to_path_buf(),
+            source: Box::new(e),
+        })?;
+        dat.source = Some(path.to_path_buf());
+        Ok(dat)
+    }
+
+    /// The group that contains `game`.
+    pub fn group_of(&self, game: GameId) -> Option<&Group> {
+        self.groups.iter().find(|g| g.members.contains(&game))
+    }
+
+    pub fn game(&self, id: GameId) -> &Game {
+        &self.games[id.0]
+    }
+}
+
+/// Every region name used in the given DATs, e.g. `Europe`, `Japan`, `USA`.
+pub fn regions_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
+    dats.iter()
+        .flat_map(|d| &d.games)
+        .flat_map(|g| &g.tags.regions)
+        .cloned()
+        .collect()
+}
+
+/// Error when a `--regions` entry is not used in any loaded DAT.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown region `{given}`. Regions in your DATs: {}", known.join(", "))]
+pub struct UnknownRegion {
+    pub given: String,
+    pub known: Vec<String>,
+}
+
+/// Check user-given regions against the regions in the DATs, ignoring case,
+/// and return them spelled as the DATs spell them (`usa` -> `USA`).
+pub fn resolve_regions(given: &[String], dats: &[Dat]) -> Result<Vec<String>, UnknownRegion> {
+    let known = regions_in(dats);
+    given
+        .iter()
+        .map(|g| {
+            known
+                .iter()
+                .find(|k| k.eq_ignore_ascii_case(g.trim()))
+                .cloned()
+                .ok_or_else(|| UnknownRegion {
+                    given: g.clone(),
+                    known: known.iter().cloned().collect(),
+                })
+        })
+        .collect()
+}
+
+/// The result of [`load`].
+#[derive(Debug)]
+pub struct Loaded {
+    /// Valid DATs, sorted by system.
+    pub dats: Vec<Dat>,
+    /// Files in a folder that were skipped because they are not for momrom:
+    /// not valid XML, not a Logiqx XML DAT, not from No-Intro, or for a
+    /// system that is not supported yet.
+    pub skipped: Vec<Skipped>,
+}
+
+/// A DAT file in a folder that was skipped, and why.
+#[derive(Debug)]
+pub struct Skipped {
+    pub path: PathBuf,
+    pub reason: DatError,
+}
+
+impl Skipped {
+    /// A short reason for listings, e.g. `not a No-Intro DAT`.
+    /// The full explanation is in [`Skipped::reason`].
+    pub fn short_reason(&self) -> String {
+        match &self.reason {
+            DatError::UnsupportedSystem { name } => format!("system not supported yet: {name}"),
+            DatError::NotNoIntro => "not a No-Intro DAT".to_string(),
+            DatError::NotLogiqx => "not an XML DAT".to_string(),
+            DatError::Xml(_) => "could not be read as XML".to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+/// Load one DAT file, or every `.dat`/`.xml` file in a folder (not recursive).
+///
+/// A single file must be a valid DAT for a supported system. In a folder,
+/// files that are not for momrom (see [`Loaded::skipped`]) are skipped, but a
+/// DAT for a supported system must be valid, for example a P/C DAT and not a
+/// standard one. At most one DAT per system is allowed.
+pub fn load(path: &Path) -> Result<Loaded, DatError> {
+    let meta = fs::metadata(path).map_err(|source| DatError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if meta.is_file() {
+        return Ok(Loaded {
+            dats: vec![Dat::from_path(path)?],
+            skipped: Vec::new(),
+        });
+    }
+
+    let entries = fs::read_dir(path).map_err(|source| DatError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| DatError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let p = entry.path();
+        let is_dat = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("dat") || e.eq_ignore_ascii_case("xml"));
+        if is_dat && p.is_file() {
+            files.push(p);
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        return Err(DatError::NoDatsFound {
+            dir: path.to_path_buf(),
+        });
+    }
+
+    let mut by_system: BTreeMap<System, Dat> = BTreeMap::new();
+    let mut skipped = Vec::new();
+    for file in files {
+        let dat = match Dat::from_path(&file) {
+            Ok(dat) => dat,
+            Err(DatError::InFile { source, .. }) if is_not_for_momrom(&source) => {
+                skipped.push(Skipped {
+                    path: file,
+                    reason: *source,
+                });
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        if let Some(existing) = by_system.get(&dat.system) {
+            return Err(DatError::DuplicateSystem {
+                system: dat.system,
+                first: existing.source.clone().unwrap_or_default(),
+                second: file,
+            });
+        }
+        by_system.insert(dat.system, dat);
+    }
+    if by_system.is_empty() {
+        return Err(DatError::NoDatsFound {
+            dir: path.to_path_buf(),
+        });
+    }
+    Ok(Loaded {
+        dats: by_system.into_values().collect(),
+        skipped,
+    })
+}
+
+/// Errors that mean "this file is simply not something momrom uses", as
+/// opposed to "this is the right kind of DAT but something is wrong with it".
+fn is_not_for_momrom(e: &DatError) -> bool {
+    matches!(
+        e,
+        DatError::Xml(_)
+            | DatError::NotLogiqx
+            | DatError::NotNoIntro
+            | DatError::UnsupportedSystem { .. }
+    )
+}
+
+/// Validate a raw parsed DAT and resolve parent/clone groups.
+fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
+    let is_no_intro = [&raw.homepage, &raw.url]
+        .into_iter()
+        .flatten()
+        .any(|s| s.to_ascii_lowercase().contains("no-intro"));
+    if !is_no_intro {
+        return Err(DatError::NotNoIntro);
+    }
+
+    let system =
+        System::from_header_name(&raw.name).ok_or_else(|| DatError::UnsupportedSystem {
+            name: raw.name.clone(),
+        })?;
+
+    if raw.name.contains("(Headered)") {
+        return Err(DatError::Headered { system });
+    }
+    if raw.games.is_empty() {
+        return Err(DatError::Empty);
+    }
+    if !raw
+        .games
+        .iter()
+        .any(|g| g.cloneofid.is_some() || g.cloneof.is_some())
+    {
+        return Err(DatError::NotParentClone { system });
+    }
+
+    let by_id: BTreeMap<&str, usize> = raw
+        .games
+        .iter()
+        .enumerate()
+        .filter_map(|(i, g)| g.id.as_deref().map(|id| (id, i)))
+        .collect();
+    let by_name: BTreeMap<&str, usize> = raw
+        .games
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.name.as_str(), i))
+        .collect();
+
+    let mut warnings = Vec::new();
+
+    // Direct parent of each game. Clones whose parent is missing are grouped
+    // by the missing reference: the first such clone stands in as parent.
+    let mut direct: Vec<Option<usize>> = Vec::with_capacity(raw.games.len());
+    let mut missing: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, g) in raw.games.iter().enumerate() {
+        let reference = g.cloneofid.as_deref().or(g.cloneof.as_deref());
+        let parent = match reference {
+            None => None,
+            Some(r) => {
+                let found = if g.cloneofid.is_some() {
+                    by_id.get(r)
+                } else {
+                    by_name.get(r)
+                };
+                match found {
+                    Some(&p) if p != i => Some(p),
+                    Some(_) => None,
+                    None => {
+                        let orphans = missing.entry(r).or_default();
+                        let stand_in = orphans.first().copied();
+                        orphans.push(i);
+                        stand_in
+                    }
+                }
+            }
+        };
+        direct.push(parent);
+    }
+    for (reference, orphans) in &missing {
+        warnings.push(DatWarning::MissingParent {
+            reference: reference.to_string(),
+            games: orphans.iter().map(|&i| raw.games[i].name.clone()).collect(),
+        });
+    }
+
+    // Follow chains to the root parent, guarding against cycles.
+    let mut root: Vec<usize> = Vec::with_capacity(raw.games.len());
+    for (i, g) in raw.games.iter().enumerate() {
+        let mut current = i;
+        let mut steps = 0;
+        let mut cyclic = false;
+        while let Some(p) = direct[current] {
+            current = p;
+            steps += 1;
+            if steps > raw.games.len() {
+                cyclic = true;
+                break;
+            }
+        }
+        if cyclic {
+            warnings.push(DatWarning::ParentCycle {
+                game: g.name.clone(),
+            });
+            root.push(i);
+        } else {
+            root.push(current);
+        }
+    }
+
+    let mut games = Vec::with_capacity(raw.games.len());
+    for (i, g) in raw.games.into_iter().enumerate() {
+        let tags = NameTags::parse(&g.name);
+        let is_bios = g.isbios || tags.bios_prefix;
+        let parent = (root[i] != i).then_some(GameId(root[i]));
+        games.push(Game {
+            name: g.name,
+            id: g.id,
+            parent,
+            is_bios,
+            category: g.category,
+            tags,
+            roms: g.roms,
+        });
+    }
+
+    let mut group_index: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut groups: Vec<Group> = Vec::new();
+    for (i, &r) in root.iter().enumerate() {
+        let gi = *group_index.entry(r).or_insert_with(|| {
+            groups.push(Group {
+                parent: GameId(r),
+                members: vec![GameId(r)],
+            });
+            groups.len() - 1
+        });
+        if i != r {
+            groups[gi].members.push(GameId(i));
+        }
+    }
+
+    Ok(Dat {
+        system,
+        header_name: raw.name,
+        version: raw.version,
+        source: None,
+        games,
+        groups,
+        warnings,
+    })
+}
+
+#[cfg(test)]
+mod tests;
