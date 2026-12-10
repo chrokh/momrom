@@ -618,9 +618,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
     assert_eq!(lines[3], "snes,Game (USA) (Beta),left out,beta,,beta.sfc");
     assert!(
-        lines[4].starts_with(
-            "snes,Two Parts (USA),copied,variant not found: Two Parts (USA) (Part 2).bin,"
-        ),
+        lines[4].starts_with("snes,Two Parts (USA),copied,variant missing,"),
         "{}",
         lines[4]
     );
@@ -640,14 +638,11 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
                 crc(&beta)
             ),
             format!(
-                r#"copy of usa.sfc,4096,{},extra copy,snes,"Game (Japan, USA)",usa.sfc was used,"#,
+                r#"copy of usa.sfc,4096,{},extra copy,snes,"Game (Japan, USA)",other file used,"#,
                 crc(&usa)
             ),
             // This scan reads every file (no fast path), so it has a CRC32.
-            format!(
-                "notes.txt,5,{},not recognized,,,matches nothing in the DATs,",
-                crc(b"hello")
-            ),
+            format!("notes.txt,5,{},not recognized,,,no match,", crc(b"hello")),
             format!(
                 "part1.bin,2048,{},copied,snes,Two Parts (USA),,{}",
                 crc(&part1),
@@ -922,7 +917,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     assert_eq!(
         lines[1],
         format!(
-            "snes,Game (USA) (Rev 1),green,\"same rank as Game (USA, Europe) (Rev 1), picked by DAT order\",{},game rev1.sfc",
+            "snes,Game (USA) (Rev 1),green,tie broken by DAT order,{},game rev1.sfc",
             csv_path(&["snes", "Game (USA) (Rev 1).sfc"])
         )
     );
@@ -931,9 +926,9 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
     assert!(
         files.contains("game.sfc,4096,")
-            && files.contains(",not chosen,snes,Game (USA),Game (USA) (Rev 1) was chosen,")
+            && files.contains(",not chosen,snes,Game (USA),lower rank,")
             && files.contains(
-                ",not chosen,snes,\"Game (USA, Europe) (Rev 1)\",\"Game (USA) (Rev 1) was chosen (same rank, picked by DAT order)\","
+                ",not chosen,snes,\"Game (USA, Europe) (Rev 1)\",tie broken by DAT order,"
             ),
         "{files}"
     );

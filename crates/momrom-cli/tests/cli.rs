@@ -421,9 +421,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     assert!(run.stdout.contains("🟡 1"), "{}", run.stdout);
     let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     assert!(
-        games.contains(
-            "snes,Space Game (USA),yellow,better version not found: Space Game (Europe),"
-        ),
+        games.contains("snes,Space Game (USA),yellow,better version missing,"),
         "{games}"
     );
 

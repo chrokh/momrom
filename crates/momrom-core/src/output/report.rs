@@ -14,6 +14,27 @@ use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{ScanReport, Source};
 use crate::select::{Exclusion, GroupChoice};
 
+// The reasons in the reports are fixed strings, so they are easy to filter
+// and count. Names of games and files are never part of a reason; the
+// other columns carry them. (Errors from the system, such as a failed copy
+// or a file that could not be read, are shown as they are.)
+
+/// 1g1r, yellow: an allowed version that ranks higher was not found.
+pub const BETTER_MISSING: &str = "better version missing";
+/// 1g1r: a found version ranked the same as the chosen one, so the DAT
+/// order (parent first) decided.
+pub const TIE: &str = "tie broken by DAT order";
+/// 1g1r: a found version that ranked lower than the chosen one.
+pub const LOWER_RANK: &str = "lower rank";
+/// clean: copied, but some variants of the game were not found.
+pub const VARIANT_MISSING: &str = "variant missing";
+/// An extra copy of a ROM; another file was copied.
+pub const OTHER_FILE_USED: &str = "other file used";
+/// Read, but matches nothing in the DATs.
+pub const NO_MATCH: &str = "no match";
+/// Not read: no ROM in the DATs has this size.
+pub const NOT_READ_SIZE: &str = "not read: size matches nothing";
+
 /// The report on every DAT entry, in the root of the output folder.
 pub const GAMES_REPORT: &str = "momrom-games.csv";
 
@@ -207,46 +228,30 @@ pub fn write_reports(
     for c in choices.unwrap_or_default() {
         let dat = &dats[c.dat];
         let name = |g: GameId| dat.game(g).name.clone();
-        let names = |list: &mut dyn Iterator<Item = String>| list.collect::<Vec<_>>().join(" | ");
         let outcome = c.chosen.and_then(|g| by_game.get(&(c.dat, g)));
-        let (status, reason) = match c.light {
-            TrafficLight::Green => ("green", String::new()),
-            TrafficLight::Yellow => (
-                "yellow",
-                format!(
-                    "better version not found: {}",
-                    names(&mut c.better.iter().map(|&g| name(g)))
-                ),
-            ),
-            TrafficLight::Orange => (
-                "orange",
-                format!(
-                    "only left out versions found: {}",
-                    names(
-                        &mut c
-                            .left_out
-                            .iter()
-                            .map(|(g, e)| { format!("{} ({})", name(*g), exclusion_reason(e)) })
-                    )
-                ),
-            ),
-            TrafficLight::Red => ("red", String::new()),
-        };
-        // Note versions that ranked the same, so it shows how often the
-        // DAT order had to decide.
-        let reason = if c.tied.is_empty() {
-            reason
-        } else {
-            let tie = format!(
-                "same rank as {}, picked by DAT order",
-                names(&mut c.tied.iter().map(|&g| name(g)))
-            );
-            if reason.is_empty() {
-                tie
-            } else {
-                format!("{reason}; {tie}")
+        let mut reasons: Vec<&str> = Vec::new();
+        let status = match c.light {
+            TrafficLight::Green => "green",
+            TrafficLight::Yellow => {
+                reasons.push(BETTER_MISSING);
+                "yellow"
             }
+            TrafficLight::Orange => {
+                for (_, e) in &c.left_out {
+                    let r = exclusion_reason(e);
+                    if !reasons.contains(&r) {
+                        reasons.push(r);
+                    }
+                }
+                "orange"
+            }
+            TrafficLight::Red => "red",
         };
+        // Lets the user count how often the DAT order had to decide.
+        if !c.tied.is_empty() {
+            reasons.push(TIE);
+        }
+        let reason = reasons.join(" | ");
         // A copy that failed overrides the light.
         let (status, reason) = match outcome.map(|o| &o.status) {
             Some(Status::Failed(e)) => ("failed", e.clone()),
@@ -279,20 +284,9 @@ pub fn write_reports(
         let dat = &dats[o.dat];
         let (status, reason) = match &o.status {
             Status::Copied if o.missing_variants.is_empty() => ("copied", String::new()),
-            Status::Copied => {
-                let roms = &dat.game(o.game).roms;
-                let names: Vec<_> = o
-                    .missing_variants
-                    .iter()
-                    .map(|&r| roms[r].name.as_str())
-                    .collect();
-                (
-                    "copied",
-                    format!("variant not found: {}", names.join(" | ")),
-                )
-            }
+            Status::Copied => ("copied", VARIANT_MISSING.to_string()),
             Status::LeftOut(e) => ("left out", exclusion_reason(e).to_string()),
-            Status::NotChosen(g) => ("not chosen", format!("{} was chosen", dat.game(*g).name)),
+            Status::NotChosen(_) => ("not chosen", LOWER_RANK.to_string()),
             Status::Failed(e) => ("failed", e.clone()),
             Status::Missing => ("missing", String::new()),
         };
@@ -309,7 +303,7 @@ pub fn write_reports(
     }
     csv.finish()?;
 
-    let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, choices, &source)
+    let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, choices)
         .into_iter()
         .map(|r| FileRow {
             file: source(&scan.files[r.file.0].source),
@@ -317,11 +311,7 @@ pub fn write_reports(
         })
         .collect();
     for u in &matched.unknown {
-        let reason = if u.read {
-            "matches nothing in the DATs"
-        } else {
-            "not read: no ROM in the DATs has this size"
-        };
+        let reason = if u.read { NO_MATCH } else { NOT_READ_SIZE };
         rows.push(FileRow {
             file: source(&u.source),
             size: u.size.to_string(),
@@ -397,7 +387,6 @@ fn file_rows(
     matched: &MatchReport,
     outcomes: &[Outcome],
     choices: Option<&[GroupChoice]>,
-    source: &dyn Fn(&Source) -> String,
 ) -> Vec<MatchedRow> {
     let tied: BTreeSet<(usize, GameId)> = choices
         .unwrap_or_default()
@@ -430,19 +419,16 @@ fn file_rows(
             .map(|o| o.files.iter().copied().zip(&o.dests).collect())
             .unwrap_or_default();
         for r in &g.roms {
-            let chosen = &scan.files[r.chosen.file.0];
             let (part, reason) = match game_status {
                 Some(Status::LeftOut(e)) => (Part::LeftOut, exclusion_reason(e).to_string()),
-                Some(Status::NotChosen(c)) => (
+                Some(Status::NotChosen(_)) => (
                     Part::NotChosen,
                     if tied.contains(&(g.dat, g.game)) {
-                        format!(
-                            "{} was chosen (same rank, picked by DAT order)",
-                            dats[g.dat].game(*c).name
-                        )
+                        TIE
                     } else {
-                        format!("{} was chosen", dats[g.dat].game(*c).name)
-                    },
+                        LOWER_RANK
+                    }
+                    .to_string(),
                 ),
                 Some(Status::Failed(e)) => (Part::Failed, e.clone()),
                 _ => (Part::Copied, String::new()),
@@ -461,7 +447,7 @@ fn file_rows(
                     part: Part::Extra,
                     dat: g.dat,
                     game: g.game,
-                    reason: format!("{} was used", source(&chosen.source)),
+                    reason: OTHER_FILE_USED.to_string(),
                     output: None,
                 });
             }
