@@ -31,6 +31,11 @@ pub enum HeaderKind {
     Ines,
     /// SNES copier header: 512 bytes, detected when size % 1024 == 512.
     SnesCopier,
+    /// Mega Drive `.smd` (Super Magic Drive): a 512-byte header with
+    /// `0xAA 0xBB` at offset 8, then the ROM interleaved in 16 KiB blocks.
+    /// Its hashes are those of the header skipped *and* the blocks
+    /// de-interleaved, which is what the DAT lists.
+    Smd,
 }
 
 impl HeaderKind {
@@ -38,7 +43,7 @@ impl HeaderKind {
     pub fn size(self) -> usize {
         match self {
             HeaderKind::Ines => 16,
-            HeaderKind::SnesCopier => 512,
+            HeaderKind::SnesCopier | HeaderKind::Smd => 512,
         }
     }
 }
@@ -46,8 +51,7 @@ impl HeaderKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Hashed {
     pub hashes: Hashes,
-    pub headerless: Option<super::Headerless>,
-    pub looks_like_smd: bool,
+    pub headerless: Vec<super::Headerless>,
 }
 
 #[derive(Default)]
@@ -73,6 +77,41 @@ impl Hasher {
     }
 }
 
+/// Hashes `.smd` data as the plain ROM it holds: in each 16 KiB block, the
+/// first half holds the odd bytes and the second half the even bytes.
+#[derive(Default)]
+struct SmdHasher {
+    block: Vec<u8>,
+    inner: Hasher,
+}
+
+const SMD_BLOCK: usize = 16 * 1024;
+
+impl SmdHasher {
+    fn update(&mut self, mut data: &[u8]) {
+        while !data.is_empty() {
+            let take = (SMD_BLOCK - self.block.len()).min(data.len());
+            self.block.extend_from_slice(&data[..take]);
+            data = &data[take..];
+            if self.block.len() == SMD_BLOCK {
+                let mut plain = [0u8; SMD_BLOCK];
+                let (odd, even) = self.block.split_at(SMD_BLOCK / 2);
+                for i in 0..SMD_BLOCK / 2 {
+                    plain[2 * i] = even[i];
+                    plain[2 * i + 1] = odd[i];
+                }
+                self.inner.update(&plain);
+                self.block.clear();
+            }
+        }
+    }
+
+    /// `None` if the data did not end on a whole block.
+    fn finish(self) -> Option<Hashes> {
+        self.block.is_empty().then(|| self.inner.finish())
+    }
+}
+
 /// Read until `buf` is full or the stream ends. Returns the bytes read.
 fn read_up_to(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
     let mut n = 0;
@@ -90,6 +129,10 @@ fn read_up_to(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
 /// Hash everything `r` yields. `expected_size` is the size the file system
 /// or archive reports; it is used to detect SNES copier headers and `.smd`
 /// files before the whole stream has been read.
+///
+/// A file can get more than one headerless hash: an SNES copier header and
+/// an `.smd` header both take 512 bytes and can carry the same marker, so
+/// when both fit, both are computed and the DATs decide.
 pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Hashed> {
     let mut head = [0u8; 512];
     let n = read_up_to(r, &mut head)?;
@@ -104,11 +147,9 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
     };
     // Interleaved Mega Drive: a 512-byte header with 0xAA 0xBB at offset 8,
     // followed by 16 KiB blocks.
-    let looks_like_smd = n >= 10
-        && head[8] == 0xAA
-        && head[9] == 0xBB
-        && expected_size > 512
-        && expected_size % 16384 == 512;
+    let looks_like_smd =
+        n == 512 && head[8] == 0xAA && head[9] == 0xBB && expected_size % SMD_BLOCK as u64 == 512;
+    let mut smd = looks_like_smd.then(SmdHasher::default);
 
     let mut full = Hasher::default();
     let mut without = header.map(|_| Hasher::default());
@@ -129,22 +170,30 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
         if let Some(h) = &mut without {
             h.update(&buf[..k]);
         }
+        if let Some(h) = &mut smd {
+            h.update(&buf[..k]);
+        }
     }
 
     let hashes = full.finish();
-    let headerless = match (header, without) {
+    let mut headerless = Vec::new();
+    match (header, without) {
         // The SNES rule relies on the reported size. Ignore it if the
         // stream turned out to be a different length.
-        (Some(HeaderKind::SnesCopier), _) if hashes.size != expected_size => None,
-        (Some(kind), Some(h)) => Some(super::Headerless {
+        (Some(HeaderKind::SnesCopier), _) if hashes.size != expected_size => {}
+        (Some(kind), Some(h)) => headerless.push(super::Headerless {
             header: kind,
             hashes: h.finish(),
         }),
-        _ => None,
-    };
-    Ok(Hashed {
-        hashes,
-        headerless,
-        looks_like_smd: looks_like_smd && hashes.size == expected_size,
-    })
+        _ => {}
+    }
+    if let Some(h) = smd.and_then(SmdHasher::finish)
+        && hashes.size == expected_size
+    {
+        headerless.push(super::Headerless {
+            header: HeaderKind::Smd,
+            hashes: h,
+        });
+    }
+    Ok(Hashed { hashes, headerless })
 }

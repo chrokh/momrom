@@ -227,9 +227,7 @@ pub fn write_reports(
         })
         .collect();
     for u in &matched.unknown {
-        let reason = if u.looks_like_smd {
-            "looks like an interleaved Mega Drive .smd, which is not supported yet"
-        } else if u.read {
+        let reason = if u.read {
             "matches nothing in the DATs"
         } else {
             "not read: no ROM in the DATs has this size"

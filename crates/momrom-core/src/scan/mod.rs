@@ -5,9 +5,8 @@
 //! - CRC32 and SHA1 are computed in a single read.
 //! - Known copier headers (SNES 512 bytes, NES iNES 16 bytes) are detected,
 //!   and the file is hashed both with and without the header, so matching can
-//!   use either. The file itself is never changed.
-//! - Files that look like interleaved Mega Drive `.smd` are flagged so the
-//!   user gets a hint (issue #2).
+//!   use either. Interleaved Mega Drive `.smd` files are also hashed as the
+//!   plain ROM they hold. The file itself is never changed.
 //!
 //! - Files on disk are read in parallel.
 //! - Optionally, a [`ScanOptions::candidate`] test skips files that cannot
@@ -45,11 +44,10 @@ pub struct ScannedFile {
     pub source: Source,
     /// Hashes of the whole file.
     pub hashes: Hashes,
-    /// Hashes without a detected copier header, if the file seems to have one.
-    pub headerless: Option<Headerless>,
-    /// The file looks like an interleaved Mega Drive `.smd`, which momrom
-    /// does not support yet (issue #2).
-    pub looks_like_smd: bool,
+    /// Hashes without a detected copier header (and, for `.smd`, with the
+    /// data de-interleaved), one per header the file seems to have. Usually
+    /// none or one.
+    pub headerless: Vec<Headerless>,
 }
 
 /// A file that was found but not read, because the
@@ -204,7 +202,7 @@ pub struct ScanReport {
 
 /// Decides from a file's size, and the CRC32 stored in an archive if there
 /// is one, whether the file could match anything and is worth reading.
-/// See [`possible_rom_sizes`] and [`might_be_smd`] for what to allow.
+/// See [`possible_rom_sizes`] for what to allow.
 pub type Candidate<'a> = &'a (dyn Fn(u64, Option<u32>) -> bool + Sync);
 
 /// How to scan.
@@ -228,18 +226,13 @@ impl Default for ScanOptions<'_> {
 }
 
 /// The sizes a file of `size` bytes could have once a copier header is
-/// skipped, including `size` itself. A [`Candidate`] test must accept a
+/// skipped, including `size` itself. (An `.smd` header is 512 bytes, like
+/// the SNES one, so `.smd` files are covered.) A [`Candidate`] test must accept a
 /// file whose size is not in the DAT if one of these sizes is.
 pub fn possible_rom_sizes(size: u64) -> impl Iterator<Item = u64> {
     let snes = (size > 512 && size % 1024 == 512).then(|| size - 512);
     let ines = (size >= 16).then(|| size - 16);
     std::iter::once(size).chain(snes).chain(ines)
-}
-
-/// Whether a file of this size could be an interleaved Mega Drive `.smd`.
-/// A [`Candidate`] test should accept such files, so the user gets a hint.
-pub fn might_be_smd(size: u64) -> bool {
-    size > 512 && size % 16384 == 512
 }
 
 /// Errors that stop the scan before it starts.
@@ -580,7 +573,6 @@ impl Collected<'_> {
                         source,
                         hashes: h.hashes,
                         headerless: h.headerless.clone(),
-                        looks_like_smd: h.looks_like_smd,
                     });
                 }
                 _ => self.unread.push(UnreadFile {
@@ -643,7 +635,6 @@ impl Collected<'_> {
             source,
             hashes: h.hashes,
             headerless: h.headerless,
-            looks_like_smd: h.looks_like_smd,
         });
     }
 

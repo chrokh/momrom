@@ -26,7 +26,7 @@ use super::Headerless;
 use super::hash::{Hashed, Hashes, HeaderKind};
 
 /// Bumped whenever the file format or the meaning of the hashes changes.
-const MAGIC: &[u8] = b"momrom checksum cache v1\n";
+const MAGIC: &[u8] = b"momrom checksum cache v2\n";
 
 /// Checksums of files that were read in earlier runs.
 #[derive(Debug, Default)]
@@ -231,17 +231,15 @@ impl Cache {
                     Some(h) => {
                         w.push(1);
                         put_hashes(&mut w, &h.hashes);
-                        match &h.headerless {
-                            None => w.push(0),
-                            Some(hl) => {
-                                w.push(match hl.header {
-                                    HeaderKind::Ines => 1,
-                                    HeaderKind::SnesCopier => 2,
-                                });
-                                put_hashes(&mut w, &hl.hashes);
-                            }
+                        w.push(h.headerless.len() as u8);
+                        for hl in &h.headerless {
+                            w.push(match hl.header {
+                                HeaderKind::Ines => 1,
+                                HeaderKind::SnesCopier => 2,
+                                HeaderKind::Smd => 3,
+                            });
+                            put_hashes(&mut w, &hl.hashes);
                         }
-                        w.push(u8::from(h.looks_like_smd));
                     }
                 }
             }
@@ -342,23 +340,19 @@ fn decode(data: &[u8]) -> Option<Cache> {
                 0 => None,
                 _ => {
                     let hashes = r.hashes()?;
-                    let headerless = match r.u8()? {
-                        0 => None,
-                        kind => Some(Headerless {
-                            header: match kind {
+                    let mut headerless = Vec::new();
+                    for _ in 0..r.u8()? {
+                        headerless.push(Headerless {
+                            header: match r.u8()? {
                                 1 => HeaderKind::Ines,
                                 2 => HeaderKind::SnesCopier,
+                                3 => HeaderKind::Smd,
                                 _ => return None,
                             },
                             hashes: r.hashes()?,
-                        }),
-                    };
-                    let looks_like_smd = r.u8()? == 1;
-                    Some(Hashed {
-                        hashes,
-                        headerless,
-                        looks_like_smd,
-                    })
+                        });
+                    }
+                    Some(Hashed { hashes, headerless })
                 }
             };
             entries.push(CachedEntry {

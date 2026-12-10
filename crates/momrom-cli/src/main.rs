@@ -407,22 +407,13 @@ fn print_matches(
         if verbose {
             let mut names: Vec<_> = unknown
                 .iter()
-                .map(|u| (shown_source(input, &u.source), u.looks_like_smd))
+                .map(|u| shown_source(input, &u.source))
                 .collect();
             names.sort();
-            for (name, smd) in names {
-                let note = if smd { "  (.smd)" } else { "" };
-                println!("    {}{}", paint(DIM, name), paint(WARN, note));
+            for name in names {
+                println!("    {}", paint(DIM, name));
             }
         }
-    }
-    let smd = unknown.iter().filter(|u| u.looks_like_smd).count();
-    if smd > 0 {
-        println!(
-            "  {} {} like interleaved Mega Drive .smd, which momrom does not support yet",
-            paint(WARN, "⚠"),
-            ui::plural(smd, "file looks", "files look")
-        );
     }
 }
 

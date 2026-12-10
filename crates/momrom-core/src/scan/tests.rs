@@ -71,8 +71,7 @@ fn hashes_loose_files() {
     assert_eq!(report.files.len(), 1);
     let f = &report.files[0];
     expect_hashes(&f.hashes, &data);
-    assert_eq!(f.headerless, None);
-    assert!(!f.looks_like_smd);
+    assert!(f.headerless.is_empty());
     assert_eq!(f.source.file_name(), "Space Game (USA).gba");
     assert!(!f.source.is_archived());
 }
@@ -96,7 +95,9 @@ fn hashes_snes_rom_without_copier_header() {
     let report = scan_all(&dir);
     let f = &report.files[0];
     expect_hashes(&f.hashes, &file);
-    let headerless = f.headerless.as_ref().expect("copier header detected");
+    let [headerless] = f.headerless.as_slice() else {
+        panic!("one copier header expected: {:?}", f.headerless)
+    };
     assert_eq!(headerless.header, HeaderKind::SnesCopier);
     expect_hashes(&headerless.hashes, &body);
     // The file on disk is untouched.
@@ -114,7 +115,9 @@ fn hashes_nes_rom_without_ines_header() {
 
     let f = &scan_all(&dir).files[0];
     expect_hashes(&f.hashes, &file);
-    let headerless = f.headerless.as_ref().expect("iNES header detected");
+    let [headerless] = f.headerless.as_slice() else {
+        panic!("one iNES header expected: {:?}", f.headerless)
+    };
     assert_eq!(headerless.header, HeaderKind::Ines);
     expect_hashes(&headerless.hashes, &body);
 }
@@ -125,21 +128,33 @@ fn headerless_roms_get_no_second_hash() {
     fs::write(dir.join("a.sfc"), rom(1024 * 1024, 4)).unwrap();
     fs::write(dir.join("b.nes"), rom(40 * 1024, 5)).unwrap();
     for f in scan_all(&dir).files {
-        assert_eq!(f.headerless, None, "{:?}", f.source);
+        assert!(f.headerless.is_empty(), "{:?}", f.source);
     }
 }
 
-#[test]
-fn detects_interleaved_mega_drive_files() {
-    let dir = temp_dir("smd");
+/// `plain` as an `.smd` file: a 512-byte header, then each 16 KiB block
+/// with the odd bytes in its first half and the even bytes in its second.
+fn interleave(plain: &[u8], swc_marker: bool) -> Vec<u8> {
     let mut file = vec![0u8; 512];
-    file[0] = 0x10;
+    file[0] = (plain.len() / 16384) as u8;
     file[8] = 0xAA;
     file[9] = 0xBB;
-    file.extend_from_slice(&rom(16384 * 32, 6));
+    file[10] = if swc_marker { 4 } else { 6 };
+    for block in plain.chunks(16384) {
+        file.extend(block.iter().skip(1).step_by(2));
+        file.extend(block.iter().step_by(2));
+    }
+    file
+}
+
+#[test]
+fn hashes_interleaved_mega_drive_files_as_the_plain_rom() {
+    let dir = temp_dir("smd");
+    let plain = rom(16384 * 32, 6);
+    let file = interleave(&plain, false);
     fs::write(dir.join("Space Game (USA).smd"), &file).unwrap();
-    // A plain Mega Drive ROM is not flagged.
-    fs::write(dir.join("Space Game (USA).md"), rom(16384 * 32, 6)).unwrap();
+    // A plain Mega Drive ROM gets no extra hashes.
+    fs::write(dir.join("Space Game (USA).md"), &plain).unwrap();
 
     let report = scan_all(&dir);
     let by_name = |n: &str| {
@@ -149,8 +164,40 @@ fn detects_interleaved_mega_drive_files() {
             .find(|f| f.source.file_name() == n)
             .unwrap()
     };
-    assert!(by_name("Space Game (USA).smd").looks_like_smd);
-    assert!(!by_name("Space Game (USA).md").looks_like_smd);
+    let smd = by_name("Space Game (USA).smd");
+    expect_hashes(&smd.hashes, &file);
+    // Its size also fits the SNES rule, so both are tried.
+    let kinds: Vec<_> = smd.headerless.iter().map(|h| h.header).collect();
+    assert_eq!(kinds, [HeaderKind::SnesCopier, HeaderKind::Smd]);
+    expect_hashes(&smd.headerless[1].hashes, &plain);
+    assert!(by_name("Space Game (USA).md").headerless.is_empty());
+    // The file on disk is untouched.
+    assert_eq!(fs::read(dir.join("Space Game (USA).smd")).unwrap(), file);
+}
+
+#[test]
+fn an_snes_file_with_the_same_marker_is_also_hashed_plainly() {
+    // SNES copier headers can carry 0xAA 0xBB at offset 8 too. Both
+    // readings are hashed, so the SNES one still matches.
+    let dir = temp_dir("swc");
+    let body = rom(16384 * 4, 7);
+    let mut file = interleave(&body, true)[..512].to_vec();
+    file.extend_from_slice(&body);
+    fs::write(dir.join("Space Game (USA).smc"), &file).unwrap();
+    let f = &scan_all(&dir).files[0];
+    assert_eq!(f.headerless[0].header, HeaderKind::SnesCopier);
+    expect_hashes(&f.headerless[0].hashes, &body);
+    assert_eq!(f.headerless[1].header, HeaderKind::Smd);
+}
+
+#[test]
+fn a_cut_off_smd_gets_no_smd_hashes() {
+    let dir = temp_dir("smd-short");
+    let mut file = interleave(&rom(16384 * 2, 8), false);
+    file.truncate(file.len() - 1024);
+    fs::write(dir.join("a.smd"), &file).unwrap();
+    let f = &scan_all(&dir).files[0];
+    assert!(f.headerless.iter().all(|h| h.header != HeaderKind::Smd));
 }
 
 #[test]
@@ -200,7 +247,7 @@ fn reads_7z_entries_and_detects_headers_inside() {
     let smc = &report.files[0];
     assert_eq!(smc.source.file_name(), "Space Game (USA).smc");
     expect_hashes(&smc.hashes, &headered);
-    expect_hashes(&smc.headerless.as_ref().unwrap().hashes, &body);
+    expect_hashes(&smc.headerless[0].hashes, &body);
     expect_hashes(&report.files[1].hashes, &plain);
 }
 
