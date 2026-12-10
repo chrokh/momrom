@@ -129,32 +129,35 @@ fn main() -> ExitCode {
     // user's call: there are no defaults. Checked once the DATs are read,
     // so the error can list what they contain, but before scanning.
     if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
-        let mut example = Vec::new();
-        if args.regions.is_none() {
-            example.push("--regions Europe,USA,World");
-        }
-        if args.languages.is_none() {
-            example.push("--languages Sv,En");
-        }
-        eprintln!(
-            "{} 1g1r needs the regions and languages you want, best first, e.g. {}",
-            paint(ERROR, "✗ error:"),
-            example.join(" ")
-        );
         let list = |set: std::collections::BTreeSet<String>| {
             set.into_iter().collect::<Vec<_>>().join(", ")
         };
-        if args.regions.is_none() {
-            eprintln!(
-                "  Regions in your DATs: {}",
-                list(dat::regions_in(&loaded.dats))
-            );
-        }
-        if args.languages.is_none() {
-            eprintln!(
-                "  Languages in your DATs: {}",
-                list(select::languages_in(&loaded.dats))
-            );
+        let (what, example, known) = match (&args.regions, &args.languages) {
+            (None, None) => (
+                "the regions and languages",
+                "--regions Europe,USA,World --languages Sv,En",
+                vec![
+                    ("Regions", list(dat::regions_in(&loaded.dats))),
+                    ("Languages", list(select::languages_in(&loaded.dats))),
+                ],
+            ),
+            (None, _) => (
+                "the regions",
+                "--regions Europe,USA,World",
+                vec![("Regions", list(dat::regions_in(&loaded.dats)))],
+            ),
+            _ => (
+                "the languages",
+                "--languages Sv,En",
+                vec![("Languages", list(select::languages_in(&loaded.dats)))],
+            ),
+        };
+        eprintln!(
+            "{} 1g1r needs {what} you want, best first, e.g. {example}",
+            paint(ERROR, "✗ error:")
+        );
+        for (name, values) in known {
+            eprintln!("  {name} in your DATs: {values}");
         }
         return ExitCode::FAILURE;
     }

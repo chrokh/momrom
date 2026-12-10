@@ -483,4 +483,42 @@ fn one_game_one_rom_needs_regions_and_languages() {
     );
     // Nothing was done: not even the output folder was created.
     assert!(!run.dir.join("out").exists());
+
+    // Only what is missing is asked for.
+    let run = run_command(
+        "1g1r",
+        "1g1r-no-languages",
+        &matching_dat(),
+        &["--regions", "usa"],
+    );
+    assert!(!run.success);
+    assert!(
+        run.stderr
+            .contains("1g1r needs the languages you want, best first, e.g. --languages Sv,En"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        !run.stderr.contains("Regions in your DATs"),
+        "{}",
+        run.stderr
+    );
+    let run = run_command(
+        "1g1r",
+        "1g1r-only-languages",
+        &matching_dat(),
+        &["--languages", "en"],
+    );
+    assert!(
+        run.stderr.contains(
+            "1g1r needs the regions you want, best first, e.g. --regions Europe,USA,World"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        !run.stderr.contains("Languages in your DATs"),
+        "{}",
+        run.stderr
+    );
 }
