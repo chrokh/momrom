@@ -154,6 +154,18 @@ pub enum ProblemReason {
     Encrypted,
 }
 
+impl ProblemReason {
+    /// A short fixed string for the kind of problem, for reports. The
+    /// full text (with the system's own message) is the `Display` text.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ProblemReason::Io(_) => "read error",
+            ProblemReason::BadArchive { .. } => "damaged archive",
+            ProblemReason::Encrypted => "password protected",
+        }
+    }
+}
+
 /// Reported to the callback while scanning.
 ///
 /// Files on disk are read in parallel, so `File` and `Problem` events for

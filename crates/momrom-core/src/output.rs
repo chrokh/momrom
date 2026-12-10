@@ -33,7 +33,9 @@ use crate::select::{Exclusion, Filter, GroupChoice};
 
 mod report;
 
-pub use report::{FILES_REPORT, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports};
+pub use report::{
+    FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
+};
 
 /// The subfolder of a system folder that BIOS files go in.
 pub const BIOS_FOLDER: &str = "BIOS";
@@ -218,6 +220,16 @@ pub enum SkipReason {
     NameTaken(PathBuf),
 }
 
+impl SkipReason {
+    /// A short fixed string for reports; see [`ProblemReason::kind`].
+    pub fn kind(&self) -> &'static str {
+        match self {
+            SkipReason::UnsafeName => "unsafe name",
+            SkipReason::NameTaken(_) => "name taken",
+        }
+    }
+}
+
 /// A found version that `1g1r` did not pick, because another version of
 /// the same game ranks higher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,16 +280,17 @@ pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter
             });
             continue;
         }
-        add_game(&mut plan, &mut taken, dats, scan, found);
+        add_game(&mut plan, &mut taken, dats, scan, found, false);
     }
     for found in &matched.bios {
-        add_game(&mut plan, &mut taken, dats, scan, found);
+        add_game(&mut plan, &mut taken, dats, scan, found, false);
     }
     plan
 }
 
-/// Plan `1g1r` from [`crate::select::select`]: the found ROMs of each
-/// chosen version, and every found BIOS.
+/// Plan `1g1r` from [`crate::select::select`]: one found ROM of each
+/// chosen version (the first in the DAT, since the ROMs of a game are
+/// variants), and every found BIOS.
 ///
 /// `dats`, `scan` and `matched` must belong together, as for
 /// [`plan_clean`], and `choices` must come from the same `matched`.
@@ -297,7 +310,7 @@ pub fn plan_1g1r(
         if let Some(chosen) = c.chosen
             && let Some(f) = found.get(&(c.dat, chosen))
         {
-            add_game(&mut plan, &mut taken, dats, scan, f);
+            add_game(&mut plan, &mut taken, dats, scan, f, true);
         }
         excluded.extend(c.left_out.iter().map(|(game, reason)| ExcludedGame {
             dat: c.dat,
@@ -313,7 +326,7 @@ pub fn plan_1g1r(
         }
     }
     for found in &matched.bios {
-        add_game(&mut plan, &mut taken, dats, scan, found);
+        add_game(&mut plan, &mut taken, dats, scan, found, false);
     }
     excluded.sort_by_key(|e| (e.dat, e.game));
     not_chosen.sort_by_key(|n| (n.dat, n.game));
@@ -328,10 +341,17 @@ fn add_game(
     dats: &[Dat],
     scan: &ScanReport,
     found: &FoundGame,
+    one_variant: bool,
 ) {
     let dat = &dats[found.dat];
     let game = dat.game(found.game);
+    // The ROMs of a game are variants, and any one is the whole game. 1g1r
+    // keeps one: the first in the DAT.
+    let first = found.roms.iter().map(|m| m.rom).min();
     for m in &found.roms {
+        if one_variant && Some(m.rom) != first {
+            continue;
+        }
         let skip = |reason| SkippedRom {
             dat: found.dat,
             game: found.game,
@@ -436,6 +456,18 @@ pub enum CopyError {
     Exists,
     #[error("could not write the copy: {0}")]
     Write(String),
+}
+
+impl CopyError {
+    /// A short fixed string for reports; see [`ProblemReason::kind`].
+    pub fn kind(&self) -> &'static str {
+        match self {
+            CopyError::Read(p) => p.kind(),
+            CopyError::Changed => "file changed",
+            CopyError::Exists => "already exists",
+            CopyError::Write(_) => "write error",
+        }
+    }
 }
 
 /// A copy that failed.

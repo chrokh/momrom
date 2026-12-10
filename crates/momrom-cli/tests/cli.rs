@@ -248,12 +248,14 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(run.stdout.contains("momrom-files.csv"), "{}", run.stdout);
     let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
     assert!(
-        files.contains("broken.zip,,,could not be read,,,damaged or unsupported zip archive"),
+        files.contains(
+            "broken.zip,,,could not be read,,,damaged archive,damaged or unsupported zip archive"
+        ),
         "{files}"
     );
     let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     let lines: Vec<_> = report.lines().collect();
-    assert_eq!(lines[0], "system,game,status,reason,output,source");
+    assert_eq!(lines[0], "system,game,status,variant missing,output,source");
     assert!(
         lines[1].starts_with("snes,Space Game (USA),copied,,"),
         "{report}"
@@ -420,10 +422,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     );
     assert!(run.stdout.contains("🟡 1"), "{}", run.stdout);
     let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
-    assert!(
-        games.contains("snes,Space Game (USA),yellow,better version missing,"),
-        "{games}"
-    );
+    assert!(games.contains("snes,Space Game (USA),yellow,,"), "{games}");
 
     // Only Europe allowed: found but left out.
     let run = run_command(
