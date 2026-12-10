@@ -17,6 +17,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::dat::{ExcludableType, Game};
+
 /// Regions used by `1g1r` when the user gives no `--regions`. Both an
 /// allow-list and a priority order.
 pub const DEFAULT_REGIONS: &[&str] = &["USA", "World", "Europe"];
@@ -113,6 +115,44 @@ pub fn priority_order(first: &[Criterion]) -> Result<Vec<Criterion>, DuplicateCr
     Ok(order)
 }
 
+/// Which versions are allowed, before any ranking. Used by both `clean`
+/// and `1g1r`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    /// Allowed regions, spelled as the DATs spell them (see
+    /// [`crate::dat::resolve_regions`]). `None` allows every region.
+    pub regions: Option<Vec<String>>,
+    /// Types to include again that are excluded by default.
+    pub include: Vec<ExcludableType>,
+}
+
+/// Why a version was filtered out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exclusion {
+    /// Its type is excluded by default and not in `--include`, e.g. a beta.
+    Type(ExcludableType),
+    /// None of its regions is in `--regions`.
+    Region,
+}
+
+impl Filter {
+    /// `None` if the version is allowed, otherwise the first reason it is
+    /// not. A version is allowed in a region if any of its regions is in the
+    /// list, e.g. `(Japan, USA)` with `--regions USA`. BIOS entries are never
+    /// filtered; callers handle them separately.
+    pub fn check(&self, game: &Game) -> Option<Exclusion> {
+        if let Some(t) = game.tags.types.iter().find(|t| !self.include.contains(t)) {
+            return Some(Exclusion::Type(*t));
+        }
+        if let Some(regions) = &self.regions
+            && !game.tags.regions.iter().any(|r| regions.contains(r))
+        {
+            return Some(Exclusion::Region);
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +191,55 @@ mod tests {
             priority_order(&[Criterion::Region, Criterion::Region]),
             Err(DuplicateCriterion(Criterion::Region))
         );
+    }
+
+    fn game(name: &str) -> Game {
+        Game {
+            name: name.to_string(),
+            id: None,
+            parent: None,
+            is_bios: false,
+            category: None,
+            tags: crate::dat::NameTags::parse(name),
+            roms: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn filter_excludes_default_types_unless_included() {
+        let beta = game("Space Game (USA) (Beta)");
+        let filter = Filter::default();
+        assert_eq!(
+            filter.check(&beta),
+            Some(Exclusion::Type(ExcludableType::Beta))
+        );
+        assert_eq!(filter.check(&game("Space Game (USA)")), None);
+        assert_eq!(filter.check(&game("Space Game (USA) (Unl)")), None);
+
+        let filter = Filter {
+            include: vec![ExcludableType::Beta],
+            ..Filter::default()
+        };
+        assert_eq!(filter.check(&beta), None);
+        assert_eq!(
+            filter.check(&game("Space Game (USA) (Beta) (Proto)")),
+            Some(Exclusion::Type(ExcludableType::Proto))
+        );
+    }
+
+    #[test]
+    fn filter_allows_a_version_if_any_region_is_listed() {
+        let filter = Filter {
+            regions: Some(vec!["USA".to_string()]),
+            ..Filter::default()
+        };
+        assert_eq!(filter.check(&game("Space Game (Japan, USA)")), None);
+        assert_eq!(
+            filter.check(&game("Space Game (Europe)")),
+            Some(Exclusion::Region)
+        );
+        // No region filter: every region is allowed.
+        assert_eq!(Filter::default().check(&game("Space Game (Japan)")), None);
     }
 
     #[test]
