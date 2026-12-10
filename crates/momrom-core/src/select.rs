@@ -235,16 +235,20 @@ pub struct UnknownLanguage {
     pub known: Vec<String>,
 }
 
+/// Every language in the DATs, tagged or implied by the region, sorted.
+pub fn languages_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
+    dats.iter()
+        .flat_map(|d| &d.games)
+        .filter_map(languages_of)
+        .flatten()
+        .collect()
+}
+
 /// Check user-given language codes against the languages in the DATs
 /// (tagged or implied), ignoring case, and return them spelled as No-Intro
 /// spells them (`en` -> `En`).
 pub fn resolve_languages(given: &[String], dats: &[Dat]) -> Result<Vec<String>, UnknownLanguage> {
-    let known: std::collections::BTreeSet<String> = dats
-        .iter()
-        .flat_map(|d| &d.games)
-        .filter_map(languages_of)
-        .flatten()
-        .collect();
+    let known = languages_in(dats);
     given
         .iter()
         .map(|g| {

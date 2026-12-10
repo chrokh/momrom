@@ -470,6 +470,17 @@ fn one_game_one_rom_needs_regions_and_languages() {
         run.stderr
     );
     assert!(run.stderr.contains("--regions") && run.stderr.contains("--languages"));
+    // The error lists what the DATs contain.
+    assert!(
+        run.stderr.contains("Regions in your DATs: Europe, USA"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains("Languages in your DATs: En"),
+        "{}",
+        run.stderr
+    );
     // Nothing was done: not even the output folder was created.
     assert!(!run.dir.join("out").exists());
 }

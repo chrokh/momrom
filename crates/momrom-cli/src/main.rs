@@ -106,26 +106,6 @@ fn main() -> ExitCode {
         },
         Command::Clean(args) => ("clean", args, None),
     };
-    // 1g1r ranks by region and language, and which come first is the
-    // user's call: there are no defaults.
-    if order.is_some() {
-        let mut missing = Vec::new();
-        if args.regions.is_none() {
-            missing.push("--regions Europe,USA,World");
-        }
-        if args.languages.is_none() {
-            missing.push("--languages Sv,En");
-        }
-        if !missing.is_empty() {
-            eprintln!(
-                "{} 1g1r needs the regions and languages you want, best first, e.g. {}",
-                paint(ERROR, "✗ error:"),
-                missing.join(" ")
-            );
-            return ExitCode::FAILURE;
-        }
-    }
-
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
 
@@ -145,6 +125,40 @@ fn main() -> ExitCode {
     };
     print_dats(&args.dat, &loaded);
 
+    // 1g1r ranks by region and language, and which come first is the
+    // user's call: there are no defaults. Checked once the DATs are read,
+    // so the error can list what they contain, but before scanning.
+    if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
+        let mut example = Vec::new();
+        if args.regions.is_none() {
+            example.push("--regions Europe,USA,World");
+        }
+        if args.languages.is_none() {
+            example.push("--languages Sv,En");
+        }
+        eprintln!(
+            "{} 1g1r needs the regions and languages you want, best first, e.g. {}",
+            paint(ERROR, "✗ error:"),
+            example.join(" ")
+        );
+        let list = |set: std::collections::BTreeSet<String>| {
+            set.into_iter().collect::<Vec<_>>().join(", ")
+        };
+        if args.regions.is_none() {
+            eprintln!(
+                "  Regions in your DATs: {}",
+                list(dat::regions_in(&loaded.dats))
+            );
+        }
+        if args.languages.is_none() {
+            eprintln!(
+                "  Languages in your DATs: {}",
+                list(select::languages_in(&loaded.dats))
+            );
+        }
+        return ExitCode::FAILURE;
+    }
+
     let regions = match &args.regions {
         None => None,
         Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
@@ -156,6 +170,16 @@ fn main() -> ExitCode {
         },
     };
 
+    let languages = match &args.languages {
+        None => None,
+        Some(given) => match select::resolve_languages(given, &loaded.dats) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let index = Index::new(&loaded.dats);
     println!();
     let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
@@ -170,16 +194,6 @@ fn main() -> ExitCode {
     println!();
     print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
 
-    let languages = match &args.languages {
-        None => None,
-        Some(given) => match select::resolve_languages(given, &loaded.dats) {
-            Ok(l) => Some(l),
-            Err(e) => {
-                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
-                return ExitCode::FAILURE;
-            }
-        },
-    };
     let filter = Filter {
         regions,
         include: args.include.clone(),
