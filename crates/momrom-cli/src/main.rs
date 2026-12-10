@@ -60,9 +60,10 @@ struct CommonArgs {
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     regions: Option<Vec<String>>,
 
-    /// Languages to allow, e.g. `En,Sv`. Off unless given. A version
-    /// without language tags gets the language its region implies (USA is
-    /// En, Japan is Ja, ...).
+    /// Languages to allow, best first, e.g. `Sv,En`. Required by `1g1r`,
+    /// which also ranks by this order. In `clean`, a filter that is off
+    /// unless given. A version without language tags gets the language its
+    /// region implies (USA is En, Japan is Ja, ...).
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     languages: Option<Vec<String>>,
 
@@ -105,14 +106,24 @@ fn main() -> ExitCode {
         },
         Command::Clean(args) => ("clean", args, None),
     };
-    // 1g1r ranks by region, and which regions come first is the user's
-    // call: there is no default.
-    if order.is_some() && args.regions.is_none() {
-        eprintln!(
-            "{} 1g1r needs --regions: the regions you want, best first, e.g. --regions Europe,USA,World",
-            paint(ERROR, "✗ error:")
-        );
-        return ExitCode::FAILURE;
+    // 1g1r ranks by region and language, and which come first is the
+    // user's call: there are no defaults.
+    if order.is_some() {
+        let mut missing = Vec::new();
+        if args.regions.is_none() {
+            missing.push("--regions Europe,USA,World");
+        }
+        if args.languages.is_none() {
+            missing.push("--languages Sv,En");
+        }
+        if !missing.is_empty() {
+            eprintln!(
+                "{} 1g1r needs the regions and languages you want, best first, e.g. {}",
+                paint(ERROR, "✗ error:"),
+                missing.join(" ")
+            );
+            return ExitCode::FAILURE;
+        }
     }
 
     println!("{}", paint(BOLD, format!("momrom {name}")));
@@ -179,6 +190,7 @@ fn main() -> ExitCode {
             let ranking = Ranking {
                 order,
                 regions: filter.regions.clone().unwrap_or_default(),
+                languages: filter.languages.clone().unwrap_or_default(),
             };
             let choices = select::select(&loaded.dats, &matched, &filter, &ranking);
             let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);

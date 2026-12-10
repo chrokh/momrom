@@ -866,6 +866,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let ranking = Ranking {
         order: DEFAULT_PRIORITY.to_vec(),
         regions: vec!["USA".to_string()],
+        languages: Vec::new(),
     };
     let choices = select::select(&d, &matched, &filter, &ranking);
     // The game and the filler group (nothing found, USA: red).

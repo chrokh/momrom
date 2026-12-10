@@ -1,21 +1,21 @@
 //! 1G1R selection among the files the user actually has.
 //!
-//! Opinionated defaults. The user chooses regions, which excluded types to
-//! include again, and optionally the ranking order (`--priority`):
+//! Opinionated defaults. The user chooses regions and languages (both
+//! required by `1g1r`, best first), which excluded types to include again,
+//! and optionally the ranking order (`--priority`):
 //!
 //! 1. Drop versions of excluded types (default: Demo, Sample, Kiosk, Promo,
 //!    Beta, Proto, Program, Test, Enhancement Chip, Unofficial).
-//! 2. Drop versions whose region is not in the region list
-//!    (`--regions`, required by `1g1r`), and, with `--languages`, versions with
-//!    none of the listed languages (see [`languages_of`]).
+//! 2. Drop versions with none of the listed regions, or none of the listed
+//!    languages (see [`languages_of`]).
 //! 3. Rank the rest by [`DEFAULT_PRIORITY`], or the user's `--priority`:
-//!    original release before re-release, then region order, then most
-//!    languages, then highest revision, then good dump before bad dump, then
+//!    original release before re-release, then region order, then language
+//!    order, then highest revision, then good dump before bad dump, then
 //!    regular dump before `(Alt)`.
 //!
 //! Traffic lights: see [`crate::TrafficLight`].
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
@@ -32,7 +32,8 @@ pub enum Criterion {
     Original,
     /// Earlier in the `--regions` list first.
     Region,
-    /// More languages first.
+    /// Earlier in the `--languages` list first, then more of the listed
+    /// languages.
     Languages,
     /// Highest revision first.
     Revision,
@@ -260,13 +261,18 @@ pub fn resolve_languages(given: &[String], dats: &[Dat]) -> Result<Vec<String>, 
 }
 
 /// How versions are ranked: the full criterion order (see
-/// [`priority_order`]) and the regions in priority order.
+/// [`priority_order`]) and the regions and languages in priority order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ranking {
     pub order: Vec<Criterion>,
     /// Regions, best first, spelled as the DATs spell them. A version with
     /// several regions ranks by its best one.
     pub regions: Vec<String>,
+    /// Languages, best first, as No-Intro codes. A version ranks by its
+    /// best listed language, then by how many listed languages it has.
+    /// Versions whose language is unknown come last. Empty: versions with
+    /// more languages rank higher.
+    pub languages: Vec<String>,
 }
 
 impl Ranking {
@@ -278,7 +284,7 @@ impl Ranking {
                 // `false` sorts first.
                 Criterion::Original => a.tags.rerelease.cmp(&b.tags.rerelease),
                 Criterion::Region => self.region_rank(a).cmp(&self.region_rank(b)),
-                Criterion::Languages => languages(b).cmp(&languages(a)),
+                Criterion::Languages => self.language_key(a).cmp(&self.language_key(b)),
                 Criterion::Revision => b.tags.revision.cmp(&a.tags.revision),
                 Criterion::GoodDump => a.is_bad_dump().cmp(&b.is_bad_dump()),
                 Criterion::NoAlt => a.tags.alt.cmp(&b.tags.alt),
@@ -300,12 +306,29 @@ impl Ranking {
             .min()
             .unwrap_or(self.regions.len())
     }
-}
 
-/// How many languages a version has. No-Intro leaves them out when the
-/// region implies one, so none counts as one.
-fn languages(game: &Game) -> usize {
-    game.tags.languages.len().max(1)
+    /// Smaller ranks higher: the position of the best listed language, then
+    /// more listed languages first.
+    fn language_key(&self, game: &Game) -> (usize, Reverse<usize>) {
+        let langs = languages_of(game).unwrap_or_default();
+        if self.languages.is_empty() {
+            // No-Intro leaves languages out when the region implies one, so
+            // none counts as one.
+            return (0, Reverse(game.tags.languages.len().max(1)));
+        }
+        let positions: Vec<usize> = langs
+            .iter()
+            .filter_map(|l| self.languages.iter().position(|x| x == l))
+            .collect();
+        (
+            positions
+                .iter()
+                .copied()
+                .min()
+                .unwrap_or(self.languages.len()),
+            Reverse(positions.len()),
+        )
+    }
 }
 
 /// The 1G1R result for one game group (a parent and its clones).
@@ -596,6 +619,7 @@ mod tests {
         let ranking = Ranking {
             order: priority_order(priority).unwrap(),
             regions,
+            languages: Vec::new(),
         };
         select(
             std::slice::from_ref(dat),
@@ -812,6 +836,7 @@ mod tests {
         let ranking = Ranking {
             order: DEFAULT_PRIORITY.to_vec(),
             regions,
+            languages: vec!["En".to_string()],
         };
         let c = &select(
             std::slice::from_ref(&d),
@@ -821,5 +846,40 @@ mod tests {
         )[0];
         assert_eq!(c.light, TrafficLight::Orange);
         assert_eq!(c.left_out, [(GameId(1), Exclusion::Language)]);
+    }
+
+    #[test]
+    fn listed_languages_rank_in_order_then_by_how_many() {
+        let ranking = Ranking {
+            order: DEFAULT_PRIORITY.to_vec(),
+            regions: vec!["Europe".to_string()],
+            languages: vec!["Sv".to_string(), "En".to_string()],
+        };
+        let mut names = vec![
+            "A (Europe) (Fr,De)",
+            "A (Europe) (En,Fr,De)",
+            "A (Europe) (En,Sv)",
+            "A (Europe) (En,Fr)",
+            "A (Europe) (Sv)",
+        ];
+        names.sort_by(|a, b| ranking.compare(&game(a), &game(b)));
+        assert_eq!(
+            names,
+            [
+                // Swedish first; with both listed languages first.
+                "A (Europe) (En,Sv)",
+                "A (Europe) (Sv)",
+                // Then English, in DAT order (other languages do not count).
+                "A (Europe) (En,Fr,De)",
+                "A (Europe) (En,Fr)",
+                // No listed language last.
+                "A (Europe) (Fr,De)",
+            ]
+        );
+        // An implied language counts like a tag.
+        assert_eq!(
+            ranking.compare(&game("A (Europe)"), &game("A (Europe) (Fr,De)")),
+            Ordering::Less
+        );
     }
 }

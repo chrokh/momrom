@@ -390,7 +390,12 @@ fn a_second_run_uses_the_checksum_cache() {
 #[test]
 fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     let dat = matching_dat();
-    let run = run_command("1g1r", "1g1r-green", &dat, &["--regions", "usa,europe"]);
+    let run = run_command(
+        "1g1r",
+        "1g1r-green",
+        &dat,
+        &["--regions", "usa,europe", "--languages", "en"],
+    );
     assert!(run.success, "{}\n{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
     let out = run.dir.join("out");
@@ -407,7 +412,12 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     );
 
     // Europe first: the USA version is still copied, but Europe is missing.
-    let run = run_command("1g1r", "1g1r-yellow", &dat, &["--regions", "europe,usa"]);
+    let run = run_command(
+        "1g1r",
+        "1g1r-yellow",
+        &dat,
+        &["--regions", "europe,usa", "--languages", "en"],
+    );
     assert!(run.stdout.contains("🟡 1"), "{}", run.stdout);
     let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     assert!(
@@ -422,7 +432,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
         "1g1r",
         "1g1r-orange",
         &dat,
-        &["--regions", "europe", "--dry-run"],
+        &["--regions", "europe", "--languages", "en", "--dry-run"],
     );
     assert!(run.stdout.contains("🟠 1"), "{}", run.stdout);
     assert!(!run.dir.join("out").join("snes").exists());
@@ -454,14 +464,15 @@ fn languages_filter_versions_and_unknown_ones_are_rejected() {
 }
 
 #[test]
-fn one_game_one_rom_needs_regions() {
+fn one_game_one_rom_needs_regions_and_languages() {
     let run = run_command("1g1r", "1g1r-no-regions", &matching_dat(), &[]);
     assert!(!run.success);
     assert!(
-        run.stderr.contains("1g1r needs --regions"),
+        run.stderr.contains("1g1r needs the regions and languages"),
         "{}",
         run.stderr
     );
+    assert!(run.stderr.contains("--regions") && run.stderr.contains("--languages"));
     // Nothing was done: not even the output folder was created.
     assert!(!run.dir.join("out").exists());
 }

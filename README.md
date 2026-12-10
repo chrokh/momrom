@@ -25,7 +25,7 @@ Games you would never want (only in regions you didn't pick, or only as betas an
 
 ```sh
 # One copy per game, picked from what you have:
-momrom 1g1r --dat ~/dats --regions USA,World,Europe ~/messy-roms ~/collection
+momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 
 # Or keep every verified file, just cleaned up and properly named:
 momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
@@ -34,7 +34,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - **Identifies files by checksum**, not by filename, inside zip and 7z archives too.
 - **Uses No-Intro Parent/Clone DATs.** You download them yourself from No-Intro. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
-- **Regions and languages.** `--regions` decides which releases you want and in which order. Add `--languages En` if you also want to skip, say, a European release that only comes in French and German.
+- **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color and Game Boy Advance.
 
 ## Safety promises
