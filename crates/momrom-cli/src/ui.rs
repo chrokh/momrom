@@ -1,6 +1,9 @@
 //! Terminal styling. Colors are dropped automatically when output is not a
 //! terminal, or when `NO_COLOR` is set.
 
+use std::io::{self, IsTerminal, Write};
+use std::time::{Duration, Instant};
+
 use anstyle::{AnsiColor, Style};
 
 pub const BOLD: Style = Style::new().bold();
@@ -33,6 +36,63 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", count(n), if n == 1 { one } else { many })
 }
 
+/// A status line that is redrawn in place. Only drawn when standard output
+/// is a terminal, and at most ten times a second.
+pub struct ProgressLine {
+    enabled: bool,
+    shown: bool,
+    last: Option<Instant>,
+}
+
+impl ProgressLine {
+    pub fn new() -> Self {
+        ProgressLine {
+            enabled: io::stdout().is_terminal(),
+            shown: false,
+            last: None,
+        }
+    }
+
+    /// Replace the line with `text`, cut to fit a normal terminal.
+    pub fn show(&mut self, text: &str) {
+        if !self.enabled
+            || self
+                .last
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
+        {
+            return;
+        }
+        self.last = Some(Instant::now());
+        let text = truncate(text, 79);
+        let mut out = io::stdout().lock();
+        let _ = write!(out, "\r\x1b[2K{text}");
+        let _ = out.flush();
+        self.shown = true;
+    }
+
+    /// Remove the line, e.g. before printing something else.
+    pub fn clear(&mut self) {
+        if self.shown {
+            let mut out = io::stdout().lock();
+            let _ = write!(out, "\r\x1b[2K");
+            let _ = out.flush();
+            self.shown = false;
+            // Redraw right away next time.
+            self.last = None;
+        }
+    }
+}
+
+/// Cut `text` to at most `max` characters, ending with `…` if cut.
+pub fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +109,11 @@ mod tests {
     fn plural_picks_the_right_word() {
         assert_eq!(plural(1, "game", "games"), "1 game");
         assert_eq!(plural(2, "game", "games"), "2 games");
+    }
+
+    #[test]
+    fn truncate_cuts_long_text() {
+        assert_eq!(truncate("abc", 3), "abc");
+        assert_eq!(truncate("abcdef", 4), "abc…");
     }
 }
