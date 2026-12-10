@@ -481,7 +481,7 @@ fn print_matches(
         println!(
             "  {} {} of games you already have{}",
             paint(INFO, "⧉"),
-            ui::plural(duplicates, "extra copy", "extra copies"),
+            ui::plural(duplicates, "duplicate", "duplicates"),
             hint(duplicates)
         );
         if verbose {
