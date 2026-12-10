@@ -46,11 +46,13 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
   - OS clutter (`.DS_Store`, `Thumbs.db`, `desktop.ini`, macOS `._*` files) is skipped silently.
   - Files that cannot be read (damaged or password-protected archives, I/O errors) are reported and skipped; the scan goes on.
   - The folder is walked first, then files on disk are read in parallel, one thread per CPU core. Results are always returned in walk order.
-- **Identification:** CRC32 and SHA1 computed in a single read. CRC32 from zip central directories can be used to find candidates quickly. A file is *verified* when SHA1 matches (or CRC32 + size if the DAT has no SHA1).
+- **Identification:** CRC32 and SHA1 computed in a single read. A file is *verified* when SHA1 matches (or CRC32 + size if the DAT has no SHA1). Matching CRC32 and size alone is not enough when the DAT has a SHA1.
+  - **Fast path, like igir:** the DATs are read before scanning. Files that cannot match anything are not read: archive entries are judged by the size and CRC32 stored in the zip/7z directory (nothing is decompressed), loose files by size. Sizes that could hide a copier header, and possible `.smd` files, are always read. A 7z with no possible match is not decompressed at all; otherwise the whole 7z is decompressed (solid blocks), but only candidates are hashed. Skipped files are reported as not recognized.
+  - One file can verify the same ROM in several games or DATs, and is then used for each.
 - **Headers:** SNES copier headers (size % 1024 == 512) and NES iNES headers (`NES\x1A`) are detected, and such files are hashed both with and without the header, so matching can use either. The copy is unchanged.
 - **Mega Drive `.smd`** (interleaved): not supported. Report as unidentified with a hint (issue #2).
 - **BIOS** entries (`isbios`) are their own category. They skip 1G1R selection, and every verified BIOS is copied to its own subfolder.
-- **Duplicates:** pick one source deterministically (loose before archived, then shortest path), and list the others.
+- **Duplicates:** pick one source deterministically (an exact file before one with a copier header, then loose before archived, then shortest path, then path order), and list the others.
 - **Unidentified files:** only reported, never copied.
 - **No checksum cache** in v0.1 (issue #1).
 
@@ -88,7 +90,7 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 ### Output
 - Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
-- Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
+- Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. After matching, one line per system with games found (BIOS counted separately), then counts of identified files, extra copies, partly found games and files not recognized; `--verbose` lists those, sorted. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
 
 ## Workspace
 
@@ -121,7 +123,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M0: skeleton, docs, deny, CI
 - [x] M1: DAT parsing and P/C validation, and name-tag parsing (region, type, revision, BIOS)
 - [x] M2: scanning: loose, zip, 7z, hashing, SNES/NES headers, `.smd` detection
-- [ ] M3: matching: verified, duplicates, unknown, BIOS
+- [x] M3: matching: verified, duplicates, unknown, BIOS
 - [ ] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
 - [ ] M5: `1g1r`: selection and traffic lights
 - [ ] M6: v0.1: real-DAT tests, README polish, first release
