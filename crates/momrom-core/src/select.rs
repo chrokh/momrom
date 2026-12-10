@@ -32,8 +32,8 @@ pub enum Criterion {
     Original,
     /// Earlier in the `--regions` list first.
     Region,
-    /// Earlier in the `--languages` list first, then more of the listed
-    /// languages.
+    /// The listed languages a version has, compared one by one in
+    /// `--languages` order.
     Languages,
     /// Highest revision first.
     Revision,
@@ -283,21 +283,33 @@ impl Ranking {
     /// Compare two versions: `Less` means `a` ranks higher. `Equal` means
     /// no criterion tells them apart.
     pub fn compare(&self, a: &Game, b: &Game) -> Ordering {
-        for c in &self.order {
-            let o = match c {
-                // `false` sorts first.
-                Criterion::Original => a.tags.rerelease.cmp(&b.tags.rerelease),
-                Criterion::Region => self.region_rank(a).cmp(&self.region_rank(b)),
-                Criterion::Languages => self.language_key(a).cmp(&self.language_key(b)),
-                Criterion::Revision => b.tags.revision.cmp(&a.tags.revision),
-                Criterion::GoodDump => a.is_bad_dump().cmp(&b.is_bad_dump()),
-                Criterion::NoAlt => a.tags.alt.cmp(&b.tags.alt),
-            };
-            if o != Ordering::Equal {
-                return o;
-            }
+        self.order
+            .iter()
+            .map(|&c| self.compare_on(c, a, b))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal)
+    }
+
+    /// The criterion that tells `a` and `b` apart (the first one, in
+    /// priority order, on which they differ), or `None` if they rank the
+    /// same.
+    pub fn decided_by(&self, a: &Game, b: &Game) -> Option<Criterion> {
+        self.order
+            .iter()
+            .copied()
+            .find(|&c| self.compare_on(c, a, b).is_ne())
+    }
+
+    fn compare_on(&self, c: Criterion, a: &Game, b: &Game) -> Ordering {
+        match c {
+            // `false` sorts first.
+            Criterion::Original => a.tags.rerelease.cmp(&b.tags.rerelease),
+            Criterion::Region => self.region_rank(a).cmp(&self.region_rank(b)),
+            Criterion::Languages => self.language_key(a).cmp(&self.language_key(b)),
+            Criterion::Revision => b.tags.revision.cmp(&a.tags.revision),
+            Criterion::GoodDump => a.is_bad_dump().cmp(&b.is_bad_dump()),
+            Criterion::NoAlt => a.tags.alt.cmp(&b.tags.alt),
         }
-        Ordering::Equal
     }
 
     /// Position of the version's best region in the list; versions with no
@@ -351,10 +363,10 @@ pub struct GroupChoice {
     /// Allowed versions that were found but rank below `chosen`, in rank
     /// order. They are not copied.
     pub not_chosen: Vec<GameId>,
-    /// Versions in `not_chosen` that rank the same as `chosen`: nothing in
-    /// the priority order told them apart, so the earlier one in the group
-    /// (the parent first) was picked.
-    pub tied: Vec<GameId>,
+    /// For each version in `not_chosen`, the criterion on which it lost to
+    /// `chosen`. `None` means it ranked the same, so the earlier one in the
+    /// group (the parent first) was picked.
+    pub decided_by: Vec<Option<Criterion>>,
     /// Versions that were found but filtered out, with why, in DAT order.
     pub left_out: Vec<(GameId, Exclusion)>,
 }
@@ -421,7 +433,8 @@ pub fn select(
                 allowed.iter().copied().filter(|g| is_found(g)).collect();
             rank(&mut found_allowed);
 
-            let (light, chosen, better, not_chosen, tied) = match found_allowed.split_first() {
+            let (light, chosen, better, not_chosen, decided_by) = match found_allowed.split_first()
+            {
                 Some((&chosen, rest)) => {
                     let better: Vec<GameId> = allowed
                         .iter()
@@ -435,14 +448,11 @@ pub fn select(
                     } else {
                         TrafficLight::Yellow
                     };
-                    let tied: Vec<GameId> = rest
+                    let decided_by = rest
                         .iter()
-                        .copied()
-                        .filter(|&g| {
-                            ranking.compare(dat.game(g), dat.game(chosen)) == Ordering::Equal
-                        })
+                        .map(|&g| ranking.decided_by(dat.game(g), dat.game(chosen)))
                         .collect();
-                    (light, Some(chosen), better, rest.to_vec(), tied)
+                    (light, Some(chosen), better, rest.to_vec(), decided_by)
                 }
                 None if !left_out.is_empty() => (
                     TrafficLight::Orange,
@@ -467,7 +477,7 @@ pub fn select(
                 chosen,
                 better,
                 not_chosen,
-                tied,
+                decided_by,
                 left_out,
             });
         }
@@ -670,7 +680,7 @@ mod tests {
         assert_eq!(name(&d, c.chosen), Some("Alpha (USA)"));
         assert_eq!(c.not_chosen, [GameId(1)]);
         assert!(c.better.is_empty());
-        assert!(c.tied.is_empty());
+        assert_eq!(c.decided_by, [Some(Criterion::Region)]);
     }
 
     #[test]
@@ -692,7 +702,7 @@ mod tests {
         // (USA, Europe) ranks as USA: the same as the parent, so DAT order
         // decided. The (Alt 1) ranks lower, so it is not tied.
         assert_eq!(c.not_chosen, [GameId(2), GameId(1)]);
-        assert_eq!(c.tied, [GameId(2)]);
+        assert_eq!(c.decided_by, [None, Some(Criterion::NoAlt)]);
     }
 
     #[test]

@@ -51,7 +51,7 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
   - One file can verify the same ROM in several games or DATs, and is then used for each.
 - **Headers:** SNES copier headers (size % 1024 == 512) and NES iNES headers (`NES\x1A`) are detected, and such files are hashed both with and without the header, so matching can use either. The copy is unchanged.
 - **Mega Drive `.smd`** (interleaved, issue #2): a 512-byte header with `0xAA 0xBB` at offset 8, then 16 KiB blocks with the odd bytes in the first half and the even bytes in the second. Such files are also hashed with the header skipped and the blocks de-interleaved in memory, so they match the DAT. The copy is the unchanged `.smd`, named after the DAT entry with the extension `.smd`. SNES copier headers can carry the same marker, so a file that fits both rules gets both headerless hashes, and the DATs decide.
-- **Several ROMs in one game are variants, not parts.** In the cartridge DATs we support, a `<game>` with more than one ROM lists alternatives, e.g. `Bases Loaded (USA)` with and without its EXP chip. Any one of them is the whole game, so a game is found as soon as one ROM is; the others are reported as variants not found. `clean` copies every found variant, side by side, with no game folder. `1g1r` copies only one: the first found variant in DAT order (the others are `not chosen`, `other variant chosen`). This differs from igir, which treats the ROMs of a game as parts and needs all of them. (Disc systems will need parts; decide then.)
+- **Several ROMs in one game are variants, not parts.** In the cartridge DATs we support, a `<game>` with more than one ROM lists alternatives, e.g. `Bases Loaded (USA)` with and without its EXP chip. Any one of them is the whole game, so a game is found as soon as one ROM is; the others are reported as variants not found. `clean` copies every found variant, side by side, with no game folder. `1g1r` copies only one: the first found variant in DAT order (the others are `not chosen`, `other ROM of chosen version`). This differs from igir, which treats the ROMs of a game as parts and needs all of them. (Disc systems will need parts; decide then.)
 - **BIOS** entries (`isbios`) are their own category. They skip 1G1R selection, and every verified BIOS is copied to its own subfolder.
 - **Duplicates:** pick one source deterministically (an exact file before one with a copier header, then loose before archived, then shortest path, then path order), and list the others.
 - **Unidentified files:** only reported, never copied.
@@ -80,7 +80,7 @@ Example: with only the Virtual Console version, the game is yellow (copied, but 
 
 Details (`select::select`):
 - A version with several regions ranks by its best one, e.g. `(Japan, USA)` counts as USA.
-- Versions that rank the same go to the earlier one in the group (the parent first). Such ties are noted in the reports ("tie broken by DAT order"), so it shows how often the DAT order decides. A missing version only makes a game yellow if it ranks *strictly* higher.
+- Versions that rank the same go to the earlier one in the group (the parent first). Such ties are noted in `momrom-files.csv` (`same rank (DAT order decided)`), so it shows how often the DAT order decides. A missing version only makes a game yellow if it ranks *strictly* higher.
 - Versions whose ROMs are all `nodump` can never be found, so they never count as better.
 - Groups with no allowed version at all (only betas, only regions the user did not ask for) are left out unless something was found for them (then orange). Nobody is missing a game they did not want.
 - BIOS entries are not part of 1G1R; every found BIOS is copied, as in `clean`.
@@ -102,16 +102,16 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 - **Reports:** a real run writes two CSV files in the root of the output folder (new files, like every copy). `--dry-run` writes neither. **Every cell holds exactly one value**: where something has several values, the row is repeated instead.
   - `momrom-games.csv`, from the DAT's side, in DAT order, one row per copied (or found) file of each game, or one row with no file when there is none. There is no reason column: the status says what happened, and why a file was left out or not chosen is in `momrom-files.csv`.
     - `clean`: one row per DAT entry. Columns: system, game, status (`copied`, `left out`, `failed`, `missing`), variant missing (`yes` if some variants were not found), output, source.
-    - `1g1r`: one row per game group, with its traffic light. The game is the chosen version (or the parent if none). Columns: system, game, status (`green`, `yellow`, `orange`, `red`, or `failed` if the copy failed), tie (`yes` if a found version ranked the same and the DAT order decided), output, source. Orange and red rows have no file.
-  - `momrom-files.csv`, from the user's side: one row per input file (loose file or archive entry) and game, sorted by path, so every file appears at least once and a file used for several games once per game. Columns: file, size, crc32, status, system, game, reason, detail, output. Status and reason:
+    - `1g1r`: one row per game group, with its traffic light spelled out as the status: `best match copied` (green), `alternative match copied` (yellow), `only excluded found` (orange), `not found` (red), or `copy failed`. The game is the chosen version (or the parent if none). Columns: system, game, status, output, source. Only one variant is copied, so a game never has more than one row.
+  - `momrom-files.csv`, from the user's side: one row per input file (loose file or archive entry) and game, sorted by path, so every file appears at least once and a file used for several games once per game. Columns: file, size, crc32, status, reason, system, game, output. Status and reason:
     - `copied`
     - `failed`: `unsafe name`, `name taken`, `read error`, `damaged archive`, `password protected`, `file changed`, `already exists`, `write error`
     - `left out`: the filter, e.g. `region`, `language`, `beta`
-    - `not chosen`: `lower rank`, `tie broken by DAT order`, `other variant chosen`
+    - `not chosen` (`1g1r`), by the criterion on which it lost to the chosen version: `re-release`, `region ranked lower`, `languages ranked lower`, `older revision`, `bad dump`, `alt dump`; or `same rank (DAT order decided)`; or `other ROM of chosen version` (another variant was copied)
     - `extra copy`: `other file used`
-    - `not recognized`: `no match`, `not read: size matches nothing`
+    - `not recognized`: `not in DATs` (an empty `crc32` means it was not read, because no ROM in the DATs has its size)
     - `could not be read`: `read error`, `damaged archive`, `password protected`
-  - Reasons are **fixed strings** (constants in `output::report` and `kind()` on the error types), so they are easy to filter and count. They never contain game or file names. The system's own error text goes in `detail`, only for `failed` and `could not be read`.
+  - Reasons are **fixed strings** (constants and `lost_on` in `output::report`, `kind()` on the error types), so they are easy to filter and count. They never contain game or file names or commas. The system's own error text is shown in the terminal (`--verbose` for files that could not be read), not in the reports.
 - The library returns structured data.
 
 ## Workspace

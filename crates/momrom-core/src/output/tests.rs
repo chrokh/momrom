@@ -632,24 +632,27 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     assert_eq!(
         lines,
         [
-            "file,size,crc32,status,system,game,reason,detail,output".to_string(),
+            "file,size,crc32,status,reason,system,game,output".to_string(),
             format!(
-                "beta.sfc,4096,{},left out,snes,Game (USA) (Beta),beta,,",
+                "beta.sfc,4096,{},left out,beta,snes,Game (USA) (Beta),",
                 crc(&beta)
             ),
             format!(
-                r#"copy of usa.sfc,4096,{},extra copy,snes,"Game (Japan, USA)",other file used,,"#,
+                r#"copy of usa.sfc,4096,{},extra copy,other file used,snes,"Game (Japan, USA)","#,
                 crc(&usa)
             ),
             // This scan reads every file (no fast path), so it has a CRC32.
-            format!("notes.txt,5,{},not recognized,,,no match,,", crc(b"hello")),
             format!(
-                "part1.bin,2048,{},copied,snes,Two Parts (USA),,,{}",
+                "notes.txt,5,{},not recognized,not in DATs,,,",
+                crc(b"hello")
+            ),
+            format!(
+                "part1.bin,2048,{},copied,,snes,Two Parts (USA),{}",
                 crc(&part1),
                 csv_path(&["snes", "Two Parts (USA) (Part 1).bin"])
             ),
             format!(
-                r#"usa.sfc,4096,{},copied,snes,"Game (Japan, USA)",,,{}"#,
+                r#"usa.sfc,4096,{},copied,,snes,"Game (Japan, USA)",{}"#,
                 crc(&usa),
                 csv_path(&["snes", "Game (Japan, USA).sfc"])
             ),
@@ -923,20 +926,20 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     assert_eq!(
         lines[1],
         format!(
-            "snes,Game (USA) (Rev 1),green,yes,{},game rev1.sfc",
+            "snes,Game (USA) (Rev 1),best match copied,{},game rev1.sfc",
             csv_path(&["snes", "Game (USA) (Rev 1).sfc"])
         )
     );
-    assert_eq!(lines[2], "snes,Filler (USA),red,,,");
+    assert_eq!(lines[2], "snes,Filler (USA),not found,,");
     assert_eq!(lines.len(), 3);
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
     assert!(
         files.contains("game.sfc,4096,")
-            && files.contains(",not chosen,snes,Game (USA),lower rank,")
+            && files.contains(",not chosen,older revision,snes,Game (USA),")
             && files.contains("game chip.sfc,4096,")
-            && files.contains(",not chosen,snes,Game (USA) (Rev 1),other variant chosen,")
+            && files.contains(",not chosen,other ROM of chosen version,snes,Game (USA) (Rev 1),")
             && files.contains(
-                ",not chosen,snes,\"Game (USA, Europe) (Rev 1)\",tie broken by DAT order,"
+                ",not chosen,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
             ),
         "{files}"
     );
@@ -979,6 +982,6 @@ fn a_file_used_for_several_games_gets_a_row_for_each() {
         .filter(|l| l.starts_with("same.sfc,"))
         .collect();
     assert_eq!(rows.len(), 2, "{files}");
-    assert!(rows[0].contains(",copied,snes,One (USA),,,"), "{files}");
-    assert!(rows[1].contains(",copied,snes,Two (USA),,,"), "{files}");
+    assert!(rows[0].contains(",copied,,snes,One (USA),"), "{files}");
+    assert!(rows[1].contains(",copied,,snes,Two (USA),"), "{files}");
 }
