@@ -1,0 +1,310 @@
+//! Check real No-Intro DATs on the developer's machine.
+//!
+//! ```sh
+//! cargo run -p momrom-core --example check_dats -- ~/dats
+//! cargo run -p momrom-core --example check_dats -- --details ~/dats
+//! ```
+//!
+//! The argument is a No-Intro P/C XML DAT file, or a folder of them. Prints
+//! one line per DAT, and with `--details` also the notes and the most common
+//! unrecognized name tags. Exits with an error if a DAT is rejected or its
+//! groups are inconsistent.
+//! No ROMs are needed. DATs are never committed to the repo.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anstream::{eprintln, println};
+use anstyle::{AnsiColor, Style};
+use momrom_core::dat::{self, Dat, DatWarning};
+
+/// How many unrecognized tags to list per DAT.
+const TAG_LIMIT: usize = 40;
+
+const BOLD: Style = Style::new().bold();
+const DIM: Style = Style::new().dimmed();
+const OK: Style = AnsiColor::Green.on_default().bold();
+const WARN: Style = AnsiColor::Yellow.on_default().bold();
+const ERROR: Style = AnsiColor::Red.on_default().bold();
+const INFO: Style = AnsiColor::Cyan.on_default().bold();
+
+fn paint(style: Style, text: impl std::fmt::Display) -> String {
+    format!("{style}{text}{style:#}")
+}
+
+/// `1234567` -> `1,234,567`.
+fn count(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn main() -> ExitCode {
+    let mut details = false;
+    let mut path = None;
+    for arg in std::env::args_os().skip(1) {
+        if arg == "--details" {
+            details = true;
+        } else if path.is_none() {
+            path = Some(PathBuf::from(arg));
+        } else {
+            path = None;
+            break;
+        }
+    }
+    let Some(path) = path else {
+        eprintln!("usage: check_dats [--details] <DAT file or folder>");
+        return ExitCode::FAILURE;
+    };
+
+    println!(
+        "{} {}  {}",
+        paint(BOLD, "Checking DATs in"),
+        paint(BOLD, path.display()),
+        paint(DIM, "(only the DATs are read, no ROMs)")
+    );
+    println!();
+
+    let loaded = match dat::load(&path) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            eprintln!("{} {e}", paint(ERROR, "✗"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let dats = loaded.dats;
+
+    // One line per DAT: system, games, versions, file, notes.
+    let name_width = dats
+        .iter()
+        .map(|d| d.system.short_name().len())
+        .max()
+        .unwrap_or(0);
+    let games_width = dats
+        .iter()
+        .map(|d| count(d.groups.len()).len())
+        .max()
+        .unwrap_or(0);
+    let versions_width = dats
+        .iter()
+        .map(|d| count(d.games.len()).len())
+        .max()
+        .unwrap_or(0);
+    let file_width = dats
+        .iter()
+        .map(|d| file_name(d).chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut problems = Vec::new();
+    for d in &dats {
+        // Pad before painting: color codes would break `{:width$}`.
+        let mut line = format!(
+            "  {} {}  {:>games_width$} games  {:>versions_width$} versions  {}",
+            paint(OK, "✓"),
+            paint(BOLD, format!("{:name_width$}", d.system.short_name())),
+            count(d.groups.len()),
+            count(d.games.len()),
+            paint(DIM, format!("{:file_width$}", file_name(d))),
+        );
+        if !d.warnings.is_empty() {
+            line.push_str(&format!(
+                "  {}",
+                paint(WARN, format!("⚠ {}", plural(d.warnings.len(), "note")))
+            ));
+        }
+        println!("{line}");
+        for p in check_groups(d) {
+            problems.push(format!("{}: {p}", d.system.short_name()));
+        }
+    }
+    for s in &loaded.skipped {
+        let file = s.path.file_name().unwrap_or_default().to_string_lossy();
+        println!(
+            "  {} {}  {}",
+            paint(DIM, "✗"),
+            paint(DIM, file),
+            paint(DIM, format!("skipped: {}", s.short_reason()))
+        );
+    }
+    println!();
+
+    if details {
+        for d in &dats {
+            print_details(d);
+        }
+    }
+
+    for p in &problems {
+        println!("{} {p}", paint(ERROR, "✗"));
+    }
+    if problems.is_empty() {
+        println!(
+            "{}",
+            paint(OK, format!("✓ {} ready to use.", plural(dats.len(), "DAT")))
+        );
+        if dats.iter().any(|d| !d.warnings.is_empty()) {
+            println!(
+                "{}",
+                paint(
+                    DIM,
+                    "  ⚠ notes are small gaps in No-Intro's data that momrom works around."
+                )
+            );
+        }
+        if !details {
+            println!(
+                "{}",
+                paint(
+                    DIM,
+                    "  Run with --details to see the notes and unrecognized name tags."
+                )
+            );
+        }
+        ExitCode::SUCCESS
+    } else {
+        println!("{}", paint(ERROR, "✗ Problems found"));
+        ExitCode::FAILURE
+    }
+}
+
+fn file_name(d: &Dat) -> String {
+    d.source
+        .as_deref()
+        .and_then(|p| p.file_name())
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{} {word}s", count(n))
+    }
+}
+
+fn print_details(d: &Dat) {
+    println!(
+        "{}  {}",
+        paint(BOLD, d.system.short_name()),
+        paint(DIM, &d.header_name)
+    );
+
+    // Both sections look the same: a heading with a count, one line saying
+    // what it means, then the list.
+    if !d.warnings.is_empty() {
+        println!();
+        println!(
+            "  {}",
+            paint(WARN, format!("⚠ Notes ({})", count(d.warnings.len())))
+        );
+        println!(
+            "    {}",
+            paint(
+                DIM,
+                "Clones whose parent is missing from the DAT. momrom treats each set below as one game."
+            )
+        );
+        println!();
+        for (i, w) in d.warnings.iter().enumerate() {
+            if i > 0 {
+                println!();
+            }
+            match w {
+                DatWarning::MissingParent { games, .. } => {
+                    for g in games {
+                        println!("    {g}");
+                    }
+                }
+                other => println!("    {other}"),
+            }
+        }
+    }
+
+    // Unrecognized tags, most common first, so a misparsed name is easy to
+    // spot. Search the DAT for a tag to see the games that have it.
+    let mut other: BTreeMap<&str, usize> = BTreeMap::new();
+    for game in &d.games {
+        for o in &game.tags.other {
+            *other.entry(o.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut other: Vec<_> = other.into_iter().collect();
+    other.sort_by_key(|&(tag, n)| (std::cmp::Reverse(n), tag));
+
+    println!();
+    println!(
+        "  {}",
+        paint(
+            INFO,
+            format!("? Unrecognized name tags ({})", count(other.len()))
+        )
+    );
+    if other.is_empty() {
+        println!("    {}", paint(DIM, "None."));
+        println!();
+        return;
+    }
+    println!(
+        "    {}",
+        paint(
+            DIM,
+            "Text in parentheses that momrom does not use, with how many versions have it. It does not affect which version is picked."
+        )
+    );
+    println!();
+    for (tag, n) in &other[..other.len().min(TAG_LIMIT)] {
+        println!("    {tag} {}", paint(DIM, format!("({})", count(*n))));
+    }
+    if other.len() > TAG_LIMIT {
+        println!(
+            "    {}",
+            paint(
+                DIM,
+                format!("… and {} more", count(other.len() - TAG_LIMIT))
+            )
+        );
+    }
+    println!();
+}
+
+/// Every game is in exactly one group, under its group's parent, and has a region.
+fn check_groups(d: &Dat) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut seen = vec![0u32; d.games.len()];
+    for g in &d.groups {
+        if d.game(g.parent).parent.is_some() {
+            problems.push(format!(
+                "group parent `{}` is a clone",
+                d.game(g.parent).name
+            ));
+        }
+        for &m in &g.members {
+            seen[m.0] += 1;
+            if m != g.parent && d.game(m).parent != Some(g.parent) {
+                problems.push(format!("`{}` is in the wrong group", d.game(m).name));
+            }
+        }
+    }
+    for (i, &n) in seen.iter().enumerate() {
+        if n != 1 {
+            problems.push(format!("`{}` is in {n} groups", d.games[i].name));
+        }
+    }
+    if d.groups.len() == d.games.len() {
+        problems.push("no clones at all; is this really a P/C DAT?".to_string());
+    }
+    for game in &d.games {
+        if game.tags.regions.is_empty() {
+            problems.push(format!("no region: {}", game.name));
+        }
+    }
+    problems
+}

@@ -1,2 +1,68 @@
 # momrom
-Sort your roms and create a 1g1r collection
+
+**Sort your ROMs and build a clean 1G1R collection from the files you actually have.**
+
+> ⚠️ Early development. Nothing works yet. This README describes where we're headed.
+
+## The problem
+
+You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years. You want a tidy collection with *one good copy of each game* ("1G1R", One Game One ROM).
+
+Say you prefer European releases, then American ones. Most tools pick the "best" version by looking at the DAT file, the official list of known dumps. The DAT says the European release is best, but you only have the American one, so the game may end up missing from your collection.
+
+momrom picks the best version **among the files you actually have**, and tells you clearly how each game turned out:
+
+| | Meaning | Copied? |
+|---|---|---|
+| 🟢 | You have the best version for your preferences | Yes |
+| 🟡 | You have a version you allow, but a better one is missing | Yes, the best one you have |
+| 🟠 | You only have versions you filtered out, such as a region you didn't pick or a beta | No |
+| 🔴 | You don't have this game at all | — |
+
+## How it will work
+
+```sh
+# One copy per game, picked from what you have:
+momrom 1g1r --dat ~/dats --regions USA,World,Europe ~/messy-roms ~/collection
+
+# Or keep every verified file, just cleaned up and properly named:
+momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
+```
+
+- **Identifies files by checksum**, not by filename, inside zip and 7z archives too.
+- **Uses No-Intro Parent/Clone DATs.** You download them yourself from No-Intro. momrom tells you which ones you need.
+- **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
+- **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color and Game Boy Advance.
+
+## Safety promises
+
+- Your original files are **never** modified, moved or deleted.
+- File contents are never altered. Copies are byte-for-byte identical.
+- momrom only writes copies, and only into an **empty or new** output folder.
+- `--dry-run` shows what would happen without writing anything.
+
+## What momrom will never do
+
+momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs.
+
+## How it relates to other tools
+
+[igir](https://github.com/emmercm/igir) and [Retool](https://github.com/unexpectedpanda/retool) are excellent, powerful tools, and momrom owes a lot to the ideas behind them. If you want fine-grained control over every rule, use them.
+
+momrom makes two different choices:
+
+1. **The selection is based on your files, not the DAT.** A game you own is never dropped just because a version you don't have ranks higher.
+2. **Opinionated defaults.** There are few knobs and a sensible default ranking (originals before re-releases, then your regions) that you can reorder with `--priority`. The traffic-light summary tells you what is missing.
+
+## Building from source
+
+```sh
+cargo build --release
+./target/release/momrom --help
+```
+
+Requires Rust 1.95 or newer.
+
+## License
+
+[Mozilla Public License 2.0](LICENSE).
