@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, ExcludableType, Loaded};
-use momrom_core::scan::{self, ScanError, ScanEvent, ScanReport, Source};
+use momrom_core::scan::{self, ScanError, ScanEvent, ScanProblem, ScanReport, Source};
 use momrom_core::select::{self, Criterion};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
@@ -150,12 +150,8 @@ fn scan_input(input: &Path, verbose: bool) -> Result<ScanReport, ScanError> {
             println!("  {} {name}", paint(DIM, "·"));
         }
         ScanEvent::Problem(p) if verbose => {
-            let mut name = shown(&p.path);
-            if let Some(entry) = &p.entry {
-                name = format!("{name} › {entry}");
-            }
             progress.clear();
-            println!("  {} {name}  {}", paint(WARN, "⚠"), paint(DIM, &p.reason));
+            println!("  {} {}", paint(WARN, "⚠"), problem_name(input, p));
         }
         ScanEvent::Progress(p) => {
             let percent = (p.done_bytes * 100)
@@ -196,8 +192,32 @@ fn scan_input(input: &Path, verbose: bool) -> Result<ScanReport, ScanError> {
             paint(WARN, "⚠"),
             ui::plural(report.problems.len(), "file", "files")
         );
+        // Gathered at the end, in walk order, so they are easy to find.
+        if verbose {
+            println!();
+            println!("{}", paint(WARN, "⚠ Could not be read"));
+            for p in &report.problems {
+                println!("  {}  {}", problem_name(input, p), paint(DIM, &p.reason));
+            }
+        }
     }
     Ok(report)
+}
+
+/// `sub/broken.zip` or `sub/pack.7z › entry.sfc`, relative to the input.
+fn problem_name(input: &Path, p: &ScanProblem) -> String {
+    let path = p
+        .path
+        .strip_prefix(input)
+        .ok()
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .unwrap_or(&p.path)
+        .display()
+        .to_string();
+    match &p.entry {
+        Some(entry) => format!("{path} › {entry}"),
+        None => path,
+    }
 }
 
 fn print_dats(path: &std::path::Path, loaded: &Loaded) {

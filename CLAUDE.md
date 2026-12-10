@@ -88,7 +88,7 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 ### Output
 - Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
-- Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), every file that was read and every file that could not be read is listed as it is found, before the counts. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
+- Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), every file that was read and every file that could not be read is listed as it is found, then the counts, then all files that could not be read again, with the reason, so they are easy to find. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
 
 ## Workspace
 

@@ -130,7 +130,13 @@ fn scanning_only_prints_counts_and_never_changes_input() {
 fn verbose_scanning_lists_each_file() {
     let (text, _) = clean_scan("scan-verbose", &["--verbose"]);
     assert!(text.contains("Space Game (USA).sfc"), "{text}");
-    assert!(text.contains("broken.zip"), "{text}");
+    // Listed as found, and again at the end with the reason.
+    assert_eq!(text.matches("broken.zip").count(), 2, "{text}");
+    let end = text.split("Could not be read").nth(1).expect(&text);
+    assert!(
+        end.contains("broken.zip  damaged or unsupported zip archive"),
+        "{text}"
+    );
     assert!(text.contains("1 file read"), "{text}");
     assert!(text.contains("1 file could not be read"), "{text}");
 }
