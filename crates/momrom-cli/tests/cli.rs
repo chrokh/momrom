@@ -72,3 +72,70 @@ fn clean_has_no_priority_flag() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+/// A minimal synthetic SNES P/C DAT.
+const DAT: &str = r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Super Nintendo Entertainment System (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	<game name="Space Game (USA)" id="0001">
+		<rom name="Space Game (USA).sfc" size="4" crc="00000000"/>
+	</game>
+	<game name="Space Game (Europe)" id="0002" cloneofid="0001">
+		<rom name="Space Game (Europe).sfc" size="4" crc="00000001"/>
+	</game>
+</datafile>
+"#;
+
+/// Run `momrom clean` on a small synthetic input and return stdout.
+fn clean_scan(name: &str, extra: &[&str]) -> (String, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("momrom-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let input = dir.join("in");
+    std::fs::create_dir_all(input.join("sub")).unwrap();
+    std::fs::write(dir.join("snes.dat"), DAT).unwrap();
+    std::fs::write(input.join("sub").join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("broken.zip"), b"not a zip").unwrap();
+
+    let out = momrom()
+        .arg("clean")
+        .args(extra)
+        .arg("--dat")
+        .arg(dir.join("snes.dat"))
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    (String::from_utf8_lossy(&out.stdout).into_owned(), input)
+}
+
+#[test]
+fn scanning_only_prints_counts_and_never_changes_input() {
+    let (text, input) = clean_scan("scan", &[]);
+    assert!(!text.contains("Space Game (USA).sfc"), "{text}");
+    assert!(!text.contains("broken.zip"), "{text}");
+    assert!(text.contains("1 file read"), "{text}");
+    assert!(text.contains("1 file could not be read"), "{text}");
+    assert!(text.contains("--verbose"), "{text}");
+    assert_eq!(
+        std::fs::read(input.join("sub").join("Space Game (USA).sfc")).unwrap(),
+        b"abcd"
+    );
+}
+
+#[test]
+fn verbose_scanning_lists_files_that_could_not_be_read() {
+    let (text, _) = clean_scan("scan-verbose", &["--verbose"]);
+    // Files that were read fine are not listed.
+    assert!(!text.contains("Space Game (USA).sfc"), "{text}");
+    assert!(text.contains("1 file read"), "{text}");
+    assert!(text.contains("1 file could not be read"), "{text}");
+    assert_eq!(text.matches("broken.zip").count(), 1, "{text}");
+    assert!(
+        text.contains("broken.zip  damaged or unsupported zip archive"),
+        "{text}"
+    );
+}
