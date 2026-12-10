@@ -2,7 +2,7 @@
 //! to the copies: [`GAMES_REPORT`] (one row per DAT entry) and
 //! [`FILES_REPORT`] (one row per input file).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
@@ -232,6 +232,21 @@ pub fn write_reports(
             ),
             TrafficLight::Red => ("red", String::new()),
         };
+        // Note versions that ranked the same, so it shows how often the
+        // DAT order had to decide.
+        let reason = if c.tied.is_empty() {
+            reason
+        } else {
+            let tie = format!(
+                "same rank as {}, picked by DAT order",
+                names(&mut c.tied.iter().map(|&g| name(g)))
+            );
+            if reason.is_empty() {
+                tie
+            } else {
+                format!("{reason}; {tie}")
+            }
+        };
         // A copy that failed overrides the light.
         let (status, reason) = match outcome.map(|o| &o.status) {
             Some(Status::Failed(e)) => ("failed", e.clone()),
@@ -294,7 +309,7 @@ pub fn write_reports(
     }
     csv.finish()?;
 
-    let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, &source)
+    let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, choices, &source)
         .into_iter()
         .map(|r| FileRow {
             file: source(&scan.files[r.file.0].source),
@@ -381,8 +396,14 @@ fn file_rows(
     scan: &ScanReport,
     matched: &MatchReport,
     outcomes: &[Outcome],
+    choices: Option<&[GroupChoice]>,
     source: &dyn Fn(&Source) -> String,
 ) -> Vec<MatchedRow> {
+    let tied: BTreeSet<(usize, GameId)> = choices
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|c| c.tied.iter().map(|&g| (c.dat, g)))
+        .collect();
     // Lower is more important.
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Part {
@@ -414,7 +435,14 @@ fn file_rows(
                 Some(Status::LeftOut(e)) => (Part::LeftOut, exclusion_reason(e).to_string()),
                 Some(Status::NotChosen(c)) => (
                     Part::NotChosen,
-                    format!("{} was chosen", dats[g.dat].game(*c).name),
+                    if tied.contains(&(g.dat, g.game)) {
+                        format!(
+                            "{} was chosen (same rank, picked by DAT order)",
+                            dats[g.dat].game(*c).name
+                        )
+                    } else {
+                        format!("{} was chosen", dats[g.dat].game(*c).name)
+                    },
                 ),
                 Some(Status::Failed(e)) => (Part::Failed, e.clone()),
                 _ => (Part::Copied, String::new()),

@@ -829,7 +829,10 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let rev0 = rom(4096, 60);
     let rev1 = rom(4096, 61);
     let bios = rom(2048, 62);
+    // Ranks the same as Rev 1: (USA, Europe) counts as USA.
+    let tie = rom(4096, 63);
     fs::write(input.join("game.sfc"), &rev0).unwrap();
+    fs::write(input.join("game tie.sfc"), &tie).unwrap();
     fs::write(input.join("game rev1.sfc"), &rev1).unwrap();
     fs::write(input.join("bios.bin"), &bios).unwrap();
     let d = [dat(&[
@@ -846,6 +849,13 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
             "Game (USA) (Rev 1)",
             "",
             &[rom_xml("Game (USA) (Rev 1).sfc", &rev1)],
+        ),
+        game(
+            "4",
+            Some("1"),
+            "Game (USA, Europe) (Rev 1)",
+            "",
+            &[rom_xml("Game (USA, Europe) (Rev 1).sfc", &tie)],
         ),
         game(
             "3",
@@ -886,18 +896,25 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     );
     assert_eq!(
         p.not_chosen,
-        [NotChosen {
-            dat: 0,
-            game: GameId(0),
-            chosen: GameId(1)
-        }]
+        [
+            NotChosen {
+                dat: 0,
+                game: GameId(0),
+                chosen: GameId(1)
+            },
+            NotChosen {
+                dat: 0,
+                game: GameId(2),
+                chosen: GameId(1)
+            }
+        ]
     );
 
     let out = dir.join("out");
     let written = write(&p, &input, &out, |_| {}).unwrap();
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
     assert_eq!(all[0].status, Status::NotChosen(GameId(1)));
-    assert_eq!(Totals::of(&all).not_chosen, 1);
+    assert_eq!(Totals::of(&all).not_chosen, 2);
     write_reports(&out, &input, &d, &scan, &matched, &all, Some(&choices)).unwrap();
 
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
@@ -905,7 +922,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     assert_eq!(
         lines[1],
         format!(
-            "snes,Game (USA) (Rev 1),green,,{},game rev1.sfc",
+            "snes,Game (USA) (Rev 1),green,\"same rank as Game (USA, Europe) (Rev 1), picked by DAT order\",{},game rev1.sfc",
             csv_path(&["snes", "Game (USA) (Rev 1).sfc"])
         )
     );
@@ -914,7 +931,10 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
     assert!(
         files.contains("game.sfc,4096,")
-            && files.contains(",not chosen,snes,Game (USA),Game (USA) (Rev 1) was chosen,"),
+            && files.contains(",not chosen,snes,Game (USA),Game (USA) (Rev 1) was chosen,")
+            && files.contains(
+                ",not chosen,snes,\"Game (USA, Europe) (Rev 1)\",\"Game (USA) (Rev 1) was chosen (same rank, picked by DAT order)\","
+            ),
         "{files}"
     );
 }

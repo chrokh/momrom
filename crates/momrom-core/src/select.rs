@@ -15,7 +15,7 @@
 //!
 //! Traffic lights: see [`crate::TrafficLight`].
 
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
@@ -307,27 +307,25 @@ impl Ranking {
             .unwrap_or(self.regions.len())
     }
 
-    /// Smaller ranks higher: the position of the best listed language, then
-    /// more listed languages first.
-    fn language_key(&self, game: &Game) -> (usize, Reverse<usize>) {
-        let langs = languages_of(game).unwrap_or_default();
-        if self.languages.is_empty() {
-            // No-Intro leaves languages out when the region implies one, so
-            // none counts as one.
-            return (0, Reverse(game.tags.languages.len().max(1)));
-        }
-        let positions: Vec<usize> = langs
+    /// Smaller ranks higher: the positions of the version's listed
+    /// languages, best first, compared one by one. The best listed language
+    /// decides; if that is the same, the next one does, and so on, so
+    /// `(Sv,En)` ranks above `(Sv)` and `(Sv,De)` when the list is
+    /// `Sv,En,De`. Languages that are not listed never count, so `(Sv)` and
+    /// `(Sv,Fr,De)` rank the same. Versions with no listed language (or an
+    /// unknown one) come last.
+    fn language_key(&self, game: &Game) -> Vec<usize> {
+        let missing = self.languages.len();
+        let mut positions: Vec<usize> = languages_of(game)
+            .unwrap_or_default()
             .iter()
             .filter_map(|l| self.languages.iter().position(|x| x == l))
             .collect();
-        (
-            positions
-                .iter()
-                .copied()
-                .min()
-                .unwrap_or(self.languages.len()),
-            Reverse(positions.len()),
-        )
+        positions.sort_unstable();
+        positions.dedup();
+        // Pad, so that having the next listed language beats not having it.
+        positions.resize(missing, missing);
+        positions
     }
 }
 
@@ -349,6 +347,10 @@ pub struct GroupChoice {
     /// Allowed versions that were found but rank below `chosen`, in rank
     /// order. They are not copied.
     pub not_chosen: Vec<GameId>,
+    /// Versions in `not_chosen` that rank the same as `chosen`: nothing in
+    /// the priority order told them apart, so the earlier one in the group
+    /// (the parent first) was picked.
+    pub tied: Vec<GameId>,
     /// Versions that were found but filtered out, with why, in DAT order.
     pub left_out: Vec<(GameId, Exclusion)>,
 }
@@ -415,7 +417,7 @@ pub fn select(
                 allowed.iter().copied().filter(|g| is_found(g)).collect();
             rank(&mut found_allowed);
 
-            let (light, chosen, better, not_chosen) = match found_allowed.split_first() {
+            let (light, chosen, better, not_chosen, tied) = match found_allowed.split_first() {
                 Some((&chosen, rest)) => {
                     let better: Vec<GameId> = allowed
                         .iter()
@@ -429,14 +431,29 @@ pub fn select(
                     } else {
                         TrafficLight::Yellow
                     };
-                    (light, Some(chosen), better, rest.to_vec())
+                    let tied: Vec<GameId> = rest
+                        .iter()
+                        .copied()
+                        .filter(|&g| {
+                            ranking.compare(dat.game(g), dat.game(chosen)) == Ordering::Equal
+                        })
+                        .collect();
+                    (light, Some(chosen), better, rest.to_vec(), tied)
                 }
-                None if !left_out.is_empty() => {
-                    (TrafficLight::Orange, None, allowed.clone(), Vec::new())
-                }
-                None if !allowed.is_empty() => {
-                    (TrafficLight::Red, None, allowed.clone(), Vec::new())
-                }
+                None if !left_out.is_empty() => (
+                    TrafficLight::Orange,
+                    None,
+                    allowed.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                None if !allowed.is_empty() => (
+                    TrafficLight::Red,
+                    None,
+                    allowed.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
                 None => continue,
             };
             out.push(GroupChoice {
@@ -446,6 +463,7 @@ pub fn select(
                 chosen,
                 better,
                 not_chosen,
+                tied,
                 left_out,
             });
         }
@@ -619,7 +637,7 @@ mod tests {
         let ranking = Ranking {
             order: priority_order(priority).unwrap(),
             regions,
-            languages: Vec::new(),
+            languages: ["En", "Fr", "De"].map(String::from).to_vec(),
         };
         select(
             std::slice::from_ref(dat),
@@ -648,6 +666,29 @@ mod tests {
         assert_eq!(name(&d, c.chosen), Some("Alpha (USA)"));
         assert_eq!(c.not_chosen, [GameId(1)]);
         assert!(c.better.is_empty());
+        assert!(c.tied.is_empty());
+    }
+
+    #[test]
+    fn versions_that_rank_the_same_are_listed_as_tied() {
+        let d = pc_dat(&[
+            ("1", None, "Beta Game (USA)"),
+            ("2", Some("1"), "Beta Game (USA) (Alt 1)"),
+            ("3", Some("1"), "Beta Game (USA, Europe)"),
+        ]);
+        let c = &default_choice(
+            &d,
+            &[
+                "Beta Game (USA)",
+                "Beta Game (USA) (Alt 1)",
+                "Beta Game (USA, Europe)",
+            ],
+        )[0];
+        assert_eq!(name(&d, c.chosen), Some("Beta Game (USA)"));
+        // (USA, Europe) ranks as USA: the same as the parent, so DAT order
+        // decided. The (Alt 1) ranks lower, so it is not tied.
+        assert_eq!(c.not_chosen, [GameId(2), GameId(1)]);
+        assert_eq!(c.tied, [GameId(2)]);
     }
 
     #[test]
@@ -849,32 +890,40 @@ mod tests {
     }
 
     #[test]
-    fn listed_languages_rank_in_order_then_by_how_many() {
+    fn listed_languages_rank_one_by_one() {
         let ranking = Ranking {
             order: DEFAULT_PRIORITY.to_vec(),
             regions: vec!["Europe".to_string()],
-            languages: vec!["Sv".to_string(), "En".to_string()],
+            languages: vec!["Sv".to_string(), "En".to_string(), "De".to_string()],
         };
         let mut names = vec![
             "A (Europe) (Fr,De)",
             "A (Europe) (En,Fr,De)",
-            "A (Europe) (En,Sv)",
+            "A (Europe) (Sv,De)",
             "A (Europe) (En,Fr)",
+            "A (Europe) (Sv,Fr)",
+            "A (Europe) (En,Sv)",
             "A (Europe) (Sv)",
         ];
         names.sort_by(|a, b| ranking.compare(&game(a), &game(b)));
         assert_eq!(
             names,
             [
-                // Swedish first; with both listed languages first.
+                // Swedish first; then the next listed language decides.
                 "A (Europe) (En,Sv)",
+                "A (Europe) (Sv,De)",
+                // Unlisted languages do not count: these two tie, DAT order.
+                "A (Europe) (Sv,Fr)",
                 "A (Europe) (Sv)",
-                // Then English, in DAT order (other languages do not count).
+                // Then English, with German before without.
                 "A (Europe) (En,Fr,De)",
                 "A (Europe) (En,Fr)",
-                // No listed language last.
                 "A (Europe) (Fr,De)",
             ]
+        );
+        assert_eq!(
+            ranking.compare(&game("A (Europe) (Sv)"), &game("A (Europe) (Sv,Fr,Es)")),
+            Ordering::Equal
         );
         // An implied language counts like a tag.
         assert_eq!(
