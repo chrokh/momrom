@@ -148,7 +148,7 @@ fn verifies_by_sha1_and_reports_unknown_files() {
     );
     assert_eq!(r.games.len(), 1);
     assert_eq!(r.games[0].game, GameId(0));
-    assert!(r.games[0].is_complete());
+    assert!(r.games[0].missing_variants.is_empty());
     assert_eq!(r.games[0].roms[0].chosen.file, FileId(0));
     assert_eq!(r.games[0].roms[0].chosen.header, None);
     assert_eq!(r.unknown.len(), 1);
@@ -360,7 +360,7 @@ fn bios_is_its_own_category() {
 }
 
 #[test]
-fn games_with_several_roms_list_what_is_missing() {
+fn games_with_several_roms_list_the_variants_not_found() {
     let a = rom(1024, 12);
     let b = rom(1024, 13);
     let d = dat(
@@ -374,8 +374,7 @@ fn games_with_several_roms_list_what_is_missing() {
         )],
     );
     let r = run(&[d], vec![loose("in/a.bin", &a)]);
-    assert!(!r.games[0].is_complete());
-    assert_eq!(r.games[0].missing, [1]);
+    assert_eq!(r.games[0].missing_variants, [1]);
 }
 
 #[test]

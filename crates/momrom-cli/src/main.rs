@@ -215,9 +215,6 @@ fn copy_files(
     for (i, d) in dats.iter().enumerate() {
         let t = Totals::of(outcomes.iter().filter(|o| o.dat == i));
         let mut parts = vec![format!("{} {copied}", ui::count(t.copied))];
-        if t.partly > 0 {
-            parts.push(paint(WARN, format!("{} partly", ui::count(t.partly))));
-        }
         if t.left_out > 0 {
             parts.push(format!("{} left out", ui::count(t.left_out)));
         }
@@ -310,7 +307,7 @@ fn shown_source(input: &Path, source: &Source) -> String {
 }
 
 /// Report what was found per system, as games, then duplicates, unknown
-/// files and incomplete games. With `verbose`, list them.
+/// files. With `verbose`, list them.
 fn print_matches(
     input: &Path,
     dats: &[Dat],
@@ -395,27 +392,6 @@ fn print_matches(
                         println!("      {} {}", paint(DIM, "·"), paint(DIM, file(d)));
                     }
                 }
-            }
-        }
-    }
-
-    let incomplete: Vec<_> = matched.all().filter(|g| !g.is_complete()).collect();
-    if !incomplete.is_empty() {
-        println!(
-            "  {} {} only partly found{}",
-            paint(WARN, "⚠"),
-            ui::plural(incomplete.len(), "game", "games"),
-            hint(incomplete.len())
-        );
-        if verbose {
-            for g in incomplete {
-                let roms = &dats[g.dat].game(g.game).roms;
-                let missing: Vec<_> = g.missing.iter().map(|&r| roms[r].name.as_str()).collect();
-                println!(
-                    "    {}  {}",
-                    name(g.dat, g.game),
-                    paint(DIM, format!("missing: {}", missing.join(", ")))
-                );
             }
         }
     }

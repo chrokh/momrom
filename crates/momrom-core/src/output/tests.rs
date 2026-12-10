@@ -286,8 +286,7 @@ fn plans_every_allowed_version_with_the_dat_names() {
         [
             sys.join("Game (USA).sfc"),
             sys.join("Game (Europe).sfc"),
-            sys.join("Two Parts (USA)")
-                .join("Two Parts (USA) (Part 1).bin"),
+            sys.join("Two Parts (USA) (Part 1).bin"),
             sys.join(BIOS_FOLDER).join("[BIOS] Boot (Japan).bin"),
         ]
     );
@@ -583,10 +582,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
             Status::Copied,
             Status::Missing,
             Status::LeftOut(Exclusion::Type(ExcludableType::Beta)),
-            Status::Partly {
-                missing: 1,
-                total: 2
-            },
+            Status::Copied,
             // The two filler entries.
             Status::Missing,
             Status::Missing,
@@ -596,8 +592,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     assert_eq!(
         Totals::of(&all),
         Totals {
-            copied: 1,
-            partly: 1,
+            copied: 2,
             left_out: 1,
             failed: 0,
             missing: 3
@@ -621,7 +616,9 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
     assert_eq!(lines[3], "snes,Game (USA) (Beta),left out,beta,,beta.sfc");
     assert!(
-        lines[4].starts_with("snes,Two Parts (USA),partly copied,1 of 2 files missing,"),
+        lines[4].starts_with(
+            "snes,Two Parts (USA),copied,variant not found: Two Parts (USA) (Part 2).bin,"
+        ),
         "{}",
         lines[4]
     );
@@ -652,7 +649,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
             format!(
                 "part1.bin,2048,{},copied,snes,Two Parts (USA),,{}",
                 crc(&part1),
-                csv_path(&["snes", "Two Parts (USA)", "Two Parts (USA) (Part 1).bin"])
+                csv_path(&["snes", "Two Parts (USA) (Part 1).bin"])
             ),
             format!(
                 r#"usa.sfc,4096,{},copied,snes,"Game (Japan, USA)",,{}"#,
@@ -675,4 +672,94 @@ fn csv_path(parts: &[&str]) -> String {
     } else {
         s
     }
+}
+
+#[test]
+fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
+    let dir = temp_dir("variants");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // A headerless ROM as the DAT lists it, and the user's file with an
+    // iNES header in front of it.
+    let plain = rom(8192, 40);
+    let mut headered = b"NES\x1a".to_vec();
+    headered.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    headered.extend_from_slice(&plain);
+    fs::write(input.join("Bases Loaded (USA).nes"), &headered).unwrap();
+    let other = rom(8192, 41);
+    let loose = rom(4096, 42);
+    fs::write(input.join("Other.unh"), &loose).unwrap();
+    let nes = Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Nintendo Entertainment System (Headerless) (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+	{}
+</datafile>"#,
+        game(
+            "1",
+            None,
+            "Bases Loaded (USA)",
+            "",
+            &[
+                rom_xml("Bases Loaded (USA).unh", &plain),
+                rom_xml("Bases Loaded (USA) (No EXP chip).unh", &other),
+            ],
+        ),
+        game(
+            "2",
+            None,
+            "Other (USA)",
+            "",
+            &[rom_xml("Other (USA).unh", &loose)],
+        ),
+        game(
+            "3",
+            Some("2"),
+            "Other (Europe)",
+            "",
+            &[rom_xml("Other (Europe).unh", &rom(4096, 43))],
+        ),
+    ))
+    .unwrap();
+    let d = [nes];
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    let sys = PathBuf::from("nes");
+    assert_eq!(
+        dests,
+        [
+            // No game folder, and `.nes` because the copy has a header.
+            sys.join("Bases Loaded (USA).nes"),
+            // No header: the DAT's name is kept.
+            sys.join("Other (USA).unh"),
+        ]
+    );
+
+    let index = Index::new(&d);
+    let matched = matching::match_files(&d, &index, &scan);
+    let all = outcomes(&d, &scan, &matched, &p, None);
+    assert_eq!(all[0].status, Status::Copied);
+    assert_eq!(all[0].missing_variants, [1]);
+    assert_eq!(Totals::of(&all).copied, 2);
+
+    // The copy is the user's file, header and all.
+    let out = dir.join("out");
+    write(&p, &input, &out, |_| {}).unwrap();
+    assert_eq!(
+        fs::read(out.join("nes").join("Bases Loaded (USA).nes")).unwrap(),
+        headered
+    );
+}
+
+#[test]
+fn extensions_are_replaced_case_insensitively() {
+    assert_eq!(with_extension("A (USA).unh", "nes"), "A (USA).nes");
+    assert_eq!(with_extension("A (USA).NES", "nes"), "A (USA).NES");
+    assert_eq!(with_extension("A", "nes"), "A.nes");
+    assert_eq!(with_extension("A (Rev 1.1)", "nes"), "A (Rev 1.1).nes");
 }
