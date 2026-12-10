@@ -51,7 +51,7 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
   - One file can verify the same ROM in several games or DATs, and is then used for each.
 - **Headers:** SNES copier headers (size % 1024 == 512) and NES iNES headers (`NES\x1A`) are detected, and such files are hashed both with and without the header, so matching can use either. The copy is unchanged.
 - **Mega Drive `.smd`** (interleaved, issue #2): a 512-byte header with `0xAA 0xBB` at offset 8, then 16 KiB blocks with the odd bytes in the first half and the even bytes in the second. Such files are also hashed with the header skipped and the blocks de-interleaved in memory, so they match the DAT. The copy is the unchanged `.smd`, named after the DAT entry with the extension `.smd`. SNES copier headers can carry the same marker, so a file that fits both rules gets both headerless hashes, and the DATs decide.
-- **Several ROMs in one game are variants, not parts.** In the cartridge DATs we support, a `<game>` with more than one ROM lists alternatives, e.g. `Bases Loaded (USA)` with and without its EXP chip. Any one of them is the whole game, so a game is found as soon as one ROM is; the others are reported as variants not found. Every found variant is copied, side by side, with no game folder. (Disc systems will need parts; decide then.)
+- **Several ROMs in one game are variants, not parts.** In the cartridge DATs we support, a `<game>` with more than one ROM lists alternatives, e.g. `Bases Loaded (USA)` with and without its EXP chip. Any one of them is the whole game, so a game is found as soon as one ROM is; the others are reported as variants not found. `clean` copies every found variant, side by side, with no game folder. `1g1r` copies only one: the first found variant in DAT order (the others are `other ROM copied`, `first ROM in DAT preferred`). This differs from igir, which treats the ROMs of a game as parts and needs all of them. (Disc systems will need parts; decide then.)
 - **BIOS** entries (`isbios`) are their own category. They skip 1G1R selection, and every verified BIOS is copied to its own subfolder.
 - **Duplicates:** pick one source deterministically (an exact file before one with a copier header, then loose before archived, then shortest path, then path order), and list the others.
 - **Unidentified files:** only reported, never copied.
@@ -59,8 +59,8 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
 
 ### Commands
 ```
-momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
-momrom clean --dat <file|dir> [--regions ...]              [--include ...]       [--dry-run] [--no-cache] [--verbose] <in> <out>
+momrom 1g1r  --dat <file|dir> --regions Europe,USA,World  --languages Sv,En  [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
+momrom clean --dat <file|dir> [--regions ...]              [--languages ...]  [--include ...]       [--dry-run] [--no-cache] [--verbose] <in> <out>
 ```
 - Flags only, with no config file.
 - Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip and Unofficial. `--include` turns them back on. Name-tag variants map onto these: `Auto Demo` and `Tech Demo` are Demo, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.
@@ -68,15 +68,22 @@ momrom clean --dat <file|dir> [--regions ...]              [--include ...]      
 - `(Unl)`, unlicensed games that were sold in stores (e.g. Tengen), are **included** by default. igir also treats them as real releases.
 - `(Aftermarket)`, games made after the console's commercial life (homebrew, often sold on new cartridges), are **included** by default, like igir. There is no flag to exclude them in v0.1.
 - **Re-releases** are versions of the same game, not a separate type. They include `(Virtual Console)`, `(Switch Online)`, `(Evercade)`, `(Classic Mini)`, ROMs taken from collections (`... Collection`) and similar, from a fixed list in `dat::tags`. They are ranked below original releases (see Selection).
-- `--regions` is both an **allow-list and a priority order** in `1g1r` (default `USA,World,Europe`). In `clean` it is an optional filter that is off by default.
-- **No language flag** in v0.1 (issue #3).
+- `--regions` is both an **allow-list and a priority order** in `1g1r`, and **required** there: which regions come first is personal (a Swedish user wants Europe before USA), so there is no default to guess wrong. Without it (or without `--languages`), `1g1r` stops after reading the DATs and before scanning, with an example and every region (and language) in the user's DATs. Unknown regions and languages are also caught before scanning. In `clean` it is an optional filter that is off by default.
+- `--languages` (issue #3) works like `--regions`: in `1g1r` it is **required** and both an **allow-list and a priority order**, because one region often has several versions in different languages (`(Europe) (En,Fr,De)`, `(Europe) (Fr,De)`). In `clean` it is an optional filter that is off by default. A version passes if any of its languages is listed. The `languages` criterion compares the listed languages a version has, best first, one by one: the best listed language decides, and if that is the same, the next one does (with `Sv,En,De`, `(Sv,En)` beats `(Sv,De)`, which beats `(Sv)`). Unlisted languages never count, so `(Sv)` and `(Sv,Fr,De)` rank the same. Versions with no listed or an unknown language come last. Without language tags, the language comes from the region with a fixed table in `select` (USA, Europe, World, UK and Australia are En, Japan is Ja, Germany is De, ...). Regions with no single language (Canada, Belgium, Switzerland, Scandinavia, Asia, ...) give an unknown language, and such versions are never filtered out by language. Versions filtered out by language count as left out (orange). Codes are checked against the languages in the DATs, ignoring case.
 
 ### Selection (`1g1r`), opinionated defaults
 1. Drop excluded types.
-2. Drop regions that are not in the list.
-3. Rank by the priority order. The default is: original release before re-release, then region order, then most languages, then highest revision, then good dump before bad dump, then regular dump before `(Alt)`.
+2. Drop versions with none of the listed regions, or none of the listed languages.
+3. Rank by the priority order. The default is: original release before re-release, then region order, then language order, then highest revision, then good dump before bad dump, then regular dump before `(Alt)`.
 
 Example: with only the Virtual Console version, the game is yellow (copied, but the original would be better). With the original, it is green.
+
+Details (`select::select`):
+- A version with several regions ranks by its best one, e.g. `(Japan, USA)` counts as USA.
+- Versions that rank the same go to the earlier one in the group (the parent first). Such ties are noted in `momrom-files.csv` (`same rank (DAT order decided)`), so it shows how often the DAT order decides. A missing version only makes a game yellow if it ranks *strictly* higher.
+- Versions whose ROMs are all `nodump` can never be found, so they never count as better.
+- Groups with no allowed version at all (only betas, only regions the user did not ask for) are left out unless something was found for them (then orange). Nobody is missing a game they did not want.
+- BIOS entries are not part of 1G1R; every found BIOS is copied, as in `clean`.
 
 The ranking order can be changed with `--priority` (`1g1r` only). It takes a partial list: the listed criteria come first, in the given order, and the rest keep the default order. Criteria: `original`, `region`, `languages`, `revision`, `good-dump`, `no-alt`. For example, `--priority region` ranks region above original vs. re-release. Duplicates are an error.
 
@@ -92,9 +99,20 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 - Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. The copy keeps the file's own format as long as Knulli supports it, and the extension follows that format: a copy with an iNES header always gets `.nes`, even where the headerless DAT says otherwise (e.g. `.unh`), and an `.smd` copy gets `.smd`, so emulators read it correctly. System folders use Knulli's ROM folder names: `nes`, `snes`, `megadrive`, `gb`, `gbc`, `gba`. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
 - Terminal output is a summary: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. After matching, one line per system with games found (BIOS counted separately), then counts of identified files, extra copies and files not recognized; `--verbose` lists those, sorted. Then totals per system (`1g1r`: a color summary). Copy failures are always listed.
-- **Reports:** a real run writes two CSV files in the root of the output folder (new files, like every copy). `--dry-run` writes neither.
-  - `momrom-games.csv`, from the DAT's side: one row per DAT entry, in DAT order, with what happened to it (`clean`: copied (with any variants not found as the reason), left out and why, failed, missing; `1g1r`: the traffic light). Columns: system, game, status, reason, output, source.
-  - `momrom-files.csv`, from the user's side: one row per input file (loose file or archive entry), sorted by path, so every file appears exactly once: copied, failed, left out, extra copy (and which file was used instead), not recognized (and whether it was read at all) or could not be read. A file used for several games lists them all. Columns: file, size, crc32, status, system, game, reason, output.
+- **Reports:** a real run writes two CSV files in the root of the output folder (new files, like every copy). `--dry-run` writes neither. **Every cell holds exactly one value**: where something has several values, the row is repeated instead.
+  - `momrom-games.csv`, from the DAT's side, in DAT order, one row per copied (or found) file of each game, or one row with no file when there is none. There is no reason column: the status says what happened, and why a file was filtered out or lost to a better version is in `momrom-files.csv`.
+    - `clean`: one row per DAT entry. Columns: system, game, status (`copied`, `filtered out`, `failed`, `missing`), variant missing (`yes` if some variants were not found), output, source.
+    - `1g1r`: one row per game group, with its traffic light spelled out as the status: `best match copied` (green), `alternative match copied` (yellow), `only filtered out found` (orange), `not found` (red), or `copy failed`. The game is the chosen version (or the parent if none). Columns: system, game, status, output, source. Only one variant is copied, so a game never has more than one row.
+  - `momrom-files.csv`, from the user's side: one row per input file (loose file or archive entry) and game, sorted by path, so every file appears at least once and a file used for several games once per game. Columns: file, size, crc32, status, reason, system, game, output. Status and reason:
+    - `copied`
+    - `failed`: `unsafe name`, `name taken`, `read error`, `damaged archive`, `password protected`, `file changed`, `already exists`, `write error`
+    - `filtered out` (the version may not be included at all): `region not wanted`, `language not wanted`, or the type, e.g. `beta`, `demo`
+    - `lost to better version` (`1g1r`: allowed, but another version of the game was copied), by the criterion on which it lost: `re-release`, `worse region`, `worse languages`, `older revision`, `bad dump`, `alt dump`, or `same rank (DAT order decided)`
+    - `other ROM copied` (`1g1r`: another variant of the same version was copied): `first ROM in DAT preferred`
+    - `extra copy`: `other file used`
+    - `not recognized`: `not in DATs` (an empty `crc32` means it was not read, because no ROM in the DATs has its size)
+    - `could not be read`: `read error`, `damaged archive`, `password protected`
+  - Reasons are **fixed strings** (constants and `lost_on` in `output::report`, `kind()` on the error types), so they are easy to filter and count. They never contain game or file names or commas. The system's own error text is shown in the terminal (`--verbose` for files that could not be read), not in the reports.
 - The library returns structured data.
 
 ## Workspace
@@ -130,7 +148,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M2: scanning: loose, zip, 7z, hashing, SNES/NES headers, `.smd` detection
 - [x] M3: matching: verified, duplicates, unknown, BIOS
 - [x] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
-- [ ] M5: `1g1r`: selection and traffic lights
+- [x] M5: `1g1r`: selection and traffic lights
 - [ ] M6: v0.1: real-DAT tests, README polish, first release
 
 ## README tone

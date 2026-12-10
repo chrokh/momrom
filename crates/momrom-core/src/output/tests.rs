@@ -304,6 +304,7 @@ fn plans_every_allowed_version_with_the_dat_names() {
     let filter = Filter {
         regions: Some(vec!["Europe".to_string()]),
         include: vec![ExcludableType::Beta],
+        languages: None,
     };
     let (_, p) = plan(&d, &input, &filter);
     let names: Vec<_> = p
@@ -594,18 +595,19 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         Totals {
             copied: 2,
             left_out: 1,
+            not_chosen: 0,
             failed: 0,
             missing: 3
         }
     );
 
-    let [games, files] = write_reports(&out, &input, &d, &scan, &matched, &all).unwrap();
+    let [games, files] = write_reports(&out, &input, &d, &scan, &matched, &all, None).unwrap();
     assert_eq!(games, out.join(GAMES_REPORT));
     assert_eq!(files, out.join(FILES_REPORT));
 
     let csv = fs::read_to_string(&games).unwrap();
     let lines: Vec<_> = csv.lines().collect();
-    assert_eq!(lines[0], "system,game,status,reason,output,source");
+    assert_eq!(lines[0], "system,game,status,variant missing,output,source");
     assert_eq!(
         lines[1],
         format!(
@@ -614,11 +616,9 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         )
     );
     assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
-    assert_eq!(lines[3], "snes,Game (USA) (Beta),left out,beta,,beta.sfc");
+    assert_eq!(lines[3], "snes,Game (USA) (Beta),filtered out,,,beta.sfc");
     assert!(
-        lines[4].starts_with(
-            "snes,Two Parts (USA),copied,variant not found: Two Parts (USA) (Part 2).bin,"
-        ),
+        lines[4].starts_with("snes,Two Parts (USA),copied,yes,"),
         "{}",
         lines[4]
     );
@@ -632,27 +632,27 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     assert_eq!(
         lines,
         [
-            "file,size,crc32,status,system,game,reason,output".to_string(),
+            "file,size,crc32,status,reason,system,game,output".to_string(),
             format!(
-                "beta.sfc,4096,{},left out,snes,Game (USA) (Beta),beta,",
+                "beta.sfc,4096,{},filtered out,beta,snes,Game (USA) (Beta),",
                 crc(&beta)
             ),
             format!(
-                r#"copy of usa.sfc,4096,{},extra copy,snes,"Game (Japan, USA)",usa.sfc was used,"#,
+                r#"copy of usa.sfc,4096,{},extra copy,other file used,snes,"Game (Japan, USA)","#,
                 crc(&usa)
             ),
             // This scan reads every file (no fast path), so it has a CRC32.
             format!(
-                "notes.txt,5,{},not recognized,,,matches nothing in the DATs,",
+                "notes.txt,5,{},not recognized,not in DATs,,,",
                 crc(b"hello")
             ),
             format!(
-                "part1.bin,2048,{},copied,snes,Two Parts (USA),,{}",
+                "part1.bin,2048,{},copied,,snes,Two Parts (USA),{}",
                 crc(&part1),
                 csv_path(&["snes", "Two Parts (USA) (Part 1).bin"])
             ),
             format!(
-                r#"usa.sfc,4096,{},copied,snes,"Game (Japan, USA)",,{}"#,
+                r#"usa.sfc,4096,{},copied,,snes,"Game (Japan, USA)",{}"#,
                 crc(&usa),
                 csv_path(&["snes", "Game (Japan, USA).sfc"])
             ),
@@ -660,7 +660,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     );
 
     // The reports are new files too: they never replace anything.
-    assert!(write_reports(&out, &input, &d, &scan, &matched, &all).is_err());
+    assert!(write_reports(&out, &input, &d, &scan, &matched, &all, None).is_err());
 }
 
 /// A relative path as the report writes it, quoted if needed.
@@ -814,4 +814,174 @@ fn smd_files_are_copied_unchanged_as_smd() {
     let out = dir.join("out");
     write(&p, &input, &out, |_| {}).unwrap();
     assert_eq!(fs::read(out.join(dest)).unwrap(), smd);
+}
+
+#[test]
+fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
+    use crate::TrafficLight;
+    use crate::select::{self, DEFAULT_PRIORITY, Ranking};
+
+    let dir = temp_dir("1g1r");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let rev0 = rom(4096, 60);
+    let rev1 = rom(4096, 61);
+    let bios = rom(2048, 62);
+    // Ranks the same as Rev 1: (USA, Europe) counts as USA.
+    let tie = rom(4096, 63);
+    fs::write(input.join("game.sfc"), &rev0).unwrap();
+    fs::write(input.join("game tie.sfc"), &tie).unwrap();
+    // A second variant of the chosen version: only the first is copied.
+    let chip = rom(4096, 64);
+    fs::write(input.join("game chip.sfc"), &chip).unwrap();
+    fs::write(input.join("game rev1.sfc"), &rev1).unwrap();
+    fs::write(input.join("bios.bin"), &bios).unwrap();
+    let d = [dat(&[
+        game(
+            "1",
+            None,
+            "Game (USA)",
+            "",
+            &[rom_xml("Game (USA).sfc", &rev0)],
+        ),
+        game(
+            "2",
+            Some("1"),
+            "Game (USA) (Rev 1)",
+            "",
+            &[
+                rom_xml("Game (USA) (Rev 1).sfc", &rev1),
+                rom_xml("Game (USA) (Rev 1) (Chip).sfc", &chip),
+            ],
+        ),
+        game(
+            "4",
+            Some("1"),
+            "Game (USA, Europe) (Rev 1)",
+            "",
+            &[rom_xml("Game (USA, Europe) (Rev 1).sfc", &tie)],
+        ),
+        game(
+            "3",
+            None,
+            "[BIOS] Boot (USA)",
+            r#" isbios="yes""#,
+            &[rom_xml("[BIOS] Boot (USA).bin", &bios)],
+        ),
+    ])];
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let filter = Filter {
+        regions: Some(vec!["USA".to_string()]),
+        include: Vec::new(),
+        languages: None,
+    };
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions: vec!["USA".to_string()],
+        languages: Vec::new(),
+    };
+    let choices = select::select(&d, &matched, &filter, &ranking);
+    // The game and the filler group (nothing found, USA: red).
+    let lights: Vec<_> = choices.iter().map(|c| c.light).collect();
+    assert_eq!(lights, [TrafficLight::Green, TrafficLight::Red]);
+
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(
+        dests,
+        [
+            PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),
+            PathBuf::from(SNES)
+                .join(BIOS_FOLDER)
+                .join("[BIOS] Boot (USA).bin"),
+        ]
+    );
+    assert_eq!(
+        p.not_chosen,
+        [
+            NotChosen {
+                dat: 0,
+                game: GameId(0),
+                chosen: GameId(1)
+            },
+            NotChosen {
+                dat: 0,
+                game: GameId(2),
+                chosen: GameId(1)
+            }
+        ]
+    );
+
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    assert_eq!(all[0].status, Status::NotChosen(GameId(1)));
+    assert_eq!(Totals::of(&all).not_chosen, 2);
+    write_reports(&out, &input, &d, &scan, &matched, &all, Some(&choices)).unwrap();
+
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    let lines: Vec<_> = games.lines().collect();
+    assert_eq!(
+        lines[1],
+        format!(
+            "snes,Game (USA) (Rev 1),best match copied,{},game rev1.sfc",
+            csv_path(&["snes", "Game (USA) (Rev 1).sfc"])
+        )
+    );
+    assert_eq!(lines[2], "snes,Filler (USA),not found,,");
+    assert_eq!(lines.len(), 3);
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    assert!(
+        files.contains("game.sfc,4096,")
+            && files.contains(",lost to better version,older revision,snes,Game (USA),")
+            && files.contains("game chip.sfc,4096,")
+            && files.contains(",other ROM copied,first ROM in DAT preferred,snes,Game (USA) (Rev 1),")
+            && files.contains(
+                ",lost to better version,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
+            ),
+        "{files}"
+    );
+}
+
+#[test]
+fn a_file_used_for_several_games_gets_a_row_for_each() {
+    let dir = temp_dir("several");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let data = rom(4096, 70);
+    fs::write(input.join("same.sfc"), &data).unwrap();
+    let d = [dat(&[
+        game(
+            "1",
+            None,
+            "One (USA)",
+            "",
+            &[rom_xml("One (USA).sfc", &data)],
+        ),
+        game(
+            "2",
+            None,
+            "Two (USA)",
+            "",
+            &[rom_xml("Two (USA).sfc", &data)],
+        ),
+    ])];
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let p = plan_clean(&d, &scan, &matched, &Filter::default());
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    let rows: Vec<_> = files
+        .lines()
+        .filter(|l| l.starts_with("same.sfc,"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{files}");
+    assert!(rows[0].contains(",copied,,snes,One (USA),"), "{files}");
+    assert!(rows[1].contains(",copied,,snes,Two (USA),"), "{files}");
 }

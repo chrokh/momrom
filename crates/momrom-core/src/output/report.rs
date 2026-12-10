@@ -2,16 +2,47 @@
 //! to the copies: [`GAMES_REPORT`] (one row per DAT entry) and
 //! [`FILES_REPORT`] (one row per input file).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::{Plan, WriteReport, system_folder};
+use crate::TrafficLight;
 use crate::dat::{Dat, GameId};
 use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{ScanReport, Source};
-use crate::select::Exclusion;
+use crate::select::{Criterion, Exclusion, GroupChoice};
+
+// Every cell in the reports holds one value. Reasons are fixed strings,
+// so they are easy to filter and count; names of games and files are
+// never part of a reason, and the system's own error text goes in a
+// separate `detail` column.
+
+/// 1g1r, lost to better version: ranked the same as the chosen version, so the DAT
+/// order (parent first) decided.
+pub const TIE: &str = "same rank (DAT order decided)";
+/// 1g1r, other ROM copied: the ROMs of a game are variants (e.g. with and
+/// without a chip), and the first one in the DAT was copied.
+pub const FIRST_ROM_PREFERRED: &str = "first ROM in DAT preferred";
+/// An extra copy of a ROM; another file was copied.
+pub const OTHER_FILE_USED: &str = "other file used";
+/// Not recognized: the file is not in any DAT. (Whether it was read at
+/// all shows in the CRC32 column.)
+pub const NOT_IN_DATS: &str = "not in DATs";
+
+/// 1g1r, lost to better version: why this version lost to the chosen one, by the
+/// criterion that decided.
+pub fn lost_on(c: Criterion) -> &'static str {
+    match c {
+        Criterion::Original => "re-release",
+        Criterion::Region => "worse region",
+        Criterion::Languages => "worse languages",
+        Criterion::Revision => "older revision",
+        Criterion::GoodDump => "bad dump",
+        Criterion::NoAlt => "alt dump",
+    }
+}
 
 /// The report on every DAT entry, in the root of the output folder.
 pub const GAMES_REPORT: &str = "momrom-games.csv";
@@ -28,10 +59,26 @@ pub enum Status {
     Copied,
     /// Found, but a filter left it out.
     LeftOut(Exclusion),
+    /// Found, but `1g1r` picked this other version of the game instead.
+    NotChosen(GameId),
     /// Found, but could not be copied.
-    Failed(String),
+    Failed(Failure),
     /// Not found.
     Missing,
+}
+
+/// Why a copy failed: a fixed `kind` for reports (see
+/// [`crate::scan::ProblemReason::kind`]) and the full message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 /// One DAT entry and what happened to it.
@@ -59,6 +106,7 @@ pub struct Outcome {
 pub struct Totals {
     pub copied: usize,
     pub left_out: usize,
+    pub not_chosen: usize,
     pub failed: usize,
     pub missing: usize,
 }
@@ -70,6 +118,7 @@ impl Totals {
             match o.status {
                 Status::Copied => t.copied += 1,
                 Status::LeftOut(_) => t.left_out += 1,
+                Status::NotChosen(_) => t.not_chosen += 1,
                 Status::Failed(_) => t.failed += 1,
                 Status::Missing => t.missing += 1,
             }
@@ -95,21 +144,30 @@ pub fn outcomes(
     for c in &plan.copies {
         copies.entry((c.dat, c.game)).or_default().push(c);
     }
-    let mut problems: BTreeMap<Key, String> = BTreeMap::new();
+    let mut problems: BTreeMap<Key, Failure> = BTreeMap::new();
     for s in &plan.skipped {
-        problems
-            .entry((s.dat, s.game))
-            .or_insert_with(|| s.reason.to_string());
+        problems.entry((s.dat, s.game)).or_insert_with(|| Failure {
+            kind: s.reason.kind(),
+            message: s.reason.to_string(),
+        });
     }
     for f in written.iter().flat_map(|w| &w.failed) {
         problems
             .entry((f.copy.dat, f.copy.game))
-            .or_insert_with(|| f.error.to_string());
+            .or_insert_with(|| Failure {
+                kind: f.error.kind(),
+                message: f.error.to_string(),
+            });
     }
     let left_out: BTreeMap<Key, &Exclusion> = plan
         .excluded
         .iter()
         .map(|e| ((e.dat, e.game), &e.reason))
+        .collect();
+    let not_chosen: BTreeMap<Key, GameId> = plan
+        .not_chosen
+        .iter()
+        .map(|n| ((n.dat, n.game), n.chosen))
         .collect();
 
     let mut out = Vec::new();
@@ -126,6 +184,8 @@ pub fn outcomes(
             };
             let status = if let Some(reason) = left_out.get(&key) {
                 Status::LeftOut((*reason).clone())
+            } else if let Some(chosen) = not_chosen.get(&key) {
+                Status::NotChosen(*chosen)
             } else if let Some(error) = problems.get(&key) {
                 Status::Failed(error.clone())
             } else if found.contains_key(&key) {
@@ -155,13 +215,20 @@ pub fn outcomes(
 /// Write both reports into `output`, as new files, and return their paths
 /// (games first).
 ///
-/// - [`GAMES_REPORT`]: one row per DAT entry, in DAT order. Columns: system,
-///   game, status, reason, output, source.
-/// - [`FILES_REPORT`]: one row per input file (loose file or archive entry),
-///   sorted by path. Columns: file, size, crc32, status, system, game,
-///   reason, output. The status is `copied`, `failed`, `left out`,
-///   `extra copy`, `not recognized` or `could not be read`. A file used for
-///   several games lists them all in one row.
+/// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
+///   entry, in DAT order. For `1g1r`, one row per game group with its
+///   traffic light, in DAT order: the game is the chosen version, or the
+///   group's parent if none was chosen. Columns: system, game, status,
+///   tie, output, source (`clean`: variant missing instead of tie). A game
+///   with several files gets one row per file.
+/// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
+///   and game, sorted by path. Columns: file, size, crc32, status, system,
+///   game, reason, detail, output. The status is `copied`, `failed`,
+///   `filtered out`, `lost to better version`, `other ROM copied`,
+///   `extra copy`, `not recognized` or
+///   `could not be read`.
+///
+/// Every cell holds one value.
 ///
 /// Paths of input files are relative to `input`.
 pub fn write_reports(
@@ -171,6 +238,7 @@ pub fn write_reports(
     scan: &ScanReport,
     matched: &MatchReport,
     outcomes: &[Outcome],
+    choices: Option<&[GroupChoice]>,
 ) -> io::Result<[PathBuf; 2]> {
     let shown = |p: &Path| {
         p.strip_prefix(input)
@@ -185,41 +253,90 @@ pub fn write_reports(
 
     let games = output.join(GAMES_REPORT);
     let mut csv = Csv::create(&games)?;
-    csv.row(&["system", "game", "status", "reason", "output", "source"])?;
-    for o in outcomes {
-        let dat = &dats[o.dat];
-        let (status, reason) = match &o.status {
-            Status::Copied if o.missing_variants.is_empty() => ("copied", String::new()),
-            Status::Copied => {
-                let roms = &dat.game(o.game).roms;
-                let names: Vec<_> = o
-                    .missing_variants
-                    .iter()
-                    .map(|&r| roms[r].name.as_str())
-                    .collect();
-                (
-                    "copied",
-                    format!("variant not found: {}", names.join(" | ")),
-                )
-            }
-            Status::LeftOut(e) => ("left out", exclusion_reason(e).to_string()),
-            Status::Failed(e) => ("failed", e.clone()),
-            Status::Missing => ("missing", String::new()),
+    let by_game: BTreeMap<(usize, GameId), &Outcome> =
+        outcomes.iter().map(|o| ((o.dat, o.game), o)).collect();
+    // One row per copied (or found) file, so every cell holds one value;
+    // one row with no file when there is none.
+    let files_of = |o: Option<&Outcome>| -> Vec<(String, String)> {
+        let Some(o) = o else {
+            return vec![Default::default()];
         };
-        let dests: Vec<_> = o.dests.iter().map(|d| d.to_string_lossy()).collect();
-        let sources: Vec<_> = o.sources.iter().map(source).collect();
+        let copied = matches!(o.status, Status::Copied);
+        let rows: Vec<(String, String)> = o
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let dest = o.dests.get(i).filter(|_| copied);
+                (
+                    dest.map(|d| d.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    source(s),
+                )
+            })
+            .collect();
+        if rows.is_empty() {
+            vec![Default::default()]
+        } else {
+            rows
+        }
+    };
+    if let Some(choices) = choices {
+        csv.row(&["system", "game", "status", "output", "source"])?;
+        for c in choices {
+            let dat = &dats[c.dat];
+            let outcome = c.chosen.and_then(|g| by_game.get(&(c.dat, g)).copied());
+            let status = match (outcome.map(|o| &o.status), c.light) {
+                // A copy that failed overrides the light.
+                (Some(Status::Failed(_)), _) => "copy failed",
+                (_, TrafficLight::Green) => "best match copied",
+                (_, TrafficLight::Yellow) => "alternative match copied",
+                (_, TrafficLight::Orange) => "only filtered out found",
+                (_, TrafficLight::Red) => "not found",
+            };
+            let game = &dat.game(c.chosen.unwrap_or(c.parent)).name;
+            for (output, source) in files_of(outcome) {
+                csv.row(&[system_folder(dat), game, status, &output, &source])?;
+            }
+        }
+    } else {
         csv.row(&[
-            system_folder(dat),
-            &dat.game(o.game).name,
-            status,
-            &reason,
-            &dests.join(" | "),
-            &sources.join(" | "),
+            "system",
+            "game",
+            "status",
+            "variant missing",
+            "output",
+            "source",
         ])?;
+        for o in outcomes {
+            let dat = &dats[o.dat];
+            let status = match &o.status {
+                Status::Copied => "copied",
+                Status::LeftOut(_) => "filtered out",
+                Status::NotChosen(_) => "lost to better version",
+                Status::Failed(_) => "failed",
+                Status::Missing => "missing",
+            };
+            let variant_missing = if o.missing_variants.is_empty() {
+                ""
+            } else {
+                "yes"
+            };
+            for (output, source) in files_of(Some(o)) {
+                csv.row(&[
+                    system_folder(dat),
+                    &dat.game(o.game).name,
+                    status,
+                    variant_missing,
+                    &output,
+                    &source,
+                ])?;
+            }
+        }
     }
     csv.finish()?;
 
-    let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, &source)
+    let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, choices)
         .into_iter()
         .map(|r| FileRow {
             file: source(&scan.files[r.file.0].source),
@@ -227,17 +344,12 @@ pub fn write_reports(
         })
         .collect();
     for u in &matched.unknown {
-        let reason = if u.read {
-            "matches nothing in the DATs"
-        } else {
-            "not read: no ROM in the DATs has this size"
-        };
         rows.push(FileRow {
             file: source(&u.source),
             size: u.size.to_string(),
             crc32: u.crc32.map(|c| format!("{c:08x}")).unwrap_or_default(),
             status: "not recognized",
-            reason: reason.to_string(),
+            reason: NOT_IN_DATS.to_string(),
             ..FileRow::default()
         });
     }
@@ -249,7 +361,7 @@ pub fn write_reports(
         rows.push(FileRow {
             file,
             status: "could not be read",
-            reason: p.reason.to_string(),
+            reason: p.reason.kind().to_string(),
             ..FileRow::default()
         });
     }
@@ -258,11 +370,11 @@ pub fn write_reports(
     let files = output.join(FILES_REPORT);
     let mut csv = Csv::create(&files)?;
     csv.row(&[
-        "file", "size", "crc32", "status", "system", "game", "reason", "output",
+        "file", "size", "crc32", "status", "reason", "system", "game", "output",
     ])?;
     for r in &rows {
         csv.row(&[
-            &r.file, &r.size, &r.crc32, r.status, &r.system, &r.game, &r.reason, &r.output,
+            &r.file, &r.size, &r.crc32, r.status, &r.reason, &r.system, &r.game, &r.output,
         ])?;
     }
     csv.finish()?;
@@ -272,7 +384,8 @@ pub fn write_reports(
 fn exclusion_reason(e: &Exclusion) -> &'static str {
     match e {
         Exclusion::Type(t) => t.flag_name(),
-        Exclusion::Region => "region",
+        Exclusion::Region => "region not wanted",
+        Exclusion::Language => "language not wanted",
     }
 }
 
@@ -295,110 +408,101 @@ struct MatchedRow {
     row: FileRow,
 }
 
-/// What happened to each scanned file that verified at least one ROM. A
-/// file can play several parts (copied for one game, an extra copy for
-/// another); the most important one decides its status: copied, then
-/// failed, then left out, then extra copy. The games for that status are
-/// listed.
+/// What happened to each scanned file that verified at least one ROM: one
+/// row per file and game, so a file used for several games (or DATs) gets
+/// several rows.
 fn file_rows(
     dats: &[Dat],
     scan: &ScanReport,
     matched: &MatchReport,
     outcomes: &[Outcome],
-    source: &dyn Fn(&Source) -> String,
+    choices: Option<&[GroupChoice]>,
 ) -> Vec<MatchedRow> {
-    // Lower is more important.
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum Part {
-        Copied,
-        Failed,
-        LeftOut,
-        Extra,
-    }
-    struct Use {
-        part: Part,
-        dat: usize,
-        game: GameId,
-        reason: String,
-        output: Option<PathBuf>,
-    }
+    let lost: BTreeMap<(usize, GameId), &'static str> = choices
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|c| {
+            c.not_chosen
+                .iter()
+                .zip(&c.decided_by)
+                .map(|(&g, d)| ((c.dat, g), d.map_or(TIE, lost_on)))
+        })
+        .collect();
     let by_game: BTreeMap<(usize, GameId), &Outcome> =
         outcomes.iter().map(|o| ((o.dat, o.game), o)).collect();
-    let mut uses: BTreeMap<FileId, Vec<Use>> = BTreeMap::new();
+    let mut seen: BTreeSet<(FileId, usize, GameId)> = BTreeSet::new();
+    let mut rows = Vec::new();
+    let mut push = |file: FileId,
+                    dat: usize,
+                    game: GameId,
+                    status: &'static str,
+                    reason: &str,
+                    output: Option<&PathBuf>| {
+        if !seen.insert((file, dat, game)) {
+            return;
+        }
+        let hashes = scan.files[file.0].hashes;
+        rows.push(MatchedRow {
+            file,
+            row: FileRow {
+                file: String::new(),
+                size: hashes.size.to_string(),
+                crc32: format!("{:08x}", hashes.crc32),
+                status,
+                system: system_folder(&dats[dat]).to_string(),
+                game: dats[dat].game(game).name.clone(),
+                reason: reason.to_string(),
+                output: output
+                    .map(|o| o.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            },
+        });
+    };
     for g in matched.all() {
         let outcome = by_game.get(&(g.dat, g.game));
-        let game_status = outcome.map(|o| &o.status);
         let dests: BTreeMap<FileId, &PathBuf> = outcome
             .map(|o| o.files.iter().copied().zip(&o.dests).collect())
             .unwrap_or_default();
         for r in &g.roms {
-            let chosen = &scan.files[r.chosen.file.0];
-            let (part, reason) = match game_status {
-                Some(Status::LeftOut(e)) => (Part::LeftOut, exclusion_reason(e).to_string()),
-                Some(Status::Failed(e)) => (Part::Failed, e.clone()),
-                _ => (Part::Copied, String::new()),
-            };
-            uses.entry(r.chosen.file).or_default().push(Use {
-                part,
-                dat: g.dat,
-                game: g.game,
-                reason,
-                output: (part == Part::Copied)
-                    .then(|| dests.get(&r.chosen.file).map(|d| (*d).clone()))
-                    .flatten(),
-            });
-            for d in &r.duplicates {
-                uses.entry(d.file).or_default().push(Use {
-                    part: Part::Extra,
-                    dat: g.dat,
-                    game: g.game,
-                    reason: format!("{} was used", source(&chosen.source)),
-                    output: None,
-                });
+            let file = r.chosen.file;
+            match outcome.map(|o| &o.status) {
+                Some(Status::LeftOut(e)) => push(
+                    file,
+                    g.dat,
+                    g.game,
+                    "filtered out",
+                    exclusion_reason(e),
+                    None,
+                ),
+                Some(Status::NotChosen(_)) => {
+                    let reason = lost.get(&(g.dat, g.game)).copied().unwrap_or(TIE);
+                    push(file, g.dat, g.game, "lost to better version", reason, None)
+                }
+                Some(Status::Failed(f)) => push(file, g.dat, g.game, "failed", f.kind, None),
+                _ => match dests.get(&file) {
+                    Some(dest) => push(file, g.dat, g.game, "copied", "", Some(dest)),
+                    None => push(
+                        file,
+                        g.dat,
+                        g.game,
+                        "other ROM copied",
+                        FIRST_ROM_PREFERRED,
+                        None,
+                    ),
+                },
             }
         }
     }
-
-    uses.into_iter()
-        .map(|(file, uses)| {
-            let best = uses.iter().map(|u| u.part).min().unwrap_or(Part::Extra);
-            let these: Vec<_> = uses.iter().filter(|u| u.part == best).collect();
-            let join = |f: &dyn Fn(&Use) -> String| {
-                let mut parts: Vec<String> = Vec::new();
-                for u in &these {
-                    let v = f(u);
-                    if !v.is_empty() && !parts.contains(&v) {
-                        parts.push(v);
-                    }
-                }
-                parts.join(" | ")
-            };
-            let hashes = scan.files[file.0].hashes;
-            MatchedRow {
-                file,
-                row: FileRow {
-                    file: String::new(),
-                    size: hashes.size.to_string(),
-                    crc32: format!("{:08x}", hashes.crc32),
-                    status: match best {
-                        Part::Copied => "copied",
-                        Part::Failed => "failed",
-                        Part::LeftOut => "left out",
-                        Part::Extra => "extra copy",
-                    },
-                    system: join(&|u| system_folder(&dats[u.dat]).to_string()),
-                    game: join(&|u| dats[u.dat].game(u.game).name.clone()),
-                    reason: join(&|u| u.reason.clone()),
-                    output: join(&|u| {
-                        u.output
-                            .as_ref()
-                            .map(|o| o.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                    }),
-                },
+    // Extra copies after every real use, so a file that is used for a
+    // game is never listed as an extra copy of the same game.
+    for g in matched.all() {
+        for r in &g.roms {
+            for d in &r.duplicates {
+                push(d.file, g.dat, g.game, "extra copy", OTHER_FILE_USED, None);
             }
-        })
-        .collect()
+        }
+    }
+    rows
 }
 
 /// A CSV file that is always created new.

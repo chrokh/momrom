@@ -7,13 +7,14 @@ use std::process::ExitCode;
 
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
+use momrom_core::TrafficLight;
 use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
 use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
 use momrom_core::scan::{
     self, Cache, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source,
 };
-use momrom_core::select::{self, Criterion, Filter};
+use momrom_core::select::{self, Criterion, Filter, GroupChoice, Ranking};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
@@ -53,10 +54,18 @@ struct CommonArgs {
     #[arg(long, value_name = "FILE|DIR")]
     dat: PathBuf,
 
-    /// Regions to allow, in priority order. In `clean`, a filter that is off
-    /// unless given.
+    /// Regions to allow, best first, e.g. `Europe,USA,World`. Required by
+    /// `1g1r`, which also ranks by this order. In `clean`, a filter that is
+    /// off unless given.
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     regions: Option<Vec<String>>,
+
+    /// Languages to allow, best first, e.g. `Sv,En`. Required by `1g1r`,
+    /// which also ranks by this order. In `clean`, a filter that is off
+    /// unless given. A version without language tags gets the language its
+    /// region implies (USA is En, Japan is Ja, ...).
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    languages: Option<Vec<String>>,
 
     /// Types to include again that are excluded by default
     /// (e.g. beta,demo,proto).
@@ -87,17 +96,16 @@ struct CommonArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let (name, args) = match &cli.command {
-        Command::OneGameOneRom(a) => {
-            if let Err(e) = select::priority_order(&a.priority) {
+    let (name, args, order) = match &cli.command {
+        Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
+            Ok(order) => ("1g1r", &a.common, Some(order)),
+            Err(e) => {
                 eprintln!("{} {e}", paint(ERROR, "✗ error:"));
                 return ExitCode::FAILURE;
             }
-            ("1g1r", &a.common)
-        }
-        Command::Clean(args) => ("clean", args),
+        },
+        Command::Clean(args) => ("clean", args, None),
     };
-
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
 
@@ -117,6 +125,43 @@ fn main() -> ExitCode {
     };
     print_dats(&args.dat, &loaded);
 
+    // 1g1r ranks by region and language, and which come first is the
+    // user's call: there are no defaults. Checked once the DATs are read,
+    // so the error can list what they contain, but before scanning.
+    if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
+        let list = |set: std::collections::BTreeSet<String>| {
+            set.into_iter().collect::<Vec<_>>().join(", ")
+        };
+        let (what, example, known) = match (&args.regions, &args.languages) {
+            (None, None) => (
+                "the regions and languages",
+                "--regions Europe,USA,World --languages Sv,En",
+                vec![
+                    ("Regions", list(dat::regions_in(&loaded.dats))),
+                    ("Languages", list(select::languages_in(&loaded.dats))),
+                ],
+            ),
+            (None, _) => (
+                "the regions",
+                "--regions Europe,USA,World",
+                vec![("Regions", list(dat::regions_in(&loaded.dats)))],
+            ),
+            _ => (
+                "the languages",
+                "--languages Sv,En",
+                vec![("Languages", list(select::languages_in(&loaded.dats)))],
+            ),
+        };
+        eprintln!(
+            "{} 1g1r needs {what} you want, best first, e.g. {example}",
+            paint(ERROR, "✗ error:")
+        );
+        for (name, values) in known {
+            eprintln!("  {name} in your DATs: {values}");
+        }
+        return ExitCode::FAILURE;
+    }
+
     let regions = match &args.regions {
         None => None,
         Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
@@ -128,6 +173,16 @@ fn main() -> ExitCode {
         },
     };
 
+    let languages = match &args.languages {
+        None => None,
+        Some(given) => match select::resolve_languages(given, &loaded.dats) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let index = Index::new(&loaded.dats);
     println!();
     let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
@@ -142,22 +197,36 @@ fn main() -> ExitCode {
     println!();
     print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
 
-    if name == "1g1r" {
-        println!();
-        println!(
-            "{} 1G1R selection is not implemented yet. Use `momrom clean` to copy every verified file.",
-            paint(INFO, "ℹ")
-        );
-        return ExitCode::FAILURE;
-    }
-
     let filter = Filter {
         regions,
         include: args.include.clone(),
+        languages,
     };
-    let plan = output::plan_clean(&loaded.dats, &report, &matched, &filter);
+    let (plan, choices) = match order {
+        Some(order) => {
+            let ranking = Ranking {
+                order,
+                regions: filter.regions.clone().unwrap_or_default(),
+                languages: filter.languages.clone().unwrap_or_default(),
+            };
+            let choices = select::select(&loaded.dats, &matched, &filter, &ranking);
+            let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);
+            (plan, Some(choices))
+        }
+        None => (
+            output::plan_clean(&loaded.dats, &report, &matched, &filter),
+            None,
+        ),
+    };
     println!();
-    copy_files(args, &loaded.dats, &report, &matched, &plan)
+    copy_files(
+        args,
+        &loaded.dats,
+        &report,
+        &matched,
+        &plan,
+        choices.as_deref(),
+    )
 }
 
 /// Copy (or, with --dry-run, only plan), then print totals per system.
@@ -170,6 +239,7 @@ fn copy_files(
     scan: &ScanReport,
     matched: &MatchReport,
     plan: &Plan,
+    choices: Option<&[GroupChoice]>,
 ) -> ExitCode {
     let title = if args.dry_run {
         "📦 Dry run (nothing is written)"
@@ -213,6 +283,24 @@ fn copy_files(
         .max()
         .unwrap_or(0);
     for (i, d) in dats.iter().enumerate() {
+        let system = paint(BOLD, format!("{:<width$}", output::system_folder(d)));
+        if let Some(choices) = choices {
+            let count = |light| {
+                choices
+                    .iter()
+                    .filter(|c| c.dat == i && c.light == light)
+                    .count()
+            };
+            let parts = [
+                (TrafficLight::Green, "🟢", OK),
+                (TrafficLight::Yellow, "🟡", WARN),
+                (TrafficLight::Orange, "🟠", WARN),
+                (TrafficLight::Red, "🔴", DIM),
+            ]
+            .map(|(light, dot, style)| format!("{dot} {}", paint(style, ui::count(count(light)))));
+            println!("  {system}  {}", parts.join("  "));
+            continue;
+        }
         let t = Totals::of(outcomes.iter().filter(|o| o.dat == i));
         let mut parts = vec![format!("{} {copied}", ui::count(t.copied))];
         if t.left_out > 0 {
@@ -222,10 +310,15 @@ fn copy_files(
             parts.push(paint(ERROR, format!("{} failed", ui::count(t.failed))));
         }
         parts.push(format!("{} missing", ui::count(t.missing)));
+        println!("  {system}  {}", parts.join(" · "));
+    }
+    if choices.is_some() {
         println!(
-            "  {}  {}",
-            paint(BOLD, format!("{:<width$}", output::system_folder(d))),
-            parts.join(" · ")
+            "  {}",
+            paint(
+                DIM,
+                "🟢 best version found · 🟡 a better version is missing · 🟠 only left-out versions · 🔴 not found"
+            )
         );
     }
 
@@ -267,7 +360,15 @@ fn copy_files(
     if written.is_none() {
         return ExitCode::SUCCESS;
     };
-    match output::write_reports(&args.output, &args.input, dats, scan, matched, &outcomes) {
+    match output::write_reports(
+        &args.output,
+        &args.input,
+        dats,
+        scan,
+        matched,
+        &outcomes,
+        choices,
+    ) {
         Ok(paths) => {
             for path in paths {
                 println!("  📄 {}", path.display());

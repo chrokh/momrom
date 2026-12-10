@@ -271,7 +271,13 @@ fn bracket_groups(s: &str) -> Vec<(usize, Group<'_>)> {
             }
             j += 1;
         }
-        let end = if depth == 0 { j - 1 } else { j };
+        if depth > 0 {
+            // Never closed, so it belongs to the title, e.g. the `(` in
+            // `Game (^^; (Japan)`. Look for groups after it.
+            i += 1;
+            continue;
+        }
+        let end = j - 1;
         let inner = s[start..end].trim();
         groups.push((
             i,
@@ -761,6 +767,14 @@ mod tests {
         assert_eq!(t.title, "DSP1");
         assert_eq!(t.regions, ["World"]);
         assert_eq!(t.types, [ExcludableType::EnhancementChip]);
+    }
+
+    #[test]
+    fn an_unclosed_bracket_belongs_to_the_title() {
+        let t = NameTags::parse("Game (^^; (Japan) (Rev 1)");
+        assert_eq!(t.title, "Game (^^;");
+        assert_eq!(t.regions, ["Japan"]);
+        assert!(t.revision.is_some());
     }
 
     #[test]

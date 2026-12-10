@@ -141,6 +141,12 @@ struct Run {
 /// Run `momrom clean` on `<dir>/in` (one matching-or-not file and a broken
 /// zip) into `<dir>/out`.
 fn clean_run(name: &str, dat: &str, extra: &[&str]) -> Run {
+    run_command("clean", name, dat, extra)
+}
+
+/// Run `command` (`clean` or `1g1r`) on a small synthetic input: the USA
+/// version of [`DAT`]'s game, and a damaged zip.
+fn run_command(command: &str, name: &str, dat: &str, extra: &[&str]) -> Run {
     let dir = temp_dir(name);
     let input = dir.join("in");
     std::fs::create_dir_all(input.join("sub")).unwrap();
@@ -149,7 +155,7 @@ fn clean_run(name: &str, dat: &str, extra: &[&str]) -> Run {
     std::fs::write(input.join("broken.zip"), b"not a zip").unwrap();
 
     let out = momrom()
-        .arg("clean")
+        .arg(command)
         .args(extra)
         .arg("--dat")
         .arg(dir.join("snes.dat"))
@@ -242,12 +248,12 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(run.stdout.contains("momrom-files.csv"), "{}", run.stdout);
     let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
     assert!(
-        files.contains("broken.zip,,,could not be read,,,damaged or unsupported zip archive"),
+        files.contains("broken.zip,,,could not be read,damaged archive,,,"),
         "{files}"
     );
     let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     let lines: Vec<_> = report.lines().collect();
-    assert_eq!(lines[0], "system,game,status,reason,output,source");
+    assert_eq!(lines[0], "system,game,status,variant missing,output,source");
     assert!(
         lines[1].starts_with("snes,Space Game (USA),copied,,"),
         "{report}"
@@ -379,4 +385,141 @@ fn a_second_run_uses_the_checksum_cache() {
     assert!(text.contains("1 unchanged since last time"), "{text}");
     let text = again(&["--no-cache"]);
     assert!(!text.contains("unchanged since last time"), "{text}");
+}
+
+#[test]
+fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
+    let dat = matching_dat();
+    let run = run_command(
+        "1g1r",
+        "1g1r-green",
+        &dat,
+        &["--regions", "usa,europe", "--languages", "en"],
+    );
+    assert!(run.success, "{}\n{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
+    let out = run.dir.join("out");
+    assert_eq!(
+        std::fs::read(out.join("snes").join("Space Game (USA).sfc")).unwrap(),
+        b"abcd"
+    );
+    let games = std::fs::read_to_string(out.join("momrom-games.csv")).unwrap();
+    let lines: Vec<_> = games.lines().collect();
+    assert_eq!(lines.len(), 2, "{games}");
+    assert!(
+        lines[1].starts_with("snes,Space Game (USA),best match copied,"),
+        "{games}"
+    );
+
+    // Europe first: the USA version is still copied, but Europe is missing.
+    let run = run_command(
+        "1g1r",
+        "1g1r-yellow",
+        &dat,
+        &["--regions", "europe,usa", "--languages", "en"],
+    );
+    assert!(run.stdout.contains("🟡 1"), "{}", run.stdout);
+    let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
+    assert!(
+        games.contains("snes,Space Game (USA),alternative match copied,"),
+        "{games}"
+    );
+
+    // Only Europe allowed: found but left out.
+    let run = run_command(
+        "1g1r",
+        "1g1r-orange",
+        &dat,
+        &["--regions", "europe", "--languages", "en", "--dry-run"],
+    );
+    assert!(run.stdout.contains("🟠 1"), "{}", run.stdout);
+    assert!(!run.dir.join("out").join("snes").exists());
+}
+
+#[test]
+fn languages_filter_versions_and_unknown_ones_are_rejected() {
+    let dat = matching_dat();
+    // The USA version is English (implied by its region).
+    let run = run_command(
+        "1g1r",
+        "lang-en",
+        &dat,
+        &["--regions", "usa", "--languages", "en", "--dry-run"],
+    );
+    assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
+    let run = run_command(
+        "clean",
+        "lang-xx",
+        &dat,
+        &["--languages", "xx", "--dry-run"],
+    );
+    assert!(!run.success);
+    assert!(
+        run.stderr.contains("unknown language `xx`"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn one_game_one_rom_needs_regions_and_languages() {
+    let run = run_command("1g1r", "1g1r-no-regions", &matching_dat(), &[]);
+    assert!(!run.success);
+    assert!(
+        run.stderr.contains("1g1r needs the regions and languages"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("--regions") && run.stderr.contains("--languages"));
+    // The error lists what the DATs contain.
+    assert!(
+        run.stderr.contains("Regions in your DATs: Europe, USA"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains("Languages in your DATs: En"),
+        "{}",
+        run.stderr
+    );
+    // Nothing was done: not even the output folder was created.
+    assert!(!run.dir.join("out").exists());
+
+    // Only what is missing is asked for.
+    let run = run_command(
+        "1g1r",
+        "1g1r-no-languages",
+        &matching_dat(),
+        &["--regions", "usa"],
+    );
+    assert!(!run.success);
+    assert!(
+        run.stderr
+            .contains("1g1r needs the languages you want, best first, e.g. --languages Sv,En"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        !run.stderr.contains("Regions in your DATs"),
+        "{}",
+        run.stderr
+    );
+    let run = run_command(
+        "1g1r",
+        "1g1r-only-languages",
+        &matching_dat(),
+        &["--languages", "en"],
+    );
+    assert!(
+        run.stderr.contains(
+            "1g1r needs the regions you want, best first, e.g. --regions Europe,USA,World"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        !run.stderr.contains("Languages in your DATs"),
+        "{}",
+        run.stderr
+    );
 }
