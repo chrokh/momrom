@@ -1,13 +1,286 @@
 //! Mapping scanned files to DAT entries.
 //!
 //! A file is *verified* when its SHA1 (or CRC32 + size when the DAT lacks
-//! SHA1) matches a DAT entry. Duplicates are resolved deterministically
-//! (loose before archived, then shortest path), and the rest are listed.
-//! Unidentified files are only reported, never copied.
+//! SHA1) matches a DAT entry. Files with a copier header were hashed both
+//! with and without it, and either can match. Duplicates are resolved
+//! deterministically and the rest are listed. BIOS entries are their own
+//! category. Unidentified files are only reported, never copied.
+//!
+//! Build an [`Index`] from the DATs first: its [`Index::could_match`] can be
+//! given to the scanner as [`crate::scan::ScanOptions::candidate`], so files
+//! that cannot match anything are not read at all.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+
+use crate::dat::{Dat, DumpStatus, GameId};
+use crate::scan::{self, HeaderKind, ScanReport, ScannedFile, Source};
+
+/// One `<rom>` in one of the loaded DATs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RomRef {
+    /// Index into the DATs the [`Index`] was built from.
+    pub dat: usize,
+    pub game: GameId,
+    /// Index into [`crate::dat::Game::roms`].
+    pub rom: usize,
+}
+
+/// Index of a file in [`ScanReport::files`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FileId(pub usize);
+
+/// Lookup tables over the ROMs in a set of DATs.
+#[derive(Debug, Default)]
+pub struct Index {
+    by_sha1: HashMap<[u8; 20], Vec<RomRef>>,
+    /// ROMs without a SHA1 in the DAT, which are verified by CRC32 + size.
+    by_crc_only: HashMap<(u64, u32), Vec<RomRef>>,
+    /// Size and CRC32 of every ROM, for the quick candidate test.
+    crcs: HashSet<(u64, u32)>,
+    sizes: HashSet<u64>,
+}
+
+impl Index {
+    /// Index every ROM in `dats`. ROMs marked `nodump`, and ROMs with
+    /// neither SHA1 nor CRC32, cannot be matched and are left out.
+    pub fn new(dats: &[Dat]) -> Index {
+        let mut index = Index::default();
+        for (d, dat) in dats.iter().enumerate() {
+            for (g, game) in dat.games.iter().enumerate() {
+                for (r, rom) in game.roms.iter().enumerate() {
+                    if rom.status == DumpStatus::NoDump {
+                        continue;
+                    }
+                    let at = RomRef {
+                        dat: d,
+                        game: GameId(g),
+                        rom: r,
+                    };
+                    match (rom.sha1, rom.crc32) {
+                        (Some(sha1), _) => index.by_sha1.entry(sha1).or_default().push(at),
+                        (None, Some(crc)) => index
+                            .by_crc_only
+                            .entry((rom.size, crc))
+                            .or_default()
+                            .push(at),
+                        (None, None) => continue,
+                    }
+                    if let Some(crc) = rom.crc32 {
+                        index.crcs.insert((rom.size, crc));
+                    }
+                    index.sizes.insert(rom.size);
+                }
+            }
+        }
+        index
+    }
+
+    /// Whether a file with this size (and stored CRC32, if known) could
+    /// match a ROM, with or without a copier header, or deserves a `.smd`
+    /// hint. Meant for [`crate::scan::ScanOptions::candidate`].
+    pub fn could_match(&self, size: u64, crc32: Option<u32>) -> bool {
+        if scan::might_be_smd(size) {
+            return true;
+        }
+        match crc32 {
+            // The stored CRC32 covers the whole file, header included, so
+            // a headered file can only be ruled out by its size.
+            Some(crc) if self.crcs.contains(&(size, crc)) => true,
+            Some(_) => scan::possible_rom_sizes(size)
+                .skip(1)
+                .any(|s| self.sizes.contains(&s)),
+            None => scan::possible_rom_sizes(size).any(|s| self.sizes.contains(&s)),
+        }
+    }
+
+    /// The ROMs that `hashes` verifies.
+    fn lookup(&self, hashes: &scan::Hashes) -> impl Iterator<Item = RomRef> + '_ {
+        let by_sha1 = self.by_sha1.get(&hashes.sha1).into_iter().flatten();
+        let by_crc = self
+            .by_crc_only
+            .get(&(hashes.size, hashes.crc32))
+            .into_iter()
+            .flatten();
+        by_sha1.chain(by_crc).copied()
+    }
+}
+
+/// One file that verifies a ROM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileMatch {
+    pub file: FileId,
+    /// The copier header that had to be skipped for the file to match, if
+    /// any. The file itself is never changed; a copy keeps the header.
+    pub header: Option<HeaderKind>,
+}
+
+/// A ROM of a game that was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomMatch {
+    /// Index into [`crate::dat::Game::roms`].
+    pub rom: usize,
+    /// The file to use.
+    pub chosen: FileMatch,
+    /// Other files with the same ROM, in preference order.
+    pub duplicates: Vec<FileMatch>,
+}
+
+/// A game (one version, i.e. one `<game>` in a DAT) with at least one of
+/// its ROMs found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundGame {
+    /// Index into the DATs the [`Index`] was built from.
+    pub dat: usize,
+    pub game: GameId,
+    /// Found ROMs, in DAT order.
+    pub roms: Vec<RomMatch>,
+    /// ROMs of the game that were not found (indexes into
+    /// [`crate::dat::Game::roms`]). `nodump` ROMs are never missing.
+    pub missing: Vec<usize>,
+}
+
+impl FoundGame {
+    /// Whether every ROM of the game was found.
+    pub fn is_complete(&self) -> bool {
+        self.missing.is_empty()
+    }
+}
+
+/// A file that matches nothing in the DATs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unknown {
+    pub source: Source,
+    pub size: u64,
+    /// The file looks like an interleaved Mega Drive `.smd`, which momrom
+    /// does not support yet (issue #2).
+    pub looks_like_smd: bool,
+}
+
+/// The result of [`match_files`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MatchReport {
+    /// Games that are not BIOS, in DAT order.
+    pub games: Vec<FoundGame>,
+    /// BIOS entries, in DAT order. They skip 1G1R selection.
+    pub bios: Vec<FoundGame>,
+    /// Files that match nothing, in scan order.
+    pub unknown: Vec<Unknown>,
+}
+
+impl MatchReport {
+    /// Games and BIOS entries together, in DAT order.
+    pub fn all(&self) -> impl Iterator<Item = &FoundGame> {
+        self.games.iter().chain(&self.bios)
+    }
+
+    /// How many files were not used because another copy of the same ROM
+    /// was picked.
+    pub fn duplicate_count(&self) -> usize {
+        self.all()
+            .flat_map(|g| &g.roms)
+            .map(|r| r.duplicates.len())
+            .sum()
+    }
+}
+
+/// Match scanned files against the DATs the index was built from.
+///
+/// `dats` must be the same DATs, in the same order, as given to
+/// [`Index::new`]. A file can verify several ROMs (the same dump listed in
+/// more than one game), and is then used for each of them.
+///
+/// When several files verify the same ROM, one is chosen: an exact file
+/// before one with a copier header, then a loose file before one in an
+/// archive, then the shortest path. Remaining ties are broken by path, so
+/// the result never depends on scan order.
+pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchReport {
+    let mut found: BTreeMap<RomRef, Vec<FileMatch>> = BTreeMap::new();
+    let mut unknown = Vec::new();
+
+    for (i, file) in scan.files.iter().enumerate() {
+        let id = FileId(i);
+        let mut hits: Vec<(RomRef, Option<HeaderKind>)> =
+            index.lookup(&file.hashes).map(|r| (r, None)).collect();
+        if let Some(h) = &file.headerless {
+            hits.extend(index.lookup(&h.hashes).map(|r| (r, Some(h.header))));
+        }
+        if hits.is_empty() {
+            unknown.push(Unknown {
+                source: file.source.clone(),
+                size: file.hashes.size,
+                looks_like_smd: file.looks_like_smd,
+            });
+        }
+        for (rom, header) in hits {
+            let files = found.entry(rom).or_default();
+            if !files.iter().any(|f| f.file == id) {
+                files.push(FileMatch { file: id, header });
+            }
+        }
+    }
+    for f in &scan.unread {
+        unknown.push(Unknown {
+            source: f.source.clone(),
+            size: f.size,
+            looks_like_smd: false,
+        });
+    }
+
+    // Group found ROMs by game. BTreeMap order is DAT order.
+    let mut by_game: BTreeMap<(usize, GameId), Vec<RomMatch>> = BTreeMap::new();
+    for (rom, mut files) in found {
+        files.sort_by_cached_key(|f| preference(&scan.files[f.file.0], f.header));
+        let chosen = files.remove(0);
+        by_game
+            .entry((rom.dat, rom.game))
+            .or_default()
+            .push(RomMatch {
+                rom: rom.rom,
+                chosen,
+                duplicates: files,
+            });
+    }
+
+    let mut report = MatchReport {
+        unknown,
+        ..MatchReport::default()
+    };
+    for ((dat, game), roms) in by_game {
+        let g = dats[dat].game(game);
+        let missing = (0..g.roms.len())
+            .filter(|&r| g.roms[r].status != DumpStatus::NoDump)
+            .filter(|&r| roms.iter().all(|m| m.rom != r))
+            .collect();
+        let found = FoundGame {
+            dat,
+            game,
+            roms,
+            missing,
+        };
+        if g.is_bios {
+            report.bios.push(found);
+        } else {
+            report.games.push(found);
+        }
+    }
+    report
+}
+
+/// Sort key for files that verify the same ROM. Smaller is better.
+fn preference(file: &ScannedFile, header: Option<HeaderKind>) -> impl Ord {
+    let (path, entry): (&Path, &str) = match &file.source {
+        Source::Loose { path } => (path, ""),
+        Source::Archived { archive, entry, .. } => (archive, entry),
+    };
+    let length = path.as_os_str().len() + entry.len();
+    (
+        header.is_some(),
+        file.source.is_archived(),
+        length,
+        file.source.clone(),
+    )
+}
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    #[ignore = "not implemented yet (M3)"]
-    fn prefers_loose_file_over_archived_duplicate() {}
-}
+mod tests;
