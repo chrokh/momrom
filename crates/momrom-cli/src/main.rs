@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, ExcludableType, Loaded};
-use momrom_core::scan::{self, ScanError, ScanEvent, ScanProblem, ScanReport, Source};
+use momrom_core::scan::{self, ScanError, ScanEvent, ScanProblem, ScanReport};
 use momrom_core::select::{self, Criterion};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
@@ -63,7 +63,7 @@ struct CommonArgs {
     #[arg(long)]
     dry_run: bool,
 
-    /// List every file as it is read, and every file that could not be read.
+    /// List the files that could not be read, and why.
     #[arg(long, short)]
     verbose: bool,
 
@@ -121,8 +121,8 @@ fn main() -> ExitCode {
 }
 
 /// Scan the input. A terminal gets one progress line that is redrawn in
-/// place. With `verbose`, every file and every problem is listed as it is
-/// found. Then a short summary with counts.
+/// place. Then how many files were read and how many could not be read;
+/// with `verbose`, also which ones could not be read, and why.
 fn scan_input(input: &Path, verbose: bool) -> Result<ScanReport, ScanError> {
     println!(
         "{}  {}",
@@ -139,20 +139,6 @@ fn scan_input(input: &Path, verbose: bool) -> Result<ScanReport, ScanError> {
     };
     let mut progress = ui::ProgressLine::new();
     let report = scan::scan(input, |event| match event {
-        ScanEvent::File(f) if verbose => {
-            let name = match &f.source {
-                Source::Loose { path } => shown(path),
-                Source::Archived { archive, entry, .. } => {
-                    format!("{} › {entry}", shown(archive))
-                }
-            };
-            progress.clear();
-            println!("  {} {name}", paint(DIM, "·"));
-        }
-        ScanEvent::Problem(p) if verbose => {
-            progress.clear();
-            println!("  {} {}", paint(WARN, "⚠"), problem_name(input, p));
-        }
         ScanEvent::Progress(p) => {
             let percent = (p.done_bytes * 100)
                 .checked_div(p.total_bytes)
@@ -177,9 +163,6 @@ fn scan_input(input: &Path, verbose: bool) -> Result<ScanReport, ScanError> {
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
-    if verbose {
-        println!();
-    }
     println!("  {} {summary} read", paint(OK, "✓"));
     if !report.problems.is_empty() {
         let hint = if verbose {
@@ -192,12 +175,9 @@ fn scan_input(input: &Path, verbose: bool) -> Result<ScanReport, ScanError> {
             paint(WARN, "⚠"),
             ui::plural(report.problems.len(), "file", "files")
         );
-        // Gathered at the end, in walk order, so they are easy to find.
         if verbose {
-            println!();
-            println!("{}", paint(WARN, "⚠ Could not be read"));
             for p in &report.problems {
-                println!("  {}  {}", problem_name(input, p), paint(DIM, &p.reason));
+                println!("    {}  {}", problem_name(input, p), paint(DIM, &p.reason));
             }
         }
     }
