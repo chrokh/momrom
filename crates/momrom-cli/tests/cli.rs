@@ -89,13 +89,23 @@ const DAT: &str = r#"<?xml version="1.0"?>
 </datafile>
 "#;
 
+/// [`DAT`], with the USA version matching the input file `abcd`. Its CRC32
+/// is ed82cd11, and without a SHA1 in the DAT, CRC32 + size verifies it.
+fn matching_dat() -> String {
+    DAT.replace(r#"size="4" crc="00000000""#, r#"size="4" crc="ed82cd11""#)
+}
+
 /// Run `momrom clean` on a small synthetic input and return stdout.
 fn clean_scan(name: &str, extra: &[&str]) -> (String, std::path::PathBuf) {
+    clean_scan_with(name, DAT, extra)
+}
+
+fn clean_scan_with(name: &str, dat: &str, extra: &[&str]) -> (String, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("momrom-cli-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let input = dir.join("in");
     std::fs::create_dir_all(input.join("sub")).unwrap();
-    std::fs::write(dir.join("snes.dat"), DAT).unwrap();
+    std::fs::write(dir.join("snes.dat"), dat).unwrap();
     std::fs::write(input.join("sub").join("Space Game (USA).sfc"), b"abcd").unwrap();
     std::fs::write(input.join("broken.zip"), b"not a zip").unwrap();
 
@@ -117,7 +127,7 @@ fn scanning_only_prints_counts_and_never_changes_input() {
     let (text, input) = clean_scan("scan", &[]);
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
     assert!(!text.contains("broken.zip"), "{text}");
-    assert!(text.contains("1 file read"), "{text}");
+    assert!(text.contains("1 file found"), "{text}");
     assert!(text.contains("1 file could not be read"), "{text}");
     assert!(text.contains("--verbose"), "{text}");
     assert_eq!(
@@ -128,14 +138,40 @@ fn scanning_only_prints_counts_and_never_changes_input() {
 
 #[test]
 fn verbose_scanning_lists_files_that_could_not_be_read() {
-    let (text, _) = clean_scan("scan-verbose", &["--verbose"]);
+    let (text, _) = clean_scan_with("scan-verbose", &matching_dat(), &["--verbose"]);
     // Files that were read fine are not listed.
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
-    assert!(text.contains("1 file read"), "{text}");
+    assert!(text.contains("1 file found"), "{text}");
     assert!(text.contains("1 file could not be read"), "{text}");
     assert_eq!(text.matches("broken.zip").count(), 1, "{text}");
     assert!(
         text.contains("broken.zip  damaged or unsupported zip archive"),
         "{text}"
     );
+}
+
+#[test]
+fn matching_reports_games_and_unknown_files() {
+    // `abcd` has CRC32 ed82cd11. Without a SHA1 in the DAT, CRC32 + size
+    // verifies it.
+    let dat = DAT.replace(r#"size="4" crc="00000000""#, r#"size="4" crc="ed82cd11""#);
+    let (text, _) = clean_scan_with("match", &dat, &[]);
+    assert!(text.contains("Matching"), "{text}");
+    assert!(text.contains("1 of 1 game"), "{text}");
+    assert!(text.contains("1 version"), "{text}");
+    assert!(text.contains("1 file identified"), "{text}");
+    assert!(!text.contains("not recognized"), "{text}");
+    // Results are games, not files.
+    assert!(!text.contains("Space Game (USA).sfc"), "{text}");
+}
+
+#[test]
+fn unknown_files_are_listed_only_with_verbose() {
+    let (text, _) = clean_scan("unknown", &[]);
+    assert!(text.contains("1 file not recognized"), "{text}");
+    assert!(!text.contains("Space Game (USA).sfc"), "{text}");
+
+    let (text, _) = clean_scan("unknown-verbose", &["-v"]);
+    assert!(text.contains("1 file not recognized"), "{text}");
+    assert!(text.contains("Space Game (USA).sfc"), "{text}");
 }

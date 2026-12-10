@@ -10,6 +10,10 @@
 //!   user gets a hint (issue #2).
 //!
 //! - Files on disk are read in parallel.
+//! - Optionally, a [`ScanOptions::candidate`] test skips files that cannot
+//!   match anything: for archive entries it uses the size and CRC32 stored
+//!   in the archive's directory, so they are not even decompressed. Such
+//!   files are listed in [`ScanReport::unread`].
 //!
 //! Nothing is printed. Progress is reported through a callback, and the
 //! result is returned as data.
@@ -40,6 +44,16 @@ pub struct ScannedFile {
     /// The file looks like an interleaved Mega Drive `.smd`, which momrom
     /// does not support yet (issue #2).
     pub looks_like_smd: bool,
+}
+
+/// A file that was found but not read, because the
+/// [`ScanOptions::candidate`] test said it cannot match anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadFile {
+    pub source: Source,
+    pub size: u64,
+    /// The CRC32 stored in the archive, if any. `None` for loose files.
+    pub crc32: Option<u32>,
 }
 
 /// Hashes of a file with its copier header skipped.
@@ -148,6 +162,8 @@ pub enum ScanEvent<'a> {
     Started { files: usize, bytes: u64 },
     /// A file was hashed.
     File(&'a ScannedFile),
+    /// A file was skipped by the [`ScanOptions::candidate`] test.
+    Unread(&'a UnreadFile),
     /// Something could not be read. It is skipped.
     Problem(&'a ScanProblem),
     /// A file on disk, loose or archive, has been read completely.
@@ -169,7 +185,49 @@ pub struct ScanProgress<'a> {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ScanReport {
     pub files: Vec<ScannedFile>,
+    /// Files skipped by the [`ScanOptions::candidate`] test.
+    pub unread: Vec<UnreadFile>,
     pub problems: Vec<ScanProblem>,
+}
+
+/// Decides from a file's size, and the CRC32 stored in an archive if there
+/// is one, whether the file could match anything and is worth reading.
+/// See [`possible_rom_sizes`] and [`might_be_smd`] for what to allow.
+pub type Candidate<'a> = &'a (dyn Fn(u64, Option<u32>) -> bool + Sync);
+
+/// How to scan.
+#[derive(Clone, Copy)]
+pub struct ScanOptions<'a> {
+    /// Reading threads, at least one.
+    pub threads: usize,
+    /// Read only files for which this returns `true`. The rest are listed
+    /// in [`ScanReport::unread`]. `None` reads everything.
+    pub candidate: Option<Candidate<'a>>,
+}
+
+impl Default for ScanOptions<'_> {
+    /// One thread per CPU core, and every file is read.
+    fn default() -> Self {
+        ScanOptions {
+            threads: std::thread::available_parallelism().map_or(1, NonZeroUsize::get),
+            candidate: None,
+        }
+    }
+}
+
+/// The sizes a file of `size` bytes could have once a copier header is
+/// skipped, including `size` itself. A [`Candidate`] test must accept a
+/// file whose size is not in the DAT if one of these sizes is.
+pub fn possible_rom_sizes(size: u64) -> impl Iterator<Item = u64> {
+    let snes = (size > 512 && size % 1024 == 512).then(|| size - 512);
+    let ines = (size >= 16).then(|| size - 16);
+    std::iter::once(size).chain(snes).chain(ines)
+}
+
+/// Whether a file of this size could be an interleaved Mega Drive `.smd`.
+/// A [`Candidate`] test should accept such files, so the user gets a hint.
+pub fn might_be_smd(size: u64) -> bool {
+    size > 512 && size % 16384 == 512
 }
 
 /// Errors that stop the scan before it starts.
@@ -199,16 +257,30 @@ fn is_os_clutter(name: &str) -> bool {
 /// problems and skipped. Only a missing or unreadable `root` is an error.
 /// Input files are opened read-only and never changed.
 pub fn scan(root: &Path, on_event: impl FnMut(ScanEvent<'_>)) -> Result<ScanReport, ScanError> {
-    let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    scan_with_threads(root, threads, on_event)
+    scan_with(root, &ScanOptions::default(), on_event)
 }
 
 /// Like [`scan`], with a fixed number of reading threads (at least one).
 pub fn scan_with_threads(
     root: &Path,
     threads: usize,
+    on_event: impl FnMut(ScanEvent<'_>),
+) -> Result<ScanReport, ScanError> {
+    let options = ScanOptions {
+        threads,
+        candidate: None,
+    };
+    scan_with(root, &options, on_event)
+}
+
+/// Like [`scan`], with options.
+pub fn scan_with(
+    root: &Path,
+    options: &ScanOptions<'_>,
     mut on_event: impl FnMut(ScanEvent<'_>),
 ) -> Result<ScanReport, ScanError> {
+    let threads = options.threads;
+    let candidate = options.candidate;
     let meta = fs::metadata(root).map_err(|source| ScanError::Io {
         path: root.to_path_buf(),
         source,
@@ -244,8 +316,8 @@ pub fn scan_with_threads(
             Item::Problem(p) => {
                 on_event(ScanEvent::Problem(p));
                 results.push(Some(Collected {
-                    files: Vec::new(),
                     problems: vec![p.clone()],
+                    ..Collected::default()
                 }));
             }
             Item::File { .. } => results.push(None),
@@ -263,7 +335,10 @@ pub fn scan_with_threads(
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(item) = items.get(i) else { break };
                     if let Item::File { path, size } = item {
-                        let mut c = Collected::default();
+                        let mut c = Collected {
+                            candidate,
+                            ..Collected::default()
+                        };
                         c.file(path, *size);
                         if tx.send((i, c)).is_err() {
                             break;
@@ -278,6 +353,9 @@ pub fn scan_with_threads(
         for (i, c) in rx {
             for f in &c.files {
                 on_event(ScanEvent::File(f));
+            }
+            for f in &c.unread {
+                on_event(ScanEvent::Unread(f));
             }
             for p in &c.problems {
                 on_event(ScanEvent::Problem(p));
@@ -301,6 +379,7 @@ pub fn scan_with_threads(
     let mut report = ScanReport::default();
     for c in results.into_iter().flatten() {
         report.files.extend(c.files);
+        report.unread.extend(c.unread);
         report.problems.extend(c.problems);
     }
     Ok(report)
@@ -354,12 +433,14 @@ fn walk(dir: &Path, items: &mut Vec<Item>) {
 
 /// What was found in one file on disk.
 #[derive(Default)]
-struct Collected {
+struct Collected<'a> {
+    candidate: Option<Candidate<'a>>,
     files: Vec<ScannedFile>,
+    unread: Vec<UnreadFile>,
     problems: Vec<ScanProblem>,
 }
 
-impl Collected {
+impl Collected<'_> {
     fn file(&mut self, path: &Path, size: u64) {
         if let Some(format) = ArchiveFormat::from_path(path) {
             return match format {
@@ -367,16 +448,25 @@ impl Collected {
                 ArchiveFormat::SevenZip => archive::scan_7z(self, path),
             };
         }
+        let source = || Source::Loose {
+            path: path.to_path_buf(),
+        };
+        if !self.is_candidate(size, None) {
+            return self.unread.push(UnreadFile {
+                source: source(),
+                size,
+                crc32: None,
+            });
+        }
         let result = File::open(path).and_then(|f| hash::hash_reader(&mut BufReader::new(f), size));
         match result {
-            Ok(h) => self.found(
-                Source::Loose {
-                    path: path.to_path_buf(),
-                },
-                h,
-            ),
+            Ok(h) => self.found(source(), h),
             Err(e) => self.problem(path, None, ProblemReason::Io(e.to_string())),
         }
+    }
+
+    fn is_candidate(&self, size: u64, crc32: Option<u32>) -> bool {
+        self.candidate.is_none_or(|c| c(size, crc32))
     }
 
     fn found(&mut self, source: Source, h: hash::Hashed) {

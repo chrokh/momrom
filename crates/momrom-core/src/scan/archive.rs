@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use super::{ArchiveFormat, Collected, ProblemReason, Source, hash};
+use super::{ArchiveFormat, Collected, ProblemReason, Source, UnreadFile, hash};
 
 pub(super) fn scan_zip(s: &mut Collected, path: &Path) {
     let bad = |e: zip::result::ZipError| match e {
@@ -53,15 +53,24 @@ pub(super) fn scan_zip(s: &mut Collected, path: &Path) {
             continue;
         }
         let size = entry.size();
+        let source = Source::Archived {
+            archive: path.to_path_buf(),
+            format: ArchiveFormat::Zip,
+            entry: name.clone(),
+        };
+        // The size and CRC32 come from the zip's directory, so nothing is
+        // decompressed for entries that cannot match.
+        let crc32 = entry.crc32();
+        if !s.is_candidate(size, Some(crc32)) {
+            s.unread.push(UnreadFile {
+                source,
+                size,
+                crc32: Some(crc32),
+            });
+            continue;
+        }
         match hash::hash_reader(&mut entry, size) {
-            Ok(h) => s.found(
-                Source::Archived {
-                    archive: path.to_path_buf(),
-                    format: ArchiveFormat::Zip,
-                    entry: name,
-                },
-                h,
-            ),
+            Ok(h) => s.found(source, h),
             // A wrong CRC or broken compressed data shows up as a read error.
             Err(e) => s.problem(
                 path,
@@ -90,22 +99,56 @@ pub(super) fn scan_7z(s: &mut Collected, path: &Path) {
         Ok(r) => r,
         Err(e) => return s.problem(path, None, reason(e)),
     };
+    let stored = |e: &sevenz_rust2::ArchiveEntry| (e.size, e.has_crc.then_some(e.crc as u32));
+    let files = || reader.archive().files.iter().filter(|e| !e.is_directory());
+    // Decide from the archive's directory. If nothing in it can match,
+    // nothing is decompressed. Otherwise the archive is decompressed (entries
+    // in a solid block depend on each other), but only candidates are hashed.
+    if !files().any(|e| {
+        let (size, crc) = stored(e);
+        s.is_candidate(size, crc)
+    }) {
+        let unread: Vec<UnreadFile> = files()
+            .map(|e| {
+                let (size, crc32) = stored(e);
+                UnreadFile {
+                    source: Source::Archived {
+                        archive: path.to_path_buf(),
+                        format: ArchiveFormat::SevenZip,
+                        entry: e.name().to_string(),
+                    },
+                    size,
+                    crc32,
+                }
+            })
+            .collect();
+        s.unread.extend(unread);
+        return;
+    }
     let mut current: Option<String> = None;
     let result = reader.for_each_entries(|entry, data| {
         if entry.is_directory() {
             return Ok(true);
         }
         let name = entry.name().to_string();
+        let source = Source::Archived {
+            archive: path.to_path_buf(),
+            format: ArchiveFormat::SevenZip,
+            entry: name.clone(),
+        };
+        let (size, crc32) = stored(entry);
         current = Some(name.clone());
+        if !s.is_candidate(size, crc32) {
+            // The reader still decompresses and checks the data.
+            s.unread.push(UnreadFile {
+                source,
+                size,
+                crc32,
+            });
+            return Ok(true);
+        }
         let h = hash::hash_reader(data, entry.size())?;
-        s.found(
-            Source::Archived {
-                archive: path.to_path_buf(),
-                format: ArchiveFormat::SevenZip,
-                entry: name,
-            },
-            h,
-        );
+        s.found(source, h);
         current = None;
         Ok(true)
     });

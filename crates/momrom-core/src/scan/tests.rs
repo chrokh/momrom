@@ -220,7 +220,7 @@ fn broken_archives_are_problems_and_scanning_goes_on() {
             "problem {}",
             p.path.file_name().unwrap().to_string_lossy()
         )),
-        ScanEvent::Started { .. } | ScanEvent::Progress(_) => {}
+        ScanEvent::Started { .. } | ScanEvent::Progress(_) | ScanEvent::Unread(_) => {}
     })
     .unwrap();
     assert_eq!(
@@ -388,7 +388,7 @@ fn progress_counts_files_on_disk() {
             progress.push((p.done_files, p.total_files, p.done_bytes, p.total_bytes))
         }
         ScanEvent::File(_) => files += 1,
-        ScanEvent::Problem(_) => {}
+        ScanEvent::Problem(_) | ScanEvent::Unread(_) => {}
     })
     .unwrap();
 
