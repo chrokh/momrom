@@ -3,8 +3,15 @@ use std::process::Command;
 
 /// The binary, with its checksum cache in a temporary folder instead of
 /// the user's own cache folder.
+/// The binary, with a checksum cache of its own for each test (tests run
+/// in parallel, one thread each, named after the test).
 fn momrom() -> Command {
-    let cache = std::env::temp_dir().join(format!("momrom-cli-cache-{}", std::process::id()));
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("main")
+        .replace("::", "-");
+    let cache =
+        std::env::temp_dir().join(format!("momrom-cli-cache-{}-{test}", std::process::id()));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_momrom"));
     cmd.env("XDG_CACHE_HOME", &cache)
         .env("HOME", &cache)

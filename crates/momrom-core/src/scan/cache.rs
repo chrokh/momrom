@@ -91,6 +91,25 @@ pub(super) struct CachedEntry {
     pub hashed: Option<Hashed>,
 }
 
+/// Where and how often [`scan_cached`](super::scan_cached) saves the cache
+/// while scanning.
+#[derive(Debug, Clone, Copy)]
+pub struct CacheSaving<'a> {
+    pub path: &'a Path,
+    /// Least time between two saves while scanning.
+    pub every: std::time::Duration,
+}
+
+impl<'a> CacheSaving<'a> {
+    /// Save to `path` every 30 seconds while scanning.
+    pub fn new(path: &'a Path) -> Self {
+        CacheSaving {
+            path,
+            every: std::time::Duration::from_secs(30),
+        }
+    }
+}
+
 impl Cache {
     /// The cache file in the platform's cache folder:
     /// `$XDG_CACHE_HOME/momrom` or `~/.cache/momrom` on Linux,
@@ -128,13 +147,20 @@ impl Cache {
     /// a temporary file next to it first, so a crash never leaves half a
     /// cache. Creates the folder if needed.
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.save_with(&[], path)
+    }
+
+    /// Like [`Cache::save`], as if `extra` had been added to the cache
+    /// first. Used to save while scanning, when the cache itself is still
+    /// being read by the scanning threads.
+    pub(super) fn save_with(&self, extra: &[(String, CachedFile)], path: &Path) -> io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         let result = (|| {
             let mut f = fs::File::create(&tmp)?;
-            f.write_all(&self.encode())?;
+            f.write_all(&self.encode(extra))?;
             f.sync_all()?;
             fs::rename(&tmp, path)
         })();
@@ -171,14 +197,14 @@ impl Cache {
         self.files.extend(found);
     }
 
-    fn encode(&self) -> Vec<u8> {
+    fn encode(&self, extra: &[(String, CachedFile)]) -> Vec<u8> {
+        let mut files: std::collections::BTreeMap<&str, &CachedFile> =
+            self.files.iter().map(|(k, f)| (k.as_str(), f)).collect();
+        files.extend(extra.iter().map(|(k, f)| (k.as_str(), f)));
         let mut w = Vec::new();
         w.extend_from_slice(MAGIC);
-        put_u64(&mut w, self.files.len() as u64);
-        let mut keys: Vec<_> = self.files.keys().collect();
-        keys.sort();
-        for key in keys {
-            let f = &self.files[key];
+        put_u64(&mut w, files.len() as u64);
+        for (key, f) in files {
             put_str(&mut w, key);
             let s = f.stamp;
             put_u64(&mut w, s.size);

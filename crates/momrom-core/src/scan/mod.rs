@@ -31,9 +31,10 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::time::Instant;
 
 pub(crate) use archive::read_entries as read_archive_entries;
-pub use cache::Cache;
+pub use cache::{Cache, CacheSaving};
 pub use hash::{Hashes, HeaderKind};
 
 use cache::{CachedEntry, CachedFile, Stamp};
@@ -196,6 +197,9 @@ pub struct ScanReport {
     /// Files skipped by the [`ScanOptions::candidate`] test.
     pub unread: Vec<UnreadFile>,
     pub problems: Vec<ScanProblem>,
+    /// Why the checksum cache could not be saved, if it was asked to be
+    /// saved and could not. The scan itself is not affected.
+    pub cache_error: Option<String>,
 }
 
 /// Decides from a file's size, and the CRC32 stored in an archive if there
@@ -287,26 +291,33 @@ pub fn scan_with(
     options: &ScanOptions<'_>,
     on_event: impl FnMut(ScanEvent<'_>),
 ) -> Result<ScanReport, ScanError> {
-    scan_inner(root, options, None, on_event)
+    scan_inner(root, options, None, None, on_event)
 }
 
 /// Like [`scan_with`], with a checksum cache. Files that have not changed
 /// since they were cached are not read: their hashes come from the cache.
-/// Afterwards the cache holds what this scan found under `root`; save it
-/// with [`Cache::save`].
+/// Afterwards the cache holds what this scan found under `root`.
+///
+/// With `saving`, the cache is also saved while scanning, at most once per
+/// [`CacheSaving::every`], so an interrupted scan keeps what it has read
+/// so far, and once more when the scan is done. A failed save is reported
+/// in [`ScanReport::cache_error`]; after one, no more saves are tried
+/// until the last one.
 pub fn scan_cached(
     root: &Path,
     options: &ScanOptions<'_>,
     cache: &mut Cache,
+    saving: Option<CacheSaving<'_>>,
     on_event: impl FnMut(ScanEvent<'_>),
 ) -> Result<ScanReport, ScanError> {
-    scan_inner(root, options, Some(cache), on_event)
+    scan_inner(root, options, Some(cache), saving, on_event)
 }
 
 fn scan_inner(
     root: &Path,
     options: &ScanOptions<'_>,
     cache: Option<&mut Cache>,
+    saving: Option<CacheSaving<'_>>,
     mut on_event: impl FnMut(ScanEvent<'_>),
 ) -> Result<ScanReport, ScanError> {
     let threads = options.threads;
@@ -356,6 +367,11 @@ fn scan_inner(
         }
     }
 
+    // What this scan found for the cache, and when it was last saved.
+    let mut fresh: Vec<(String, CachedFile)> = Vec::new();
+    let mut cache_error: Option<String> = None;
+    let mut last_save = Instant::now();
+
     let next = AtomicUsize::new(0);
     let (tx, rx) = mpsc::channel::<(usize, Collected)>();
     std::thread::scope(|s| {
@@ -383,7 +399,17 @@ fn scan_inner(
         drop(tx);
 
         let (mut done_files, mut done_bytes) = (0, 0);
-        for (i, c) in rx {
+        for (i, mut c) in rx {
+            fresh.extend(c.record.take());
+            if let (Some(cache), Some(saving)) = (shared, &saving)
+                && cache_error.is_none()
+                && last_save.elapsed() >= saving.every
+            {
+                if let Err(e) = cache.save_with(&fresh, saving.path) {
+                    cache_error = Some(e.to_string());
+                }
+                last_save = Instant::now();
+            }
             for f in &c.files {
                 on_event(ScanEvent::File(f));
             }
@@ -410,16 +436,17 @@ fn scan_inner(
     });
 
     let mut report = ScanReport::default();
-    let mut records = Vec::new();
     for c in results.into_iter().flatten() {
         report.files.extend(c.files);
         report.unread.extend(c.unread);
         report.problems.extend(c.problems);
         report.from_cache += c.from_cache;
-        records.extend(c.record);
     }
     if let Some(cache) = cache {
-        cache.update(root, records);
+        cache.update(root, fresh);
+        if let Some(saving) = saving {
+            report.cache_error = cache.save(saving.path).err().map(|e| e.to_string());
+        }
     }
     Ok(report)
 }

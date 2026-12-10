@@ -503,13 +503,17 @@ fn scan_input(
         | ScanEvent::Unread(_)
         | ScanEvent::Problem(_) => {}
     };
-    let report = match cache.as_mut() {
-        Some(cache) => scan::scan_cached(input, &options, cache, on_event)?,
-        None => scan::scan_with(input, &options, on_event)?,
+    let report = match (cache.as_mut(), &cache_path) {
+        (Some(cache), Some(path)) => scan::scan_cached(
+            input,
+            &options,
+            cache,
+            Some(scan::CacheSaving::new(path)),
+            on_event,
+        )?,
+        _ => scan::scan_with(input, &options, on_event)?,
     };
-    if let (Some(cache), Some(path)) = (&cache, &cache_path)
-        && let Err(e) = cache.save(path)
-    {
+    if let (Some(e), Some(path)) = (&report.cache_error, &cache_path) {
         progress.clear();
         println!(
             "  {} could not save the checksum cache {}: {e}",

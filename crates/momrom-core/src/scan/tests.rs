@@ -408,7 +408,7 @@ fn scan_with_cache(root: &Path, cache: &mut Cache, candidate: Option<Candidate<'
         threads: 2,
         candidate,
     };
-    scan_cached(root, &options, cache, |_| {}).unwrap()
+    scan_cached(root, &options, cache, None, |_| {}).unwrap()
 }
 
 /// The report without the cache counter, to compare runs.
@@ -560,4 +560,62 @@ fn a_damaged_cache_file_is_ignored() {
     assert!(Cache::load(&path).unwrap().is_empty());
     fs::write(&path, b"something else").unwrap();
     assert!(Cache::load(&path).unwrap().is_empty());
+}
+
+#[test]
+fn the_cache_is_saved_while_scanning() {
+    let dir = temp_dir("cache-saving");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    for i in 0..4u8 {
+        fs::write(input.join(format!("{i}.sfc")), rom(4096, i)).unwrap();
+    }
+    let path = dir.join("cache").join("checksums.bin");
+    let saving = CacheSaving {
+        path: &path,
+        every: std::time::Duration::ZERO,
+    };
+    let options = ScanOptions {
+        threads: 1,
+        candidate: None,
+    };
+    // Look at the saved file while the scan is still going.
+    let mut saved_during = Vec::new();
+    let mut cache = Cache::default();
+    let report = scan_cached(&input, &options, &mut cache, Some(saving), |e| {
+        if let ScanEvent::Progress(p) = e {
+            saved_during.push((p.done_files, Cache::load(&path).unwrap().len()));
+        }
+    })
+    .unwrap();
+    assert_eq!(report.cache_error, None);
+    // A save happens before each progress event is sent, so after n files
+    // the saved cache holds n files.
+    for (done, saved) in &saved_during {
+        assert_eq!(saved, done);
+    }
+    assert_eq!(saved_during.len(), 4);
+    assert_eq!(Cache::load(&path).unwrap().len(), 4);
+}
+
+#[test]
+fn a_cache_that_cannot_be_saved_is_reported() {
+    let dir = temp_dir("cache-unsaved");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("a.sfc"), rom(4096, 1)).unwrap();
+    // The cache folder's place is taken by a file.
+    fs::write(dir.join("blocked"), b"x").unwrap();
+    let path = dir.join("blocked").join("checksums.bin");
+    let mut cache = Cache::default();
+    let report = scan_cached(
+        &input,
+        &ScanOptions::default(),
+        &mut cache,
+        Some(CacheSaving::new(&path)),
+        |_| {},
+    )
+    .unwrap();
+    assert!(report.cache_error.is_some());
+    assert_eq!(report.files.len(), 1);
 }
