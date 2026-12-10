@@ -9,8 +9,9 @@ use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
+use momrom_core::output::{self, Plan, WriteEvent};
 use momrom_core::scan::{self, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source};
-use momrom_core::select::{self, Criterion};
+use momrom_core::select::{self, Criterion, Exclusion, Filter};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
@@ -64,7 +65,8 @@ struct CommonArgs {
     #[arg(long)]
     dry_run: bool,
 
-    /// List the files that could not be read, and why.
+    /// List the files behind each count, e.g. which could not be read and
+    /// why. With --dry-run, also where each file would be copied.
     #[arg(long, short)]
     verbose: bool,
 
@@ -91,6 +93,13 @@ fn main() -> ExitCode {
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
 
+    // Before anything else, also with --dry-run, so the user learns early
+    // that a real run would stop.
+    if let Err(e) = output::check_folders(&args.input, &args.output) {
+        eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+        return ExitCode::FAILURE;
+    }
+
     let loaded = match dat::load(&args.dat) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -100,12 +109,16 @@ fn main() -> ExitCode {
     };
     print_dats(&args.dat, &loaded);
 
-    if let Some(regions) = &args.regions
-        && let Err(e) = dat::resolve_regions(regions, &loaded.dats)
-    {
-        eprintln!("{} {e}", paint(ERROR, "✗ error:"));
-        return ExitCode::FAILURE;
-    }
+    let regions = match &args.regions {
+        None => None,
+        Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                return ExitCode::FAILURE;
+            }
+        },
+    };
 
     let index = Index::new(&loaded.dats);
     println!();
@@ -121,8 +134,140 @@ fn main() -> ExitCode {
     println!();
     print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
 
+    if name == "1g1r" {
+        println!();
+        println!(
+            "{} 1G1R selection is not implemented yet. Use `momrom clean` to copy every verified file.",
+            paint(INFO, "ℹ")
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let filter = Filter {
+        regions,
+        include: args.include.clone(),
+    };
+    let plan = output::plan_clean(&loaded.dats, &report, &matched, &filter);
     println!();
-    println!("{} Copying files is not implemented yet.", paint(INFO, "ℹ"));
+    copy_files(args, &loaded.dats, &plan)
+}
+
+/// Print what the filters left out, then copy (or, with --dry-run, only
+/// tell what would be copied).
+fn copy_files(args: &CommonArgs, dats: &[Dat], plan: &Plan) -> ExitCode {
+    let title = if args.dry_run {
+        "📦 Dry run (nothing is written)"
+    } else {
+        "📦 Copying"
+    };
+    println!(
+        "{}  {}",
+        paint(BOLD, title),
+        paint(DIM, args.output.display())
+    );
+    let name = |dat: usize, game| dats[dat].game(game).name.as_str();
+    let hint = |n: usize| {
+        if args.verbose || n == 0 {
+            String::new()
+        } else {
+            format!("  {}", paint(DIM, "(use --verbose to see which)"))
+        }
+    };
+
+    if !plan.excluded.is_empty() {
+        println!(
+            "  {} {} left out by filters{}",
+            paint(DIM, "·"),
+            ui::plural(plan.excluded.len(), "version", "versions"),
+            hint(plan.excluded.len())
+        );
+        if args.verbose {
+            let mut list: Vec<_> = plan
+                .excluded
+                .iter()
+                .map(|e| {
+                    let why = match e.reason {
+                        Exclusion::Type(t) => t.flag_name(),
+                        Exclusion::Region => "region",
+                    };
+                    (name(e.dat, e.game), why)
+                })
+                .collect();
+            list.sort();
+            for (game, why) in list {
+                println!("    {game}  {}", paint(DIM, why));
+            }
+        }
+    }
+
+    // Only possible with unusual DATs, so always listed.
+    if !plan.skipped.is_empty() {
+        println!(
+            "  {} {} cannot be copied because of the name in the DAT:",
+            paint(WARN, "⚠"),
+            ui::plural(plan.skipped.len(), "file", "files")
+        );
+        for s in &plan.skipped {
+            let rom = &dats[s.dat].game(s.game).roms[s.rom].name;
+            println!("    {rom}  {}", paint(DIM, &s.reason));
+        }
+    }
+
+    let size = ui::bytes(plan.bytes());
+    if args.dry_run {
+        println!(
+            "  {} {} would be copied ({size})",
+            paint(OK, "✓"),
+            ui::plural(plan.copies.len(), "file", "files"),
+        );
+        if args.verbose {
+            for c in &plan.copies {
+                println!("    {}", c.dest.display());
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let mut progress = ui::ProgressLine::new();
+    let result = output::write(plan, &args.input, &args.output, |event| {
+        let WriteEvent::Progress { copy, done, total } = event;
+        progress.show(&format!(
+            "  {} / {} files · {}",
+            ui::count(done),
+            ui::count(total),
+            copy.dest.display()
+        ));
+    });
+    progress.clear();
+    let report = match result {
+        Ok(report) => report,
+        Err(e) => {
+            eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "  {} {} copied ({})",
+        paint(OK, "✓"),
+        ui::plural(report.copied, "file", "files"),
+        ui::bytes(report.bytes)
+    );
+    if report.failed.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    // Errors are always listed.
+    println!(
+        "  {} {} could not be copied:",
+        paint(ERROR, "✗"),
+        ui::plural(report.failed.len(), "file", "files")
+    );
+    for f in &report.failed {
+        println!(
+            "    {}  {}",
+            shown_source(&args.input, &f.copy.source),
+            paint(DIM, &f.error)
+        );
+    }
     ExitCode::FAILURE
 }
 

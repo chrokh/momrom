@@ -169,3 +169,86 @@ fn io_reason(e: std::io::Error, format: ArchiveFormat) -> ProblemReason {
         ProblemReason::Io(e.to_string())
     }
 }
+
+/// Read the named entries of an archive into memory, for copying. Entries
+/// that are not in the archive are left out of the result. ROMs for the
+/// supported systems are small, so holding them in memory is fine.
+pub(crate) fn read_entries(
+    path: &Path,
+    format: ArchiveFormat,
+    wanted: &std::collections::BTreeSet<&str>,
+) -> Result<std::collections::BTreeMap<String, Vec<u8>>, ProblemReason> {
+    match format {
+        ArchiveFormat::Zip => read_zip_entries(path, wanted),
+        ArchiveFormat::SevenZip => read_7z_entries(path, wanted),
+    }
+}
+
+fn read_zip_entries(
+    path: &Path,
+    wanted: &std::collections::BTreeSet<&str>,
+) -> Result<std::collections::BTreeMap<String, Vec<u8>>, ProblemReason> {
+    use std::io::Read;
+
+    let bad = |e: zip::result::ZipError| match e {
+        zip::result::ZipError::Io(e) => io_reason(e, ArchiveFormat::Zip),
+        e => ProblemReason::BadArchive {
+            format: ArchiveFormat::Zip,
+            message: e.to_string(),
+        },
+    };
+    let file = File::open(path).map_err(|e| ProblemReason::Io(e.to_string()))?;
+    let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(bad)?;
+    let mut out = std::collections::BTreeMap::new();
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(bad)?;
+        // Same naming as when scanning, so the names line up.
+        let name = match entry.name() {
+            Ok(n) => n.into_owned(),
+            Err(_) => String::from_utf8_lossy(entry.name_raw()).into_owned(),
+        };
+        if entry.is_dir() || !wanted.contains(name.as_str()) || out.contains_key(&name) {
+            continue;
+        }
+        let mut data = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+        entry
+            .read_to_end(&mut data)
+            .map_err(|e| ProblemReason::BadArchive {
+                format: ArchiveFormat::Zip,
+                message: e.to_string(),
+            })?;
+        out.insert(name, data);
+    }
+    Ok(out)
+}
+
+fn read_7z_entries(
+    path: &Path,
+    wanted: &std::collections::BTreeSet<&str>,
+) -> Result<std::collections::BTreeMap<String, Vec<u8>>, ProblemReason> {
+    use sevenz_rust2::{ArchiveReader, Error, Password};
+
+    let reason = |e: Error| match e {
+        Error::PasswordRequired | Error::MaybeBadPassword(_) => ProblemReason::Encrypted,
+        Error::Io(e, _) | Error::FileOpen(e, _) => io_reason(e, ArchiveFormat::SevenZip),
+        e => ProblemReason::BadArchive {
+            format: ArchiveFormat::SevenZip,
+            message: e.to_string(),
+        },
+    };
+    let mut reader = ArchiveReader::open(path, Password::empty()).map_err(reason)?;
+    let mut out = std::collections::BTreeMap::new();
+    reader
+        .for_each_entries(|entry, data| {
+            let name = entry.name();
+            if !entry.is_directory() && wanted.contains(name) && !out.contains_key(name) {
+                let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+                data.read_to_end(&mut buf)?;
+                out.insert(name.to_string(), buf);
+            }
+            // Always go on: the reader then checks each entry's CRC32.
+            Ok(true)
+        })
+        .map_err(reason)?;
+    Ok(out)
+}

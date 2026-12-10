@@ -88,7 +88,7 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 - 🔴 **Red:** no version of the game was found.
 
 ### Output
-- Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. BIOS files go in their own subfolder.
+- Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. System folders use Knulli's ROM folder names: `nes`, `snes`, `megadrive`, `gb`, `gbc`, `gba`. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
 - Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. After matching, one line per system with games found (BIOS counted separately), then counts of identified files, extra copies, partly found games and files not recognized; `--verbose` lists those, sorted. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
 
@@ -124,7 +124,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M1: DAT parsing and P/C validation, and name-tag parsing (region, type, revision, BIOS)
 - [x] M2: scanning: loose, zip, 7z, hashing, SNES/NES headers, `.smd` detection
 - [x] M3: matching: verified, duplicates, unknown, BIOS
-- [ ] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
+- [x] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
 - [ ] M5: `1g1r`: selection and traffic lights
 - [ ] M6: v0.1: real-DAT tests, README polish, first release
 

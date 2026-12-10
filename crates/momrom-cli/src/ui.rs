@@ -36,6 +36,21 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", count(n), if n == 1 { one } else { many })
 }
 
+/// `1234567` -> `1.2 MB`, in powers of 1000 like most file managers.
+pub fn bytes(n: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if n < 1000 {
+        return format!("{n} B");
+    }
+    let mut value = n as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 999.95 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
 /// A status line that is redrawn in place. Only drawn when standard output
 /// is a terminal, and at most ten times a second.
 pub struct ProgressLine {
@@ -109,6 +124,16 @@ mod tests {
     fn plural_picks_the_right_word() {
         assert_eq!(plural(1, "game", "games"), "1 game");
         assert_eq!(plural(2, "game", "games"), "2 games");
+    }
+
+    #[test]
+    fn bytes_are_shown_in_readable_units() {
+        assert_eq!(bytes(0), "0 B");
+        assert_eq!(bytes(999), "999 B");
+        assert_eq!(bytes(1000), "1.0 KB");
+        assert_eq!(bytes(1_234_567), "1.2 MB");
+        assert_eq!(bytes(999_999), "1.0 MB");
+        assert_eq!(bytes(4_700_000_000), "4.7 GB");
     }
 
     #[test]
