@@ -8,10 +8,11 @@ use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::{Plan, WriteReport, system_folder};
+use crate::TrafficLight;
 use crate::dat::{Dat, GameId};
 use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{ScanReport, Source};
-use crate::select::Exclusion;
+use crate::select::{Exclusion, GroupChoice};
 
 /// The report on every DAT entry, in the root of the output folder.
 pub const GAMES_REPORT: &str = "momrom-games.csv";
@@ -28,6 +29,8 @@ pub enum Status {
     Copied,
     /// Found, but a filter left it out.
     LeftOut(Exclusion),
+    /// Found, but `1g1r` picked this other version of the game instead.
+    NotChosen(GameId),
     /// Found, but could not be copied.
     Failed(String),
     /// Not found.
@@ -59,6 +62,7 @@ pub struct Outcome {
 pub struct Totals {
     pub copied: usize,
     pub left_out: usize,
+    pub not_chosen: usize,
     pub failed: usize,
     pub missing: usize,
 }
@@ -70,6 +74,7 @@ impl Totals {
             match o.status {
                 Status::Copied => t.copied += 1,
                 Status::LeftOut(_) => t.left_out += 1,
+                Status::NotChosen(_) => t.not_chosen += 1,
                 Status::Failed(_) => t.failed += 1,
                 Status::Missing => t.missing += 1,
             }
@@ -111,6 +116,11 @@ pub fn outcomes(
         .iter()
         .map(|e| ((e.dat, e.game), &e.reason))
         .collect();
+    let not_chosen: BTreeMap<Key, GameId> = plan
+        .not_chosen
+        .iter()
+        .map(|n| ((n.dat, n.game), n.chosen))
+        .collect();
 
     let mut out = Vec::new();
     for (d, dat) in dats.iter().enumerate() {
@@ -126,6 +136,8 @@ pub fn outcomes(
             };
             let status = if let Some(reason) = left_out.get(&key) {
                 Status::LeftOut((*reason).clone())
+            } else if let Some(chosen) = not_chosen.get(&key) {
+                Status::NotChosen(*chosen)
             } else if let Some(error) = problems.get(&key) {
                 Status::Failed(error.clone())
             } else if found.contains_key(&key) {
@@ -155,12 +167,15 @@ pub fn outcomes(
 /// Write both reports into `output`, as new files, and return their paths
 /// (games first).
 ///
-/// - [`GAMES_REPORT`]: one row per DAT entry, in DAT order. Columns: system,
-///   game, status, reason, output, source.
+/// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
+///   entry, in DAT order. For `1g1r`, one row per game group with its
+///   traffic light, in DAT order: the game is the chosen version, or the
+///   group's parent if none was chosen. Columns: system, game, status,
+///   reason, output, source.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry),
 ///   sorted by path. Columns: file, size, crc32, status, system, game,
 ///   reason, output. The status is `copied`, `failed`, `left out`,
-///   `extra copy`, `not recognized` or `could not be read`. A file used for
+///   `not chosen`, `extra copy`, `not recognized` or `could not be read`. A file used for
 ///   several games lists them all in one row.
 ///
 /// Paths of input files are relative to `input`.
@@ -171,6 +186,7 @@ pub fn write_reports(
     scan: &ScanReport,
     matched: &MatchReport,
     outcomes: &[Outcome],
+    choices: Option<&[GroupChoice]>,
 ) -> io::Result<[PathBuf; 2]> {
     let shown = |p: &Path| {
         p.strip_prefix(input)
@@ -186,7 +202,65 @@ pub fn write_reports(
     let games = output.join(GAMES_REPORT);
     let mut csv = Csv::create(&games)?;
     csv.row(&["system", "game", "status", "reason", "output", "source"])?;
-    for o in outcomes {
+    let by_game: BTreeMap<(usize, GameId), &Outcome> =
+        outcomes.iter().map(|o| ((o.dat, o.game), o)).collect();
+    for c in choices.unwrap_or_default() {
+        let dat = &dats[c.dat];
+        let name = |g: GameId| dat.game(g).name.clone();
+        let names = |list: &mut dyn Iterator<Item = String>| list.collect::<Vec<_>>().join(" | ");
+        let outcome = c.chosen.and_then(|g| by_game.get(&(c.dat, g)));
+        let (status, reason) = match c.light {
+            TrafficLight::Green => ("green", String::new()),
+            TrafficLight::Yellow => (
+                "yellow",
+                format!(
+                    "better version not found: {}",
+                    names(&mut c.better.iter().map(|&g| name(g)))
+                ),
+            ),
+            TrafficLight::Orange => (
+                "orange",
+                format!(
+                    "only left out versions found: {}",
+                    names(
+                        &mut c
+                            .left_out
+                            .iter()
+                            .map(|(g, e)| { format!("{} ({})", name(*g), exclusion_reason(e)) })
+                    )
+                ),
+            ),
+            TrafficLight::Red => ("red", String::new()),
+        };
+        // A copy that failed overrides the light.
+        let (status, reason) = match outcome.map(|o| &o.status) {
+            Some(Status::Failed(e)) => ("failed", e.clone()),
+            _ => (status, reason),
+        };
+        let dests: Vec<_> = outcome
+            .iter()
+            .flat_map(|o| &o.dests)
+            .map(|d| d.to_string_lossy())
+            .collect();
+        let sources: Vec<String> = match outcome {
+            Some(o) => o.sources.iter().map(source).collect(),
+            None => c
+                .left_out
+                .iter()
+                .filter_map(|(g, _)| by_game.get(&(c.dat, *g)))
+                .flat_map(|o| o.sources.iter().map(source))
+                .collect(),
+        };
+        csv.row(&[
+            system_folder(dat),
+            &name(c.chosen.unwrap_or(c.parent)),
+            status,
+            &reason,
+            &dests.join(" | "),
+            &sources.join(" | "),
+        ])?;
+    }
+    for o in outcomes.iter().filter(|_| choices.is_none()) {
         let dat = &dats[o.dat];
         let (status, reason) = match &o.status {
             Status::Copied if o.missing_variants.is_empty() => ("copied", String::new()),
@@ -203,6 +277,7 @@ pub fn write_reports(
                 )
             }
             Status::LeftOut(e) => ("left out", exclusion_reason(e).to_string()),
+            Status::NotChosen(g) => ("not chosen", format!("{} was chosen", dat.game(*g).name)),
             Status::Failed(e) => ("failed", e.clone()),
             Status::Missing => ("missing", String::new()),
         };
@@ -313,6 +388,7 @@ fn file_rows(
         Copied,
         Failed,
         LeftOut,
+        NotChosen,
         Extra,
     }
     struct Use {
@@ -335,6 +411,10 @@ fn file_rows(
             let chosen = &scan.files[r.chosen.file.0];
             let (part, reason) = match game_status {
                 Some(Status::LeftOut(e)) => (Part::LeftOut, exclusion_reason(e).to_string()),
+                Some(Status::NotChosen(c)) => (
+                    Part::NotChosen,
+                    format!("{} was chosen", dats[g.dat].game(*c).name),
+                ),
                 Some(Status::Failed(e)) => (Part::Failed, e.clone()),
                 _ => (Part::Copied, String::new()),
             };
@@ -384,6 +464,7 @@ fn file_rows(
                         Part::Copied => "copied",
                         Part::Failed => "failed",
                         Part::LeftOut => "left out",
+                        Part::NotChosen => "not chosen",
                         Part::Extra => "extra copy",
                     },
                     system: join(&|u| system_folder(&dats[u.dat]).to_string()),

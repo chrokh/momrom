@@ -7,13 +7,14 @@ use std::process::ExitCode;
 
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
+use momrom_core::TrafficLight;
 use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
 use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
 use momrom_core::scan::{
     self, Cache, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source,
 };
-use momrom_core::select::{self, Criterion, Filter};
+use momrom_core::select::{self, Criterion, Filter, GroupChoice, Ranking};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
@@ -87,15 +88,15 @@ struct CommonArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let (name, args) = match &cli.command {
-        Command::OneGameOneRom(a) => {
-            if let Err(e) = select::priority_order(&a.priority) {
+    let (name, args, order) = match &cli.command {
+        Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
+            Ok(order) => ("1g1r", &a.common, Some(order)),
+            Err(e) => {
                 eprintln!("{} {e}", paint(ERROR, "✗ error:"));
                 return ExitCode::FAILURE;
             }
-            ("1g1r", &a.common)
-        }
-        Command::Clean(args) => ("clean", args),
+        },
+        Command::Clean(args) => ("clean", args, None),
     };
 
     println!("{}", paint(BOLD, format!("momrom {name}")));
@@ -118,6 +119,18 @@ fn main() -> ExitCode {
     print_dats(&args.dat, &loaded);
 
     let regions = match &args.regions {
+        // 1g1r always ranks by region: the default list, as far as the
+        // DATs use those regions.
+        None if order.is_some() => {
+            let known = dat::regions_in(&loaded.dats);
+            Some(
+                select::DEFAULT_REGIONS
+                    .iter()
+                    .filter(|r| known.contains(**r))
+                    .map(|r| r.to_string())
+                    .collect(),
+            )
+        }
         None => None,
         Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
             Ok(r) => Some(r),
@@ -142,22 +155,34 @@ fn main() -> ExitCode {
     println!();
     print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
 
-    if name == "1g1r" {
-        println!();
-        println!(
-            "{} 1G1R selection is not implemented yet. Use `momrom clean` to copy every verified file.",
-            paint(INFO, "ℹ")
-        );
-        return ExitCode::FAILURE;
-    }
-
     let filter = Filter {
         regions,
         include: args.include.clone(),
     };
-    let plan = output::plan_clean(&loaded.dats, &report, &matched, &filter);
+    let (plan, choices) = match order {
+        Some(order) => {
+            let ranking = Ranking {
+                order,
+                regions: filter.regions.clone().unwrap_or_default(),
+            };
+            let choices = select::select(&loaded.dats, &matched, &filter, &ranking);
+            let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);
+            (plan, Some(choices))
+        }
+        None => (
+            output::plan_clean(&loaded.dats, &report, &matched, &filter),
+            None,
+        ),
+    };
     println!();
-    copy_files(args, &loaded.dats, &report, &matched, &plan)
+    copy_files(
+        args,
+        &loaded.dats,
+        &report,
+        &matched,
+        &plan,
+        choices.as_deref(),
+    )
 }
 
 /// Copy (or, with --dry-run, only plan), then print totals per system.
@@ -170,6 +195,7 @@ fn copy_files(
     scan: &ScanReport,
     matched: &MatchReport,
     plan: &Plan,
+    choices: Option<&[GroupChoice]>,
 ) -> ExitCode {
     let title = if args.dry_run {
         "📦 Dry run (nothing is written)"
@@ -213,6 +239,24 @@ fn copy_files(
         .max()
         .unwrap_or(0);
     for (i, d) in dats.iter().enumerate() {
+        let system = paint(BOLD, format!("{:<width$}", output::system_folder(d)));
+        if let Some(choices) = choices {
+            let count = |light| {
+                choices
+                    .iter()
+                    .filter(|c| c.dat == i && c.light == light)
+                    .count()
+            };
+            let parts = [
+                (TrafficLight::Green, "🟢", OK),
+                (TrafficLight::Yellow, "🟡", WARN),
+                (TrafficLight::Orange, "🟠", WARN),
+                (TrafficLight::Red, "🔴", DIM),
+            ]
+            .map(|(light, dot, style)| format!("{dot} {}", paint(style, ui::count(count(light)))));
+            println!("  {system}  {}", parts.join("  "));
+            continue;
+        }
         let t = Totals::of(outcomes.iter().filter(|o| o.dat == i));
         let mut parts = vec![format!("{} {copied}", ui::count(t.copied))];
         if t.left_out > 0 {
@@ -222,10 +266,15 @@ fn copy_files(
             parts.push(paint(ERROR, format!("{} failed", ui::count(t.failed))));
         }
         parts.push(format!("{} missing", ui::count(t.missing)));
+        println!("  {system}  {}", parts.join(" · "));
+    }
+    if choices.is_some() {
         println!(
-            "  {}  {}",
-            paint(BOLD, format!("{:<width$}", output::system_folder(d))),
-            parts.join(" · ")
+            "  {}",
+            paint(
+                DIM,
+                "🟢 best version found · 🟡 a better version is missing · 🟠 only left-out versions · 🔴 not found"
+            )
         );
     }
 
@@ -267,7 +316,15 @@ fn copy_files(
     if written.is_none() {
         return ExitCode::SUCCESS;
     };
-    match output::write_reports(&args.output, &args.input, dats, scan, matched, &outcomes) {
+    match output::write_reports(
+        &args.output,
+        &args.input,
+        dats,
+        scan,
+        matched,
+        &outcomes,
+        choices,
+    ) {
         Ok(paths) => {
             for path in paths {
                 println!("  📄 {}", path.display());

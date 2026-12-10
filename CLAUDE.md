@@ -78,6 +78,15 @@ momrom clean --dat <file|dir> [--regions ...]              [--include ...]      
 
 Example: with only the Virtual Console version, the game is yellow (copied, but the original would be better). With the original, it is green.
 
+Details (`select::select`):
+- A version with several regions ranks by its best one, e.g. `(Japan, USA)` counts as USA.
+- No-Intro leaves out languages when the region implies one, so no languages count as one.
+- Versions that rank the same go to the earlier one in the group (the parent first). A missing version only makes a game yellow if it ranks *strictly* higher.
+- Versions whose ROMs are all `nodump` can never be found, so they never count as better.
+- Groups with no allowed version at all (only betas, only regions the user did not ask for) are left out unless something was found for them (then orange). Nobody is missing a game they did not want.
+- BIOS entries are not part of 1G1R; every found BIOS is copied, as in `clean`.
+- Without `--regions`, `1g1r` uses the default list, as far as the DATs use those regions.
+
 The ranking order can be changed with `--priority` (`1g1r` only). It takes a partial list: the listed criteria come first, in the given order, and the rest keep the default order. Criteria: `original`, `region`, `languages`, `revision`, `good-dump`, `no-alt`. For example, `--priority region` ranks region above original vs. re-release. Duplicates are an error.
 
 This is not igir's `--prefer-*`. There, each flag turns a criterion on and the order between criteria is fixed. Here all criteria are always on and the user changes the order, so the flag is named differently on purpose.
@@ -93,8 +102,8 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
 - Terminal output is a summary: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. After matching, one line per system with games found (BIOS counted separately), then counts of identified files, extra copies and files not recognized; `--verbose` lists those, sorted. Then totals per system (`1g1r`: a color summary). Copy failures are always listed.
 - **Reports:** a real run writes two CSV files in the root of the output folder (new files, like every copy). `--dry-run` writes neither.
-  - `momrom-games.csv`, from the DAT's side: one row per DAT entry, in DAT order, with what happened to it (`clean`: copied (with any variants not found as the reason), left out and why, failed, missing; `1g1r`: the traffic light). Columns: system, game, status, reason, output, source.
-  - `momrom-files.csv`, from the user's side: one row per input file (loose file or archive entry), sorted by path, so every file appears exactly once: copied, failed, left out, extra copy (and which file was used instead), not recognized (and whether it was read at all) or could not be read. A file used for several games lists them all. Columns: file, size, crc32, status, system, game, reason, output.
+  - `momrom-games.csv`, from the DAT's side: one row per DAT entry, in DAT order, with what happened to it (`clean`: copied (with any variants not found as the reason), left out and why, failed, missing). In `1g1r` it has one row per game group instead, with its traffic light: the game is the chosen version (or the parent if none), and the reason names the better versions that are missing (yellow) or the versions that were left out and why (orange). A failed copy shows as `failed`. Columns: system, game, status, reason, output, source.
+  - `momrom-files.csv`, from the user's side: one row per input file (loose file or archive entry), sorted by path, so every file appears exactly once: copied, failed, left out, not chosen (`1g1r`: which version was picked instead), extra copy (and which file was used instead), not recognized (and whether it was read at all) or could not be read. A file used for several games lists them all. Columns: file, size, crc32, status, system, game, reason, output.
 - The library returns structured data.
 
 ## Workspace
@@ -130,7 +139,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M2: scanning: loose, zip, 7z, hashing, SNES/NES headers, `.smd` detection
 - [x] M3: matching: verified, duplicates, unknown, BIOS
 - [x] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
-- [ ] M5: `1g1r`: selection and traffic lights
+- [x] M5: `1g1r`: selection and traffic lights
 - [ ] M6: v0.1: real-DAT tests, README polish, first release
 
 ## README tone

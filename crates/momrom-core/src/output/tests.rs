@@ -594,12 +594,13 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         Totals {
             copied: 2,
             left_out: 1,
+            not_chosen: 0,
             failed: 0,
             missing: 3
         }
     );
 
-    let [games, files] = write_reports(&out, &input, &d, &scan, &matched, &all).unwrap();
+    let [games, files] = write_reports(&out, &input, &d, &scan, &matched, &all, None).unwrap();
     assert_eq!(games, out.join(GAMES_REPORT));
     assert_eq!(files, out.join(FILES_REPORT));
 
@@ -660,7 +661,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     );
 
     // The reports are new files too: they never replace anything.
-    assert!(write_reports(&out, &input, &d, &scan, &matched, &all).is_err());
+    assert!(write_reports(&out, &input, &d, &scan, &matched, &all, None).is_err());
 }
 
 /// A relative path as the report writes it, quoted if needed.
@@ -814,4 +815,103 @@ fn smd_files_are_copied_unchanged_as_smd() {
     let out = dir.join("out");
     write(&p, &input, &out, |_| {}).unwrap();
     assert_eq!(fs::read(out.join(dest)).unwrap(), smd);
+}
+
+#[test]
+fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
+    use crate::TrafficLight;
+    use crate::select::{self, DEFAULT_PRIORITY, Ranking};
+
+    let dir = temp_dir("1g1r");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let rev0 = rom(4096, 60);
+    let rev1 = rom(4096, 61);
+    let bios = rom(2048, 62);
+    fs::write(input.join("game.sfc"), &rev0).unwrap();
+    fs::write(input.join("game rev1.sfc"), &rev1).unwrap();
+    fs::write(input.join("bios.bin"), &bios).unwrap();
+    let d = [dat(&[
+        game(
+            "1",
+            None,
+            "Game (USA)",
+            "",
+            &[rom_xml("Game (USA).sfc", &rev0)],
+        ),
+        game(
+            "2",
+            Some("1"),
+            "Game (USA) (Rev 1)",
+            "",
+            &[rom_xml("Game (USA) (Rev 1).sfc", &rev1)],
+        ),
+        game(
+            "3",
+            None,
+            "[BIOS] Boot (USA)",
+            r#" isbios="yes""#,
+            &[rom_xml("[BIOS] Boot (USA).bin", &bios)],
+        ),
+    ])];
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let filter = Filter {
+        regions: Some(vec!["USA".to_string()]),
+        include: Vec::new(),
+    };
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions: vec!["USA".to_string()],
+    };
+    let choices = select::select(&d, &matched, &filter, &ranking);
+    // The game and the filler group (nothing found, USA: red).
+    let lights: Vec<_> = choices.iter().map(|c| c.light).collect();
+    assert_eq!(lights, [TrafficLight::Green, TrafficLight::Red]);
+
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(
+        dests,
+        [
+            PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),
+            PathBuf::from(SNES)
+                .join(BIOS_FOLDER)
+                .join("[BIOS] Boot (USA).bin"),
+        ]
+    );
+    assert_eq!(
+        p.not_chosen,
+        [NotChosen {
+            dat: 0,
+            game: GameId(0),
+            chosen: GameId(1)
+        }]
+    );
+
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    assert_eq!(all[0].status, Status::NotChosen(GameId(1)));
+    assert_eq!(Totals::of(&all).not_chosen, 1);
+    write_reports(&out, &input, &d, &scan, &matched, &all, Some(&choices)).unwrap();
+
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    let lines: Vec<_> = games.lines().collect();
+    assert_eq!(
+        lines[1],
+        format!(
+            "snes,Game (USA) (Rev 1),green,,{},game rev1.sfc",
+            csv_path(&["snes", "Game (USA) (Rev 1).sfc"])
+        )
+    );
+    assert_eq!(lines[2], "snes,Filler (USA),red,,,");
+    assert_eq!(lines.len(), 3);
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    assert!(
+        files.contains("game.sfc,4096,")
+            && files.contains(",not chosen,snes,Game (USA),Game (USA) (Rev 1) was chosen,"),
+        "{files}"
+    );
 }

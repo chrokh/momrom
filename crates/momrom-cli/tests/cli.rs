@@ -141,6 +141,12 @@ struct Run {
 /// Run `momrom clean` on `<dir>/in` (one matching-or-not file and a broken
 /// zip) into `<dir>/out`.
 fn clean_run(name: &str, dat: &str, extra: &[&str]) -> Run {
+    run_command("clean", name, dat, extra)
+}
+
+/// Run `command` (`clean` or `1g1r`) on a small synthetic input: the USA
+/// version of [`DAT`]'s game, and a damaged zip.
+fn run_command(command: &str, name: &str, dat: &str, extra: &[&str]) -> Run {
     let dir = temp_dir(name);
     let input = dir.join("in");
     std::fs::create_dir_all(input.join("sub")).unwrap();
@@ -149,7 +155,7 @@ fn clean_run(name: &str, dat: &str, extra: &[&str]) -> Run {
     std::fs::write(input.join("broken.zip"), b"not a zip").unwrap();
 
     let out = momrom()
-        .arg("clean")
+        .arg(command)
         .args(extra)
         .arg("--dat")
         .arg(dir.join("snes.dat"))
@@ -379,4 +385,45 @@ fn a_second_run_uses_the_checksum_cache() {
     assert!(text.contains("1 unchanged since last time"), "{text}");
     let text = again(&["--no-cache"]);
     assert!(!text.contains("unchanged since last time"), "{text}");
+}
+
+#[test]
+fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
+    let dat = matching_dat();
+    let run = run_command("1g1r", "1g1r-green", &dat, &[]);
+    assert!(run.success, "{}\n{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
+    let out = run.dir.join("out");
+    assert_eq!(
+        std::fs::read(out.join("snes").join("Space Game (USA).sfc")).unwrap(),
+        b"abcd"
+    );
+    let games = std::fs::read_to_string(out.join("momrom-games.csv")).unwrap();
+    let lines: Vec<_> = games.lines().collect();
+    assert_eq!(lines.len(), 2, "{games}");
+    assert!(
+        lines[1].starts_with("snes,Space Game (USA),green,,"),
+        "{games}"
+    );
+
+    // Europe first: the USA version is still copied, but Europe is missing.
+    let run = run_command("1g1r", "1g1r-yellow", &dat, &["--regions", "europe,usa"]);
+    assert!(run.stdout.contains("🟡 1"), "{}", run.stdout);
+    let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
+    assert!(
+        games.contains(
+            "snes,Space Game (USA),yellow,better version not found: Space Game (Europe),"
+        ),
+        "{games}"
+    );
+
+    // Only Europe allowed: found but left out.
+    let run = run_command(
+        "1g1r",
+        "1g1r-orange",
+        &dat,
+        &["--regions", "europe", "--dry-run"],
+    );
+    assert!(run.stdout.contains("🟠 1"), "{}", run.stdout);
+    assert!(!run.dir.join("out").join("snes").exists());
 }

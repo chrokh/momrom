@@ -29,7 +29,7 @@ use sha1::Digest as _;
 use crate::dat::{Dat, Game, GameId, Rom, System};
 use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{self, HeaderKind, ProblemReason, ScanReport, Source};
-use crate::select::{Exclusion, Filter};
+use crate::select::{Exclusion, Filter, GroupChoice};
 
 mod report;
 
@@ -218,13 +218,25 @@ pub enum SkipReason {
     NameTaken(PathBuf),
 }
 
-/// What [`write`] would do. Made by [`plan_clean`].
+/// A found version that `1g1r` did not pick, because another version of
+/// the same game ranks higher.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotChosen {
+    pub dat: usize,
+    pub game: GameId,
+    /// The version that was picked instead.
+    pub chosen: GameId,
+}
+
+/// What [`write`] would do. Made by [`plan_clean`] or [`plan_1g1r`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Plan {
     /// Files to copy, in DAT order, games before BIOS.
     pub copies: Vec<PlannedCopy>,
     /// Found versions that were filtered out, in DAT order.
     pub excluded: Vec<ExcludedGame>,
+    /// Found versions that lost to a better one (`1g1r` only).
+    pub not_chosen: Vec<NotChosen>,
     /// ROMs that were found but cannot be placed.
     pub skipped: Vec<SkippedRom>,
 }
@@ -261,6 +273,52 @@ pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter
     for found in &matched.bios {
         add_game(&mut plan, &mut taken, dats, scan, found);
     }
+    plan
+}
+
+/// Plan `1g1r` from [`crate::select::select`]: the found ROMs of each
+/// chosen version, and every found BIOS.
+///
+/// `dats`, `scan` and `matched` must belong together, as for
+/// [`plan_clean`], and `choices` must come from the same `matched`.
+pub fn plan_1g1r(
+    dats: &[Dat],
+    scan: &ScanReport,
+    matched: &MatchReport,
+    choices: &[GroupChoice],
+) -> Plan {
+    let found: BTreeMap<(usize, GameId), &FoundGame> =
+        matched.games.iter().map(|g| ((g.dat, g.game), g)).collect();
+    let mut plan = Plan::default();
+    let mut taken = HashSet::new();
+    let mut excluded = Vec::new();
+    let mut not_chosen = Vec::new();
+    for c in choices {
+        if let Some(chosen) = c.chosen
+            && let Some(f) = found.get(&(c.dat, chosen))
+        {
+            add_game(&mut plan, &mut taken, dats, scan, f);
+        }
+        excluded.extend(c.left_out.iter().map(|(game, reason)| ExcludedGame {
+            dat: c.dat,
+            game: *game,
+            reason: reason.clone(),
+        }));
+        if let Some(chosen) = c.chosen {
+            not_chosen.extend(c.not_chosen.iter().map(|&game| NotChosen {
+                dat: c.dat,
+                game,
+                chosen,
+            }));
+        }
+    }
+    for found in &matched.bios {
+        add_game(&mut plan, &mut taken, dats, scan, found);
+    }
+    excluded.sort_by_key(|e| (e.dat, e.game));
+    not_chosen.sort_by_key(|n| (n.dat, n.game));
+    plan.excluded = excluded;
+    plan.not_chosen = not_chosen;
     plan
 }
 
