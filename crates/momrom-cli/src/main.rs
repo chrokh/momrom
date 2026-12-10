@@ -2,12 +2,13 @@
 
 mod ui;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, ExcludableType, Loaded};
+use momrom_core::scan::{self, ScanError, ScanEvent, ScanReport, Source};
 use momrom_core::select::{self, Criterion};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
@@ -102,11 +103,72 @@ fn main() -> ExitCode {
     }
 
     println!();
+    if let Err(e) = scan_input(&args.input) {
+        eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+        return ExitCode::FAILURE;
+    }
+
+    println!();
     println!(
-        "{} Scanning your files is not implemented yet.",
+        "{} Matching your files against the DATs is not implemented yet.",
         paint(INFO, "ℹ")
     );
     ExitCode::FAILURE
+}
+
+/// Scan the input, printing each file as it is read, then a short summary.
+fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
+    println!(
+        "{}  {}",
+        paint(BOLD, "🔍 Scanning"),
+        paint(DIM, input.display())
+    );
+    let shown = |path: &Path| -> String {
+        path.strip_prefix(input)
+            .ok()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    };
+    let report = scan::scan(input, |event| match event {
+        ScanEvent::File(f) => {
+            let name = match &f.source {
+                Source::Loose { path } => shown(path),
+                Source::Archived { archive, entry, .. } => {
+                    format!("{} › {entry}", shown(archive))
+                }
+            };
+            println!("  {} {}", paint(DIM, "·"), name);
+        }
+        ScanEvent::Problem(p) => {
+            let mut name = shown(&p.path);
+            if let Some(entry) = &p.entry {
+                name = format!("{name} › {entry}");
+            }
+            println!("  {} {name}  {}", paint(WARN, "⚠"), paint(DIM, &p.reason));
+        }
+    })?;
+
+    let archived = report
+        .files
+        .iter()
+        .filter(|f| f.source.is_archived())
+        .count();
+    let mut summary = ui::plural(report.files.len(), "file", "files");
+    if archived > 0 {
+        summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
+    }
+    println!();
+    println!("  {} {summary} read", paint(OK, "✓"));
+    if !report.problems.is_empty() {
+        println!(
+            "  {} {} could not be read",
+            paint(WARN, "⚠"),
+            ui::plural(report.problems.len(), "file", "files")
+        );
+    }
+    Ok(report)
 }
 
 fn print_dats(path: &std::path::Path, loaded: &Loaded) {
@@ -125,24 +187,35 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
             .and_then(|p| p.file_name())
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
-        println!(
+        let mut line = format!(
             "  {} {}  {:>13}  {:>14}  {}",
             paint(OK, "✓"),
             paint(BOLD, format!("{:<width$}", d.system.short_name())),
-            ui::plural(d.games.len(), "game", "games"),
-            ui::plural(d.groups.len(), "group", "groups"),
+            ui::plural(d.groups.len(), "game", "games"),
+            ui::plural(d.games.len(), "version", "versions"),
             paint(DIM, file),
         );
-        for w in &d.warnings {
-            println!("    {} {w}", paint(WARN, "⚠"));
+        if !d.warnings.is_empty() {
+            let notes = ui::plural(d.warnings.len(), "note", "notes");
+            line.push_str(&format!("  {}", paint(WARN, format!("⚠ {notes}"))));
         }
+        println!("{line}");
+    }
+    if loaded.dats.iter().any(|d| !d.warnings.is_empty()) {
+        println!(
+            "  {}",
+            paint(
+                DIM,
+                "⚠ notes are small gaps in No-Intro's data that momrom works around."
+            )
+        );
     }
 
     if !loaded.skipped.is_empty() {
         println!();
         println!(
             "  {} {}",
-            paint(DIM, "–"),
+            paint(DIM, "✗"),
             paint(
                 DIM,
                 format!(

@@ -1,0 +1,337 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+/// A fresh, empty folder for one test.
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("momrom-scan-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Made-up ROM bytes.
+fn rom(len: usize, seed: u8) -> Vec<u8> {
+    (0..len)
+        .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed))
+        .collect()
+}
+
+fn crc(data: &[u8]) -> u32 {
+    crc32fast::hash(data)
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    use sha1::Digest;
+    sha1::Sha1::digest(data).into()
+}
+
+fn expect_hashes(h: &Hashes, data: &[u8]) {
+    assert_eq!(h.size, data.len() as u64);
+    assert_eq!(h.crc32, crc(data));
+    assert_eq!(h.sha1, sha1(data));
+}
+
+fn scan_all(root: &Path) -> ScanReport {
+    scan(root, |_| {}).unwrap()
+}
+
+fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, data) in entries {
+        zip.start_file(*name, opts).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+fn write_7z(path: &Path, entries: &[(&str, &[u8])]) {
+    let mut sz = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+    for (name, data) in entries {
+        sz.push_archive_entry(
+            sevenz_rust2::ArchiveEntry::new_file(name),
+            Some(std::io::Cursor::new(data.to_vec())),
+        )
+        .unwrap();
+    }
+    sz.finish().unwrap();
+}
+
+#[test]
+fn hashes_loose_files() {
+    let dir = temp_dir("loose");
+    let data = rom(100_000, 1);
+    fs::write(dir.join("Space Game (USA).gba"), &data).unwrap();
+    let report = scan_all(&dir);
+    assert!(report.problems.is_empty());
+    assert_eq!(report.files.len(), 1);
+    let f = &report.files[0];
+    expect_hashes(&f.hashes, &data);
+    assert_eq!(f.headerless, None);
+    assert!(!f.looks_like_smd);
+    assert_eq!(f.source.file_name(), "Space Game (USA).gba");
+    assert!(!f.source.is_archived());
+}
+
+#[test]
+fn empty_file_is_hashed() {
+    let dir = temp_dir("empty");
+    fs::write(dir.join("empty.bin"), b"").unwrap();
+    let report = scan_all(&dir);
+    expect_hashes(&report.files[0].hashes, b"");
+}
+
+#[test]
+fn hashes_snes_rom_without_copier_header() {
+    let dir = temp_dir("snes");
+    let body = rom(1024 * 1024, 2);
+    let mut file = vec![0u8; 512];
+    file.extend_from_slice(&body);
+    fs::write(dir.join("Space Game (USA).smc"), &file).unwrap();
+
+    let report = scan_all(&dir);
+    let f = &report.files[0];
+    expect_hashes(&f.hashes, &file);
+    let headerless = f.headerless.as_ref().expect("copier header detected");
+    assert_eq!(headerless.header, HeaderKind::SnesCopier);
+    expect_hashes(&headerless.hashes, &body);
+    // The file on disk is untouched.
+    assert_eq!(fs::read(dir.join("Space Game (USA).smc")).unwrap(), file);
+}
+
+#[test]
+fn hashes_nes_rom_without_ines_header() {
+    let dir = temp_dir("nes");
+    let body = rom(40 * 1024, 3);
+    let mut file = b"NES\x1a".to_vec();
+    file.extend_from_slice(&[2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    file.extend_from_slice(&body);
+    fs::write(dir.join("Space Game (USA).nes"), &file).unwrap();
+
+    let f = &scan_all(&dir).files[0];
+    expect_hashes(&f.hashes, &file);
+    let headerless = f.headerless.as_ref().expect("iNES header detected");
+    assert_eq!(headerless.header, HeaderKind::Ines);
+    expect_hashes(&headerless.hashes, &body);
+}
+
+#[test]
+fn headerless_roms_get_no_second_hash() {
+    let dir = temp_dir("noheader");
+    fs::write(dir.join("a.sfc"), rom(1024 * 1024, 4)).unwrap();
+    fs::write(dir.join("b.nes"), rom(40 * 1024, 5)).unwrap();
+    for f in scan_all(&dir).files {
+        assert_eq!(f.headerless, None, "{:?}", f.source);
+    }
+}
+
+#[test]
+fn detects_interleaved_mega_drive_files() {
+    let dir = temp_dir("smd");
+    let mut file = vec![0u8; 512];
+    file[0] = 0x10;
+    file[8] = 0xAA;
+    file[9] = 0xBB;
+    file.extend_from_slice(&rom(16384 * 32, 6));
+    fs::write(dir.join("Space Game (USA).smd"), &file).unwrap();
+    // A plain Mega Drive ROM is not flagged.
+    fs::write(dir.join("Space Game (USA).md"), rom(16384 * 32, 6)).unwrap();
+
+    let report = scan_all(&dir);
+    let by_name = |n: &str| {
+        report
+            .files
+            .iter()
+            .find(|f| f.source.file_name() == n)
+            .unwrap()
+    };
+    assert!(by_name("Space Game (USA).smd").looks_like_smd);
+    assert!(!by_name("Space Game (USA).md").looks_like_smd);
+}
+
+#[test]
+fn reads_zip_entries() {
+    let dir = temp_dir("zip");
+    let a = rom(5000, 7);
+    let b = rom(7000, 8);
+    let zip_path = dir.join("Games.ZIP");
+    write_zip(&zip_path, &[("a.gb", &a), ("sub/b.gb", &b)]);
+
+    let report = scan_all(&dir);
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(report.files.len(), 2);
+    let f = &report.files[1];
+    assert_eq!(
+        f.source,
+        Source::Archived {
+            archive: zip_path.clone(),
+            format: ArchiveFormat::Zip,
+            entry: "sub/b.gb".to_string(),
+        }
+    );
+    assert_eq!(f.source.file_name(), "b.gb");
+    assert_eq!(f.source.path(), zip_path);
+    expect_hashes(&report.files[0].hashes, &a);
+    expect_hashes(&f.hashes, &b);
+}
+
+#[test]
+fn reads_7z_entries_and_detects_headers_inside() {
+    let dir = temp_dir("7z");
+    let body = rom(2048, 9);
+    let mut headered = vec![0u8; 512];
+    headered.extend_from_slice(&body);
+    let plain = rom(3000, 10);
+    write_7z(
+        &dir.join("Games.7z"),
+        &[
+            ("Space Game (USA).smc", &headered),
+            ("Other (Japan).gba", &plain),
+        ],
+    );
+
+    let report = scan_all(&dir);
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(report.files.len(), 2);
+    let smc = &report.files[0];
+    assert_eq!(smc.source.file_name(), "Space Game (USA).smc");
+    expect_hashes(&smc.hashes, &headered);
+    expect_hashes(&smc.headerless.as_ref().unwrap().hashes, &body);
+    expect_hashes(&report.files[1].hashes, &plain);
+}
+
+#[test]
+fn broken_archives_are_problems_and_scanning_goes_on() {
+    let dir = temp_dir("broken");
+    fs::write(dir.join("a broken.zip"), b"this is not a zip file").unwrap();
+    fs::write(dir.join("b broken.7z"), b"this is not a 7z file").unwrap();
+    fs::write(dir.join("b short.7z"), b"junk").unwrap();
+    fs::write(dir.join("c good.gb"), rom(100, 11)).unwrap();
+
+    let mut events = Vec::new();
+    let report = scan(&dir, |e| {
+        events.push(match e {
+            ScanEvent::File(f) => format!("file {}", f.source.file_name()),
+            ScanEvent::Problem(p) => {
+                format!("problem {}", p.path.file_name().unwrap().to_string_lossy())
+            }
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        events,
+        [
+            "problem a broken.zip",
+            "problem b broken.7z",
+            "problem b short.7z",
+            "file c good.gb"
+        ]
+    );
+    assert_eq!(report.files.len(), 1);
+    assert!(matches!(
+        report.problems[0].reason,
+        ProblemReason::BadArchive {
+            format: ArchiveFormat::Zip,
+            ..
+        }
+    ));
+    assert!(matches!(
+        report.problems[1].reason,
+        ProblemReason::BadArchive {
+            format: ArchiveFormat::SevenZip,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn walks_subfolders_in_a_stable_order_and_skips_os_clutter() {
+    let dir = temp_dir("walk");
+    fs::create_dir_all(dir.join("b/inner")).unwrap();
+    fs::create_dir_all(dir.join("a")).unwrap();
+    fs::write(dir.join("b/inner/z.gb"), rom(10, 1)).unwrap();
+    fs::write(dir.join("b/y.gb"), rom(10, 2)).unwrap();
+    fs::write(dir.join("a/x.gb"), rom(10, 3)).unwrap();
+    fs::write(dir.join(".DS_Store"), b"x").unwrap();
+    fs::write(dir.join("a/Thumbs.db"), b"x").unwrap();
+    fs::write(dir.join("a/._x.gb"), b"x").unwrap();
+
+    let names: Vec<_> = scan_all(&dir)
+        .files
+        .iter()
+        .map(|f| f.source.file_name().to_string())
+        .collect();
+    assert_eq!(names, ["x.gb", "z.gb", "y.gb"]);
+}
+
+#[test]
+fn a_single_file_or_archive_can_be_scanned() {
+    let dir = temp_dir("single");
+    let data = rom(100, 12);
+    fs::write(dir.join("one.gb"), &data).unwrap();
+    write_zip(&dir.join("one.zip"), &[("inner.gb", &data)]);
+    expect_hashes(&scan_all(&dir.join("one.gb")).files[0].hashes, &data);
+    expect_hashes(&scan_all(&dir.join("one.zip")).files[0].hashes, &data);
+}
+
+#[test]
+fn missing_root_is_an_error() {
+    let dir = temp_dir("missing");
+    let err = scan(&dir.join("nope"), |_| {}).unwrap_err();
+    assert!(err.to_string().contains("nope"));
+}
+
+#[test]
+fn password_protected_zip_entries_are_problems() {
+    let dir = temp_dir("encrypted");
+    let path = dir.join("secret.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("a.gb", opts).unwrap();
+    zip.write_all(&rom(100, 1)).unwrap();
+    zip.finish().unwrap();
+    // Set the "encrypted" flag in the local and central headers.
+    let mut bytes = fs::read(&path).unwrap();
+    for (sig, flag_offset) in [(b"PK\x03\x04", 6), (b"PK\x01\x02", 8)] {
+        let pos = bytes.windows(4).position(|w| w == sig).unwrap();
+        bytes[pos + flag_offset] |= 1;
+    }
+    fs::write(&path, bytes).unwrap();
+
+    let report = scan_all(&dir);
+    assert!(report.files.is_empty());
+    assert_eq!(report.problems.len(), 1);
+    assert_eq!(report.problems[0].entry.as_deref(), Some("a.gb"));
+    assert_eq!(report.problems[0].reason, ProblemReason::Encrypted);
+}
+
+#[test]
+fn damaged_zip_entry_is_a_problem() {
+    let dir = temp_dir("crc");
+    let path = dir.join("damaged.zip");
+    let data = rom(1000, 1);
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("a.gb", opts).unwrap();
+    zip.write_all(&data).unwrap();
+    zip.finish().unwrap();
+    // Flip one byte of the stored data, so the CRC no longer matches.
+    let mut bytes = fs::read(&path).unwrap();
+    let pos = bytes.windows(8).position(|w| w == &data[100..108]).unwrap();
+    bytes[pos] ^= 0xFF;
+    fs::write(&path, bytes).unwrap();
+
+    let report = scan_all(&dir);
+    assert!(report.files.is_empty());
+    assert_eq!(report.problems.len(), 1);
+    assert!(matches!(
+        report.problems[0].reason,
+        ProblemReason::BadArchive { .. }
+    ));
+}

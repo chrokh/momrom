@@ -72,3 +72,49 @@ fn clean_has_no_priority_flag() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+/// A minimal synthetic SNES P/C DAT.
+const DAT: &str = r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Super Nintendo Entertainment System (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	<game name="Space Game (USA)" id="0001">
+		<rom name="Space Game (USA).sfc" size="4" crc="00000000"/>
+	</game>
+	<game name="Space Game (Europe)" id="0002" cloneofid="0001">
+		<rom name="Space Game (Europe).sfc" size="4" crc="00000001"/>
+	</game>
+</datafile>
+"#;
+
+#[test]
+fn scanning_lists_each_file_and_never_changes_input() {
+    let dir = std::env::temp_dir().join(format!("momrom-cli-scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let input = dir.join("in");
+    std::fs::create_dir_all(input.join("sub")).unwrap();
+    std::fs::write(dir.join("snes.dat"), DAT).unwrap();
+    std::fs::write(input.join("sub").join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("broken.zip"), b"not a zip").unwrap();
+
+    let out = momrom()
+        .arg("clean")
+        .arg("--dat")
+        .arg(dir.join("snes.dat"))
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Space Game (USA).sfc"), "{text}");
+    assert!(text.contains("broken.zip"), "{text}");
+    assert!(text.contains("1 file read"), "{text}");
+    assert!(text.contains("1 file could not be read"), "{text}");
+    assert_eq!(
+        std::fs::read(input.join("sub").join("Space Game (USA).sfc")).unwrap(),
+        b"abcd"
+    );
+}

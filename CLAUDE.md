@@ -42,8 +42,11 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
   - For NES, only the **headerless** DAT. The headered one is rejected with a clear message, because momrom skips copier headers when hashing.
   - Note for later: Redump DATs have no parent/clone info. Disc systems need a new decision that follows the same principle.
 - **Input:** loose files, zip and 7z. No CHD or rar yet.
+  - Folders are walked recursively in a stable (sorted) order. Linked folders are not followed. Archives inside archives are not opened.
+  - OS clutter (`.DS_Store`, `Thumbs.db`, `desktop.ini`, macOS `._*` files) is skipped silently.
+  - Files that cannot be read (damaged or password-protected archives, I/O errors) are reported and skipped; the scan goes on.
 - **Identification:** CRC32 and SHA1 computed in a single read. CRC32 from zip central directories can be used to find candidates quickly. A file is *verified* when SHA1 matches (or CRC32 + size if the DAT has no SHA1).
-- **Headers:** SNES copier headers (size % 1024 == 512) and NES iNES headers are skipped when hashing. The copy is unchanged.
+- **Headers:** SNES copier headers (size % 1024 == 512) and NES iNES headers (`NES\x1A`) are detected, and such files are hashed both with and without the header, so matching can use either. The copy is unchanged.
 - **Mega Drive `.smd`** (interleaved): not supported. Report as unidentified with a hint (issue #2).
 - **BIOS** entries (`isbios`) are their own category. They skip 1G1R selection, and every verified BIOS is copied to its own subfolder.
 - **Duplicates:** pick one source deterministically (loose before archived, then shortest path), and list the others.
@@ -116,7 +119,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 
 - [x] M0: skeleton, docs, deny, CI
 - [x] M1: DAT parsing and P/C validation, and name-tag parsing (region, type, revision, BIOS)
-- [ ] M2: scanning: loose, zip, 7z, hashing, SNES/NES headers, `.smd` detection
+- [x] M2: scanning: loose, zip, 7z, hashing, SNES/NES headers, `.smd` detection
 - [ ] M3: matching: verified, duplicates, unknown, BIOS
 - [ ] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
 - [ ] M5: `1g1r`: selection and traffic lights
