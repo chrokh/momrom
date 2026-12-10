@@ -152,6 +152,13 @@ impl FoundGame {
 pub struct Unknown {
     pub source: Source,
     pub size: u64,
+    /// The file's CRC32, if known: computed when the file was read, or
+    /// taken from the archive's directory. `None` for a loose file that was
+    /// not read.
+    pub crc32: Option<u32>,
+    /// Whether the file was read and hashed. Files whose size (and stored
+    /// CRC32) cannot match anything in the DATs are not read.
+    pub read: bool,
     /// The file looks like an interleaved Mega Drive `.smd`, which momrom
     /// does not support yet (issue #2).
     pub looks_like_smd: bool,
@@ -209,6 +216,8 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
             unknown.push(Unknown {
                 source: file.source.clone(),
                 size: file.hashes.size,
+                crc32: Some(file.hashes.crc32),
+                read: true,
                 looks_like_smd: file.looks_like_smd,
             });
         }
@@ -223,6 +232,8 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
         unknown.push(Unknown {
             source: f.source.clone(),
             size: f.size,
+            crc32: f.crc32,
+            read: false,
             looks_like_smd: false,
         });
     }

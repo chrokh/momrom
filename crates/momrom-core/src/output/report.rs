@@ -1,5 +1,7 @@
-//! What happened to every DAT entry, and the CSV report written next to the
-//! copies.
+//! What happened to every DAT entry, and the two CSV reports written next
+//! to the copies: [`RECOGNIZED_REPORT`] (every DAT entry, plus extra copies)
+//! and [`UNRECOGNIZED_REPORT`] (input files that were not recognized or
+//! could not be read).
 
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
@@ -12,8 +14,12 @@ use crate::matching::{FoundGame, MatchReport};
 use crate::scan::{ScanReport, Source};
 use crate::select::Exclusion;
 
-/// The report's file name, in the root of the output folder.
-pub const REPORT_FILE: &str = "momrom-report.csv";
+/// The report on every DAT entry, in the root of the output folder.
+pub const RECOGNIZED_REPORT: &str = "momrom-recognized.csv";
+
+/// The report on input files that match nothing, in the root of the output
+/// folder.
+pub const UNRECOGNIZED_REPORT: &str = "momrom-unrecognized.csv";
 
 /// What happened to one DAT entry (one version of a game).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,24 +151,23 @@ pub fn outcomes(
     out
 }
 
-/// Write [`REPORT_FILE`] into `output`, as a new file. One row per DAT
-/// entry, in DAT order, then rows for extra copies, files that were not
-/// recognized and files that could not be read. Source paths are relative
-/// to `input`. Returns the report's path.
-pub fn write_report(
+/// Write both reports into `output`, as new files, and return their paths.
+///
+/// - [`RECOGNIZED_REPORT`]: one row per DAT entry, in DAT order, then rows
+///   for extra copies of found ROMs. Columns: system, game, status, reason,
+///   output, source.
+/// - [`UNRECOGNIZED_REPORT`]: input files that match nothing in the DATs,
+///   then files that could not be read. Columns: file, size, crc32, reason.
+///
+/// Source paths are relative to `input`.
+pub fn write_reports(
     output: &Path,
     input: &Path,
     dats: &[Dat],
     scan: &ScanReport,
     matched: &MatchReport,
     outcomes: &[Outcome],
-) -> io::Result<PathBuf> {
-    let path = output.join(REPORT_FILE);
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    let mut w = BufWriter::new(file);
+) -> io::Result<[PathBuf; 2]> {
     let shown = |p: &Path| {
         p.strip_prefix(input)
             .unwrap_or(p)
@@ -173,12 +178,10 @@ pub fn write_report(
         Source::Loose { path } => shown(path),
         Source::Archived { archive, entry, .. } => format!("{} › {entry}", shown(archive)),
     };
-    let mut row = |cells: [&str; 6]| -> io::Result<()> {
-        let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
-        writeln!(w, "{}", line.join(","))
-    };
 
-    row(["system", "game", "status", "reason", "output", "source"])?;
+    let recognized = output.join(RECOGNIZED_REPORT);
+    let mut csv = Csv::create(&recognized)?;
+    csv.row(&["system", "game", "status", "reason", "output", "source"])?;
     for o in outcomes {
         let dat = &dats[o.dat];
         let (status, reason) = match &o.status {
@@ -194,7 +197,7 @@ pub fn write_report(
         };
         let dests: Vec<_> = o.dests.iter().map(|d| d.to_string_lossy()).collect();
         let sources: Vec<_> = o.sources.iter().map(source).collect();
-        row([
+        csv.row(&[
             system_folder(dat),
             &dat.game(o.game).name,
             status,
@@ -207,43 +210,61 @@ pub fn write_report(
         let dat = &dats[g.dat];
         for r in &g.roms {
             for d in &r.duplicates {
-                let from = source(&scan.files[d.file.0].source);
-                row([
+                csv.row(&[
                     system_folder(dat),
                     &dat.game(g.game).name,
                     "extra copy",
                     "another file was used",
                     "",
-                    &from,
+                    &source(&scan.files[d.file.0].source),
                 ])?;
             }
         }
     }
+    csv.finish()?;
+
+    let unrecognized = output.join(UNRECOGNIZED_REPORT);
+    let mut csv = Csv::create(&unrecognized)?;
+    csv.row(&["file", "size", "crc32", "reason"])?;
     for u in &matched.unknown {
         let reason = if u.looks_like_smd {
-            "looks like an interleaved Mega Drive .smd, not supported yet"
+            "looks like an interleaved Mega Drive .smd, which is not supported yet"
+        } else if u.read {
+            "matches nothing in the DATs"
         } else {
-            ""
+            "not read: no ROM in the DATs has this size"
         };
-        row(["", "", "not recognized", reason, "", &source(&u.source)])?;
+        let crc = u.crc32.map(|c| format!("{c:08x}")).unwrap_or_default();
+        csv.row(&[&source(&u.source), &u.size.to_string(), &crc, reason])?;
     }
     for p in &scan.problems {
-        let mut from = shown(&p.path);
+        let mut file = shown(&p.path);
         if let Some(entry) = &p.entry {
-            from = format!("{from} › {entry}");
+            file = format!("{file} › {entry}");
         }
-        row([
-            "",
-            "",
-            "could not be read",
-            &p.reason.to_string(),
-            "",
-            &from,
-        ])?;
+        csv.row(&[&file, "", "", &p.reason.to_string()])?;
     }
-    w.flush()?;
-    w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-    Ok(path)
+    csv.finish()?;
+    Ok([recognized, unrecognized])
+}
+
+/// A CSV file that is always created new.
+struct Csv(BufWriter<std::fs::File>);
+
+impl Csv {
+    fn create(path: &Path) -> io::Result<Csv> {
+        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        Ok(Csv(BufWriter::new(file)))
+    }
+
+    fn row(&mut self, cells: &[&str]) -> io::Result<()> {
+        let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
+        writeln!(self.0, "{}", line.join(","))
+    }
+
+    fn finish(self) -> io::Result<()> {
+        self.0.into_inner().map_err(|e| e.into_error())?.sync_all()
+    }
 }
 
 /// A CSV cell, quoted when needed (RFC 4180).

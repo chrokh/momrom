@@ -604,9 +604,12 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         }
     );
 
-    let path = write_report(&out, &input, &d, &scan, &matched, &all).unwrap();
-    assert_eq!(path, out.join(REPORT_FILE));
-    let csv = fs::read_to_string(&path).unwrap();
+    let [recognized, unrecognized] =
+        write_reports(&out, &input, &d, &scan, &matched, &all).unwrap();
+    assert_eq!(recognized, out.join(RECOGNIZED_REPORT));
+    assert_eq!(unrecognized, out.join(UNRECOGNIZED_REPORT));
+
+    let csv = fs::read_to_string(&recognized).unwrap();
     let lines: Vec<_> = csv.lines().collect();
     assert_eq!(lines[0], "system,game,status,reason,output,source");
     assert_eq!(
@@ -626,10 +629,17 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     assert!(lines.contains(
         &r#"snes,"Game (Japan, USA)",extra copy,another file was used,,copy of usa.sfc"#
     ));
-    assert!(lines.contains(&",,not recognized,,,notes.txt"));
+    assert!(!csv.contains("notes.txt"));
 
-    // The report is a new file too: it never replaces anything.
-    assert!(write_report(&out, &input, &d, &scan, &matched, &all).is_err());
+    // This scan reads every file (no fast path), so notes.txt has a CRC32.
+    let csv = fs::read_to_string(&unrecognized).unwrap();
+    assert_eq!(
+        csv,
+        "file,size,crc32,reason\nnotes.txt,5,3610a686,matches nothing in the DATs\n"
+    );
+
+    // The reports are new files too: they never replace anything.
+    assert!(write_reports(&out, &input, &d, &scan, &matched, &all).is_err());
 }
 
 /// A relative path as the report writes it, quoted if needed.

@@ -224,8 +224,24 @@ fn clean_copies_verified_files_with_dat_names() {
         "{}",
         run.stdout
     );
-    assert!(run.stdout.contains("momrom-report.csv"), "{}", run.stdout);
-    let report = std::fs::read_to_string(run.dir.join("out").join("momrom-report.csv")).unwrap();
+    assert!(
+        run.stdout.contains("momrom-recognized.csv"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("momrom-unrecognized.csv"),
+        "{}",
+        run.stdout
+    );
+    let unrecognized =
+        std::fs::read_to_string(run.dir.join("out").join("momrom-unrecognized.csv")).unwrap();
+    assert!(
+        unrecognized.contains("broken.zip,,,damaged or unsupported zip archive"),
+        "{unrecognized}"
+    );
+    let report =
+        std::fs::read_to_string(run.dir.join("out").join("momrom-recognized.csv")).unwrap();
     let lines: Vec<_> = report.lines().collect();
     assert_eq!(lines[0], "system,game,status,reason,output,source");
     assert!(
@@ -257,7 +273,11 @@ fn dry_run_writes_nothing() {
         run.stdout
     );
     // No report either.
-    assert!(!run.stdout.contains("momrom-report.csv"), "{}", run.stdout);
+    assert!(
+        !run.stdout.contains("momrom-recognized.csv"),
+        "{}",
+        run.stdout
+    );
     assert!(!run.dir.join("out").exists());
 }
 

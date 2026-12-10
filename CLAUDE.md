@@ -91,7 +91,10 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 - Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. System folders use Knulli's ROM folder names: `nes`, `snes`, `megadrive`, `gb`, `gbc`, `gba`. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
 - Terminal output is a summary: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. After matching, one line per system with games found (BIOS counted separately), then counts of identified files, extra copies, partly found games and files not recognized; `--verbose` lists those, sorted. Then totals per system (`1g1r`: a color summary). Copy failures are always listed.
-- **Report file:** a real run writes `momrom-report.csv` in the root of the output folder (a new file, like every copy). One row per DAT entry, in DAT order, with what happened to it (`clean`: copied, partly copied, left out and why, failed, missing; `1g1r`: the traffic light), then rows for extra copies, files not recognized and files that could not be read. Columns: system, game, status, reason, output, source. `--dry-run` writes no report. The library returns structured data.
+- **Reports:** a real run writes two CSV files in the root of the output folder (new files, like every copy). `--dry-run` writes neither.
+  - `momrom-recognized.csv`: one row per DAT entry, in DAT order, with what happened to it (`clean`: copied, partly copied, left out and why, failed, missing; `1g1r`: the traffic light), then rows for extra copies. Columns: system, game, status, reason, output, source.
+  - `momrom-unrecognized.csv`: input files that match nothing in the DATs (with a `.smd` hint where it applies, and whether they were read at all), then files that could not be read. Columns: file, size, crc32, reason.
+- The library returns structured data.
 
 ## Workspace
 

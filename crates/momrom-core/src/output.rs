@@ -15,8 +15,9 @@
 //! 2. [`plan_clean`]: what would be copied where, and which versions were
 //!    filtered out. Nothing is written; a dry run stops here.
 //! 3. [`write`]: perform the plan. It checks the folders again first.
-//! 4. [`outcomes`] and [`write_report`]: what happened to every DAT entry,
-//!    written as [`REPORT_FILE`] in the root of the output folder.
+//! 4. [`outcomes`] and [`write_reports`]: what happened to every DAT entry,
+//!    and which input files were not recognized, written as two CSV files
+//!    in the root of the output folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, OpenOptions};
@@ -30,7 +31,9 @@ use crate::select::{Exclusion, Filter};
 
 mod report;
 
-pub use report::{Outcome, REPORT_FILE, Status, Totals, outcomes, write_report};
+pub use report::{
+    Outcome, RECOGNIZED_REPORT, Status, Totals, UNRECOGNIZED_REPORT, outcomes, write_reports,
+};
 
 /// The subfolder of a system folder that BIOS files go in.
 pub const BIOS_FOLDER: &str = "BIOS";

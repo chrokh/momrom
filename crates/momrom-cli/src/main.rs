@@ -153,8 +153,9 @@ fn main() -> ExitCode {
 }
 
 /// Copy (or, with --dry-run, only plan), then print totals per system.
-/// What happened to each DAT entry goes to the report file in the output
-/// folder; a dry run writes nothing, so it only prints the totals.
+/// What happened to each DAT entry, and which files were not recognized, go
+/// to the two reports in the output folder; a dry run writes nothing, so it
+/// only prints the totals.
 fn copy_files(
     args: &CommonArgs,
     dats: &[Dat],
@@ -261,11 +262,15 @@ fn copy_files(
     if written.is_none() {
         return ExitCode::SUCCESS;
     };
-    match output::write_report(&args.output, &args.input, dats, scan, matched, &outcomes) {
-        Ok(path) => println!("  📄 Report: {}", path.display()),
+    match output::write_reports(&args.output, &args.input, dats, scan, matched, &outcomes) {
+        Ok(paths) => {
+            for path in paths {
+                println!("  📄 {}", path.display());
+            }
+        }
         Err(e) => {
             eprintln!(
-                "{} could not write the report: {e}",
+                "{} could not write the reports: {e}",
                 paint(ERROR, "✗ error:")
             );
             return ExitCode::FAILURE;
