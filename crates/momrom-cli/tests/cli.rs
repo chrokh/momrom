@@ -390,7 +390,7 @@ fn a_second_run_uses_the_checksum_cache() {
 #[test]
 fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     let dat = matching_dat();
-    let run = run_command("1g1r", "1g1r-green", &dat, &[]);
+    let run = run_command("1g1r", "1g1r-green", &dat, &["--regions", "usa,europe"]);
     assert!(run.success, "{}\n{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
     let out = run.dir.join("out");
@@ -432,7 +432,12 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
 fn languages_filter_versions_and_unknown_ones_are_rejected() {
     let dat = matching_dat();
     // The USA version is English (implied by its region).
-    let run = run_command("1g1r", "lang-en", &dat, &["--languages", "en", "--dry-run"]);
+    let run = run_command(
+        "1g1r",
+        "lang-en",
+        &dat,
+        &["--regions", "usa", "--languages", "en", "--dry-run"],
+    );
     assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
     let run = run_command(
         "clean",
@@ -446,4 +451,17 @@ fn languages_filter_versions_and_unknown_ones_are_rejected() {
         "{}",
         run.stderr
     );
+}
+
+#[test]
+fn one_game_one_rom_needs_regions() {
+    let run = run_command("1g1r", "1g1r-no-regions", &matching_dat(), &[]);
+    assert!(!run.success);
+    assert!(
+        run.stderr.contains("1g1r needs --regions"),
+        "{}",
+        run.stderr
+    );
+    // Nothing was done: not even the output folder was created.
+    assert!(!run.dir.join("out").exists());
 }

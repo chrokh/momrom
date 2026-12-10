@@ -54,8 +54,9 @@ struct CommonArgs {
     #[arg(long, value_name = "FILE|DIR")]
     dat: PathBuf,
 
-    /// Regions to allow, in priority order. In `clean`, a filter that is off
-    /// unless given.
+    /// Regions to allow, best first, e.g. `Europe,USA,World`. Required by
+    /// `1g1r`, which also ranks by this order. In `clean`, a filter that is
+    /// off unless given.
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     regions: Option<Vec<String>>,
 
@@ -104,6 +105,15 @@ fn main() -> ExitCode {
         },
         Command::Clean(args) => ("clean", args, None),
     };
+    // 1g1r ranks by region, and which regions come first is the user's
+    // call: there is no default.
+    if order.is_some() && args.regions.is_none() {
+        eprintln!(
+            "{} 1g1r needs --regions: the regions you want, best first, e.g. --regions Europe,USA,World",
+            paint(ERROR, "✗ error:")
+        );
+        return ExitCode::FAILURE;
+    }
 
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -125,18 +135,6 @@ fn main() -> ExitCode {
     print_dats(&args.dat, &loaded);
 
     let regions = match &args.regions {
-        // 1g1r always ranks by region: the default list, as far as the
-        // DATs use those regions.
-        None if order.is_some() => {
-            let known = dat::regions_in(&loaded.dats);
-            Some(
-                select::DEFAULT_REGIONS
-                    .iter()
-                    .filter(|r| known.contains(**r))
-                    .map(|r| r.to_string())
-                    .collect(),
-            )
-        }
         None => None,
         Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
             Ok(r) => Some(r),

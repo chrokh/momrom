@@ -6,7 +6,7 @@
 //! 1. Drop versions of excluded types (default: Demo, Sample, Kiosk, Promo,
 //!    Beta, Proto, Program, Test, Enhancement Chip, Unofficial).
 //! 2. Drop versions whose region is not in the region list
-//!    (default `USA,World,Europe`), and, with `--languages`, versions with
+//!    (`--regions`, required by `1g1r`), and, with `--languages`, versions with
 //!    none of the listed languages (see [`languages_of`]).
 //! 3. Rank the rest by [`DEFAULT_PRIORITY`], or the user's `--priority`:
 //!    original release before re-release, then region order, then most
@@ -23,10 +23,6 @@ use std::str::FromStr;
 use crate::TrafficLight;
 use crate::dat::{Dat, DumpStatus, ExcludableType, Game, GameId};
 use crate::matching::MatchReport;
-
-/// Regions used by `1g1r` when the user gives no `--regions`. Both an
-/// allow-list and a priority order.
-pub const DEFAULT_REGIONS: &[&str] = &["USA", "World", "Europe"];
 
 /// A ranking criterion. Within a game group, versions are compared on each
 /// criterion in priority order; the first criterion that differs decides.
@@ -591,7 +587,7 @@ mod tests {
     }
 
     fn choose(dat: &Dat, have: &[&str], priority: &[Criterion]) -> Vec<GroupChoice> {
-        let regions: Vec<String> = DEFAULT_REGIONS.iter().map(|r| r.to_string()).collect();
+        let regions: Vec<String> = ["USA", "World", "Europe"].map(String::from).to_vec();
         let filter = Filter {
             regions: Some(regions.clone()),
             include: Vec::new(),

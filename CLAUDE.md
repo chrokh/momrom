@@ -59,7 +59,7 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
 
 ### Commands
 ```
-momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--languages En,Sv] [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
+momrom 1g1r  --dat <file|dir> --regions Europe,USA,World  [--languages En,Sv] [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
 momrom clean --dat <file|dir> [--regions ...]              [--languages ...]   [--include ...]       [--dry-run] [--no-cache] [--verbose] <in> <out>
 ```
 - Flags only, with no config file.
@@ -68,7 +68,7 @@ momrom clean --dat <file|dir> [--regions ...]              [--languages ...]   [
 - `(Unl)`, unlicensed games that were sold in stores (e.g. Tengen), are **included** by default. igir also treats them as real releases.
 - `(Aftermarket)`, games made after the console's commercial life (homebrew, often sold on new cartridges), are **included** by default, like igir. There is no flag to exclude them in v0.1.
 - **Re-releases** are versions of the same game, not a separate type. They include `(Virtual Console)`, `(Switch Online)`, `(Evercade)`, `(Classic Mini)`, ROMs taken from collections (`... Collection`) and similar, from a fixed list in `dat::tags`. They are ranked below original releases (see Selection).
-- `--regions` is both an **allow-list and a priority order** in `1g1r` (default `USA,World,Europe`). In `clean` it is an optional filter that is off by default.
+- `--regions` is both an **allow-list and a priority order** in `1g1r`, and **required** there: which regions come first is personal (a Swedish user wants Europe before USA), so there is no default to guess wrong. Without it, `1g1r` stops before doing any work with an example. In `clean` it is an optional filter that is off by default.
 - `--languages` (issue #3) is an **allow-list only**, off by default in both commands. It does not reorder anything: the `languages` ranking criterion still prefers the version with the most languages. A version passes if any of its languages is listed. Without language tags, the language comes from the region with a fixed table in `select` (USA, Europe, World, UK and Australia are En, Japan is Ja, Germany is De, ...). Regions with no single language (Canada, Belgium, Switzerland, Scandinavia, Asia, ...) give an unknown language, and such versions are never filtered out by language. Versions filtered out by language count as left out (orange). Codes are checked against the languages in the DATs, ignoring case.
 
 ### Selection (`1g1r`), opinionated defaults
@@ -85,7 +85,6 @@ Details (`select::select`):
 - Versions whose ROMs are all `nodump` can never be found, so they never count as better.
 - Groups with no allowed version at all (only betas, only regions the user did not ask for) are left out unless something was found for them (then orange). Nobody is missing a game they did not want.
 - BIOS entries are not part of 1G1R; every found BIOS is copied, as in `clean`.
-- Without `--regions`, `1g1r` uses the default list, as far as the DATs use those regions.
 
 The ranking order can be changed with `--priority` (`1g1r` only). It takes a partial list: the listed criteria come first, in the given order, and the rest keep the default order. Criteria: `original`, `region`, `languages`, `revision`, `good-dump`, `no-alt`. For example, `--priority region` ranks region above original vs. re-release. Duplicates are an error.
 
