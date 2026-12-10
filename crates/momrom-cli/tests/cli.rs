@@ -213,6 +213,15 @@ fn clean_copies_verified_files_with_dat_names() {
     let run = clean_run("copy", &matching_dat(), &[]);
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
+    // Every DAT entry gets a line, in DAT order.
+    let copied = run.stdout.find("✓ Space Game (USA)  copied").unwrap();
+    let missing = run.stdout.find("· Space Game (Europe)  missing").unwrap();
+    assert!(copied < missing, "{}", run.stdout);
+    assert!(
+        run.stdout.contains("1 entry copied · 1 missing"),
+        "{}",
+        run.stdout
+    );
     let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
     assert_eq!(std::fs::read(copy).unwrap(), b"abcd");
     // The input is untouched.
@@ -224,16 +233,15 @@ fn clean_copies_verified_files_with_dat_names() {
 
 #[test]
 fn dry_run_writes_nothing() {
-    let run = clean_run("dry", &matching_dat(), &["--dry-run", "-v"]);
+    let run = clean_run("dry", &matching_dat(), &["--dry-run"]);
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains("1 file would be copied"),
         "{}",
         run.stdout
     );
-    // --verbose shows where it would go.
     assert!(
-        run.stdout.contains("Space Game (USA).sfc"),
+        run.stdout.contains("✓ Space Game (USA)  to copy"),
         "{}",
         run.stdout
     );
@@ -246,7 +254,8 @@ fn filters_leave_out_versions() {
     let run = clean_run("filter", &dat, &[]);
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout.contains("1 version left out by filters"),
+        run.stdout
+            .contains("– Space Game (USA) (Beta)  left out: beta"),
         "{}",
         run.stdout
     );
@@ -255,13 +264,9 @@ fn filters_leave_out_versions() {
     let run = clean_run("filter-include", &dat, &["--include", "beta"]);
     assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
 
-    let run = clean_run(
-        "filter-region",
-        &matching_dat(),
-        &["--regions", "europe", "-v"],
-    );
+    let run = clean_run("filter-region", &matching_dat(), &["--regions", "europe"]);
     assert!(
-        run.stdout.contains("Space Game (USA)  region"),
+        run.stdout.contains("Space Game (USA)  left out: region"),
         "{}",
         run.stdout
     );
