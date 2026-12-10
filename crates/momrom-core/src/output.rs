@@ -24,6 +24,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
+use sha1::Digest as _;
+
 use crate::dat::{Dat, DumpStatus, Game, GameId, Rom, System};
 use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{self, ProblemReason, ScanReport, Source};
@@ -172,10 +174,12 @@ pub struct PlannedCopy {
     pub file: FileId,
     /// Where the file is read from.
     pub source: Source,
-    /// Size and CRC32 of the source when it was scanned. The copy is checked
-    /// against them, so a file that changed since is not copied.
+    /// Size, CRC32 and SHA1 of the source when it was scanned (or as the
+    /// checksum cache remembers it). The data is checked against them
+    /// before it is written, so a file that changed since is not copied.
     pub size: u64,
     pub crc32: u32,
+    pub sha1: [u8; 20],
     /// Where it goes, relative to the output folder.
     pub dest: PathBuf,
     /// Index into the DATs the plan was made from.
@@ -289,6 +293,7 @@ fn add_game(
             source: file.source.clone(),
             size: file.hashes.size,
             crc32: file.hashes.crc32,
+            sha1: file.hashes.sha1,
             dest,
             dat: found.dat,
             game: found.game,
@@ -390,7 +395,7 @@ pub struct WriteReport {
 ///
 /// [`check_folders`] runs first, so this never writes into a folder that is
 /// not empty. Every copy is a new, plain file: an existing file is never
-/// replaced. The data is checked against the size and CRC32 from the scan
+/// replaced. The data is checked against the size, CRC32 and SHA1 from the scan
 /// before it is written, so the copy is byte-identical to what was verified.
 /// A copy that fails part-way is removed again; nothing else is ever deleted.
 /// Archives are opened once each, however many files come from them.
@@ -476,7 +481,8 @@ fn read_group(
 
 /// Check `data` against the scan and write it as a new file.
 fn write_one(copy: &PlannedCopy, data: &[u8], output: &Path) -> Result<(), CopyError> {
-    if data.len() as u64 != copy.size || crc32fast::hash(data) != copy.crc32 {
+    let sha1: [u8; 20] = sha1::Sha1::digest(data).into();
+    if data.len() as u64 != copy.size || crc32fast::hash(data) != copy.crc32 || sha1 != copy.sha1 {
         return Err(CopyError::Changed);
     }
     let dest = output.join(&copy.dest);

@@ -39,7 +39,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
 - momrom only writes copies, and only into an **empty or new** output folder.
-- `--dry-run` shows what would happen without writing anything.
+- `--dry-run` shows what would happen without writing anything to the output folder.
 
 ## What momrom will never do
 

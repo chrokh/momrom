@@ -429,7 +429,7 @@ fn smd_hint_and_unread_files_are_unknown() {
             size: 99,
             crc32: None,
         }],
-        problems: Vec::new(),
+        ..ScanReport::default()
     };
     let r = match_files(
         std::slice::from_ref(&d),

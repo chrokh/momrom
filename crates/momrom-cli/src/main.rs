@@ -10,7 +10,9 @@ use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
 use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
-use momrom_core::scan::{self, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source};
+use momrom_core::scan::{
+    self, Cache, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source,
+};
 use momrom_core::select::{self, Criterion, Filter};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
@@ -61,9 +63,15 @@ struct CommonArgs {
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     include: Vec<ExcludableType>,
 
-    /// Show what would be copied without writing anything.
+    /// Show what would be copied without writing anything to the output
+    /// folder.
     #[arg(long)]
     dry_run: bool,
+
+    /// Read every file again instead of using the checksum cache, and leave
+    /// the cache as it is.
+    #[arg(long)]
+    no_cache: bool,
 
     /// List the files behind each count, e.g. which could not be read and
     /// why.
@@ -122,7 +130,7 @@ fn main() -> ExitCode {
 
     let index = Index::new(&loaded.dats);
     println!();
-    let report = match scan_input(&args.input, &index, args.verbose) {
+    let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
         Ok(report) => report,
         Err(e) => {
             eprintln!("{} {e}", paint(ERROR, "✗ error:"));
@@ -446,7 +454,12 @@ fn print_matches(
 /// place. Then how many files were found and how many could not be read;
 /// with `verbose`, also which ones could not be read, and why. Files that
 /// cannot match anything in the DATs are not read at all.
-fn scan_input(input: &Path, index: &Index, verbose: bool) -> Result<ScanReport, ScanError> {
+fn scan_input(
+    input: &Path,
+    index: &Index,
+    verbose: bool,
+    use_cache: bool,
+) -> Result<ScanReport, ScanError> {
     println!(
         "{}  {}",
         paint(BOLD, "🔍 Scanning"),
@@ -460,7 +473,20 @@ fn scan_input(input: &Path, index: &Index, verbose: bool) -> Result<ScanReport, 
         candidate: Some(&could_match),
         ..ScanOptions::default()
     };
-    let report = scan::scan_with(input, &options, |event| match event {
+    // The checksum cache. It is only a cache: if it cannot be read or
+    // written, everything is read as without it.
+    let cache_path = use_cache.then(Cache::default_path).flatten();
+    let mut cache = cache_path.as_deref().map(|p| {
+        Cache::load(p).unwrap_or_else(|e| {
+            println!(
+                "  {} could not read the checksum cache {}: {e}",
+                paint(WARN, "⚠"),
+                p.display()
+            );
+            Cache::default()
+        })
+    });
+    let on_event = |event: ScanEvent<'_>| match event {
         ScanEvent::Progress(p) => {
             let percent = (p.done_bytes * 100)
                 .checked_div(p.total_bytes)
@@ -476,7 +502,25 @@ fn scan_input(input: &Path, index: &Index, verbose: bool) -> Result<ScanReport, 
         | ScanEvent::File(_)
         | ScanEvent::Unread(_)
         | ScanEvent::Problem(_) => {}
-    })?;
+    };
+    let report = match (cache.as_mut(), &cache_path) {
+        (Some(cache), Some(path)) => scan::scan_cached(
+            input,
+            &options,
+            cache,
+            Some(scan::CacheSaving::new(path)),
+            on_event,
+        )?,
+        _ => scan::scan_with(input, &options, on_event)?,
+    };
+    if let (Some(e), Some(path)) = (&report.cache_error, &cache_path) {
+        progress.clear();
+        println!(
+            "  {} could not save the checksum cache {}: {e}",
+            paint(WARN, "⚠"),
+            path.display()
+        );
+    }
     progress.clear();
 
     let sources = report
@@ -489,6 +533,12 @@ fn scan_input(input: &Path, index: &Index, verbose: bool) -> Result<ScanReport, 
     let mut summary = format!("{} found", ui::plural(found, "file", "files"));
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
+    }
+    if report.from_cache > 0 {
+        summary.push_str(&format!(
+            " · {} unchanged since last time",
+            ui::count(report.from_cache)
+        ));
     }
     println!("  {} {summary}", paint(OK, "✓"));
     if !report.problems.is_empty() {
