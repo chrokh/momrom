@@ -34,6 +34,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - **Identifies files by checksum**, not by filename, inside zip and 7z archives too.
 - **Uses No-Intro Parent/Clone DATs.** You download them yourself from No-Intro. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
+- **Regions and languages.** `--regions` decides which releases you want and in which order. Add `--languages En` if you also want to skip, say, a European release that only comes in French and German.
 - **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color and Game Boy Advance.
 
 ## Safety promises

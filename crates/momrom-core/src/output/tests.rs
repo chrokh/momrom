@@ -304,6 +304,7 @@ fn plans_every_allowed_version_with_the_dat_names() {
     let filter = Filter {
         regions: Some(vec!["Europe".to_string()]),
         include: vec![ExcludableType::Beta],
+        languages: None,
     };
     let (_, p) = plan(&d, &input, &filter);
     let names: Vec<_> = p
@@ -860,6 +861,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let filter = Filter {
         regions: Some(vec!["USA".to_string()]),
         include: Vec::new(),
+        languages: None,
     };
     let ranking = Ranking {
         order: DEFAULT_PRIORITY.to_vec(),

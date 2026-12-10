@@ -427,3 +427,23 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     assert!(run.stdout.contains("🟠 1"), "{}", run.stdout);
     assert!(!run.dir.join("out").join("snes").exists());
 }
+
+#[test]
+fn languages_filter_versions_and_unknown_ones_are_rejected() {
+    let dat = matching_dat();
+    // The USA version is English (implied by its region).
+    let run = run_command("1g1r", "lang-en", &dat, &["--languages", "en", "--dry-run"]);
+    assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
+    let run = run_command(
+        "clean",
+        "lang-xx",
+        &dat,
+        &["--languages", "xx", "--dry-run"],
+    );
+    assert!(!run.success);
+    assert!(
+        run.stderr.contains("unknown language `xx`"),
+        "{}",
+        run.stderr
+    );
+}

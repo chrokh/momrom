@@ -348,6 +348,7 @@ fn exclusion_reason(e: &Exclusion) -> &'static str {
     match e {
         Exclusion::Type(t) => t.flag_name(),
         Exclusion::Region => "region",
+        Exclusion::Language => "language",
     }
 }
 

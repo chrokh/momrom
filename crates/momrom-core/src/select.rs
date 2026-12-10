@@ -6,7 +6,8 @@
 //! 1. Drop versions of excluded types (default: Demo, Sample, Kiosk, Promo,
 //!    Beta, Proto, Program, Test, Enhancement Chip, Unofficial).
 //! 2. Drop versions whose region is not in the region list
-//!    (default `USA,World,Europe`).
+//!    (default `USA,World,Europe`), and, with `--languages`, versions with
+//!    none of the listed languages (see [`languages_of`]).
 //! 3. Rank the rest by [`DEFAULT_PRIORITY`], or the user's `--priority`:
 //!    original release before re-release, then region order, then most
 //!    languages, then highest revision, then good dump before bad dump, then
@@ -128,6 +129,9 @@ pub struct Filter {
     pub regions: Option<Vec<String>>,
     /// Types to include again that are excluded by default.
     pub include: Vec<ExcludableType>,
+    /// Allowed languages, as No-Intro codes such as `En` (see
+    /// [`resolve_languages`]). `None` allows every language.
+    pub languages: Option<Vec<String>>,
 }
 
 /// Why a version was filtered out.
@@ -137,6 +141,8 @@ pub enum Exclusion {
     Type(ExcludableType),
     /// None of its regions is in `--regions`.
     Region,
+    /// None of its languages is in `--languages`.
+    Language,
 }
 
 impl Filter {
@@ -153,8 +159,108 @@ impl Filter {
         {
             return Some(Exclusion::Region);
         }
+        if let Some(allowed) = &self.languages
+            && let Some(languages) = languages_of(game)
+            && !languages.iter().any(|l| allowed.iter().any(|a| a == l))
+        {
+            return Some(Exclusion::Language);
+        }
         None
     }
+}
+
+/// The language No-Intro implies for a region when a name has no language
+/// tags, e.g. `Super Metroid (USA)` is English. Regions with more than one
+/// main language (Canada, Belgium, Switzerland, Scandinavia, Asia, ...) are
+/// not listed.
+const IMPLIED_LANGUAGES: &[(&str, &str)] = &[
+    ("World", "En"),
+    ("Europe", "En"),
+    ("USA", "En"),
+    ("UK", "En"),
+    ("Ireland", "En"),
+    ("Australia", "En"),
+    ("New Zealand", "En"),
+    ("Japan", "Ja"),
+    ("Korea", "Ko"),
+    ("China", "Zh"),
+    ("Taiwan", "Zh"),
+    ("Hong Kong", "Zh"),
+    ("Brazil", "Pt"),
+    ("Portugal", "Pt"),
+    ("France", "Fr"),
+    ("Germany", "De"),
+    ("Austria", "De"),
+    ("Italy", "It"),
+    ("Spain", "Es"),
+    ("Mexico", "Es"),
+    ("Latin America", "Es"),
+    ("Argentina", "Es"),
+    ("Chile", "Es"),
+    ("Colombia", "Es"),
+    ("Peru", "Es"),
+    ("Netherlands", "Nl"),
+    ("Sweden", "Sv"),
+    ("Norway", "No"),
+    ("Denmark", "Da"),
+    ("Finland", "Fi"),
+    ("Poland", "Pl"),
+    ("Czech", "Cs"),
+    ("Hungary", "Hu"),
+    ("Greece", "El"),
+    ("Russia", "Ru"),
+    ("Turkey", "Tr"),
+];
+
+/// A version's languages: its language tags, or, without tags, the
+/// languages its regions imply. `None` when that is unknown (a region with
+/// no single implied language); such versions are never filtered out by
+/// language.
+pub fn languages_of(game: &Game) -> Option<Vec<String>> {
+    if !game.tags.languages.is_empty() {
+        return Some(game.tags.languages.clone());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for region in &game.tags.regions {
+        let (_, lang) = IMPLIED_LANGUAGES.iter().find(|(r, _)| r == region)?;
+        if !out.iter().any(|l| l == lang) {
+            out.push(lang.to_string());
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Error when a `--languages` entry is not a language in any loaded DAT.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown language `{given}`. Languages in your DATs: {}", known.join(", "))]
+pub struct UnknownLanguage {
+    pub given: String,
+    pub known: Vec<String>,
+}
+
+/// Check user-given language codes against the languages in the DATs
+/// (tagged or implied), ignoring case, and return them spelled as No-Intro
+/// spells them (`en` -> `En`).
+pub fn resolve_languages(given: &[String], dats: &[Dat]) -> Result<Vec<String>, UnknownLanguage> {
+    let known: std::collections::BTreeSet<String> = dats
+        .iter()
+        .flat_map(|d| &d.games)
+        .filter_map(languages_of)
+        .flatten()
+        .collect();
+    given
+        .iter()
+        .map(|g| {
+            known
+                .iter()
+                .find(|k| k.eq_ignore_ascii_case(g.trim()))
+                .cloned()
+                .ok_or_else(|| UnknownLanguage {
+                    given: g.clone(),
+                    known: known.iter().cloned().collect(),
+                })
+        })
+        .collect()
 }
 
 /// How versions are ranked: the full criterion order (see
@@ -489,6 +595,7 @@ mod tests {
         let filter = Filter {
             regions: Some(regions.clone()),
             include: Vec::new(),
+            languages: None,
         };
         let ranking = Ranking {
             order: priority_order(priority).unwrap(),
@@ -639,5 +746,84 @@ mod tests {
         let c = &default_choice(&d, &["Alpha (Europe)", "Alpha (Japan, USA)"])[0];
         assert_eq!(name(&d, c.chosen), Some("Alpha (Japan, USA)"));
         assert_eq!(c.light, TrafficLight::Green);
+    }
+
+    // --- Languages -----------------------------------------------------------
+
+    #[test]
+    fn languages_come_from_tags_or_from_the_region() {
+        let langs = |name: &str| languages_of(&game(name));
+        assert_eq!(
+            langs("A (Europe) (Fr,De)"),
+            Some(vec!["Fr".into(), "De".into()])
+        );
+        assert_eq!(langs("A (USA)"), Some(vec!["En".into()]));
+        assert_eq!(
+            langs("A (Japan, USA)"),
+            Some(vec!["Ja".into(), "En".into()])
+        );
+        assert_eq!(langs("A (USA, Europe)"), Some(vec!["En".into()]));
+        // No single language for Canada: unknown.
+        assert_eq!(langs("A (Canada)"), None);
+        assert_eq!(langs("A (USA, Canada)"), None);
+    }
+
+    #[test]
+    fn the_language_filter_keeps_versions_with_a_listed_language() {
+        let filter = Filter {
+            languages: Some(vec!["En".to_string(), "Sv".to_string()]),
+            ..Filter::default()
+        };
+        assert_eq!(filter.check(&game("A (Europe)")), None);
+        assert_eq!(filter.check(&game("A (Europe) (En,Fr,De)")), None);
+        assert_eq!(filter.check(&game("A (Sweden)")), None);
+        assert_eq!(
+            filter.check(&game("A (Europe) (Fr,De)")),
+            Some(Exclusion::Language)
+        );
+        assert_eq!(filter.check(&game("A (Japan)")), Some(Exclusion::Language));
+        // Unknown languages are never filtered out.
+        assert_eq!(filter.check(&game("A (Canada)")), None);
+    }
+
+    #[test]
+    fn languages_are_resolved_against_the_dats() {
+        let d = pc_dat(&[
+            ("1", None, "Alpha (Europe) (En,Fr)"),
+            ("2", Some("1"), "Alpha (Japan)"),
+        ]);
+        let given = ["en".to_string(), "JA".to_string(), "fr".to_string()];
+        assert_eq!(
+            resolve_languages(&given, std::slice::from_ref(&d)).unwrap(),
+            ["En", "Ja", "Fr"]
+        );
+        let err = resolve_languages(&["sv".to_string()], std::slice::from_ref(&d)).unwrap_err();
+        assert_eq!(err.known, ["En", "Fr", "Ja"]);
+    }
+
+    #[test]
+    fn a_game_found_only_in_other_languages_is_orange() {
+        let d = pc_dat(&[
+            ("1", None, "Alpha (Europe) (En,Fr,De)"),
+            ("2", Some("1"), "Alpha (Europe) (Fr,De)"),
+        ]);
+        let regions = vec!["Europe".to_string()];
+        let filter = Filter {
+            regions: Some(regions.clone()),
+            include: Vec::new(),
+            languages: Some(vec!["En".to_string()]),
+        };
+        let ranking = Ranking {
+            order: DEFAULT_PRIORITY.to_vec(),
+            regions,
+        };
+        let c = &select(
+            std::slice::from_ref(&d),
+            &found(&d, &["Alpha (Europe) (Fr,De)"]),
+            &filter,
+            &ranking,
+        )[0];
+        assert_eq!(c.light, TrafficLight::Orange);
+        assert_eq!(c.left_out, [(GameId(1), Exclusion::Language)]);
     }
 }

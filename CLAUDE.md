@@ -59,8 +59,8 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
 
 ### Commands
 ```
-momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
-momrom clean --dat <file|dir> [--regions ...]              [--include ...]       [--dry-run] [--no-cache] [--verbose] <in> <out>
+momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--languages En,Sv] [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
+momrom clean --dat <file|dir> [--regions ...]              [--languages ...]   [--include ...]       [--dry-run] [--no-cache] [--verbose] <in> <out>
 ```
 - Flags only, with no config file.
 - Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip and Unofficial. `--include` turns them back on. Name-tag variants map onto these: `Auto Demo` and `Tech Demo` are Demo, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.
@@ -69,11 +69,11 @@ momrom clean --dat <file|dir> [--regions ...]              [--include ...]      
 - `(Aftermarket)`, games made after the console's commercial life (homebrew, often sold on new cartridges), are **included** by default, like igir. There is no flag to exclude them in v0.1.
 - **Re-releases** are versions of the same game, not a separate type. They include `(Virtual Console)`, `(Switch Online)`, `(Evercade)`, `(Classic Mini)`, ROMs taken from collections (`... Collection`) and similar, from a fixed list in `dat::tags`. They are ranked below original releases (see Selection).
 - `--regions` is both an **allow-list and a priority order** in `1g1r` (default `USA,World,Europe`). In `clean` it is an optional filter that is off by default.
-- **No language flag** in v0.1 (issue #3).
+- `--languages` (issue #3) is an **allow-list only**, off by default in both commands. It does not reorder anything: the `languages` ranking criterion still prefers the version with the most languages. A version passes if any of its languages is listed. Without language tags, the language comes from the region with a fixed table in `select` (USA, Europe, World, UK and Australia are En, Japan is Ja, Germany is De, ...). Regions with no single language (Canada, Belgium, Switzerland, Scandinavia, Asia, ...) give an unknown language, and such versions are never filtered out by language. Versions filtered out by language count as left out (orange). Codes are checked against the languages in the DATs, ignoring case.
 
 ### Selection (`1g1r`), opinionated defaults
 1. Drop excluded types.
-2. Drop regions that are not in the list.
+2. Drop regions that are not in the list, and, with `--languages`, versions with none of the listed languages.
 3. Rank by the priority order. The default is: original release before re-release, then region order, then most languages, then highest revision, then good dump before bad dump, then regular dump before `(Alt)`.
 
 Example: with only the Virtual Console version, the game is yellow (copied, but the original would be better). With the original, it is green.

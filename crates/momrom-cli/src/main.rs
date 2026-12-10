@@ -59,6 +59,12 @@ struct CommonArgs {
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     regions: Option<Vec<String>>,
 
+    /// Languages to allow, e.g. `En,Sv`. Off unless given. A version
+    /// without language tags gets the language its region implies (USA is
+    /// En, Japan is Ja, ...).
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    languages: Option<Vec<String>>,
+
     /// Types to include again that are excluded by default
     /// (e.g. beta,demo,proto).
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
@@ -155,9 +161,20 @@ fn main() -> ExitCode {
     println!();
     print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
 
+    let languages = match &args.languages {
+        None => None,
+        Some(given) => match select::resolve_languages(given, &loaded.dats) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let filter = Filter {
         regions,
         include: args.include.clone(),
+        languages,
     };
     let (plan, choices) = match order {
         Some(order) => {
