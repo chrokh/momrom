@@ -1,8 +1,15 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+/// The binary, with its checksum cache in a temporary folder instead of
+/// the user's own cache folder.
 fn momrom() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_momrom"))
+    let cache = std::env::temp_dir().join(format!("momrom-cli-cache-{}", std::process::id()));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_momrom"));
+    cmd.env("XDG_CACHE_HOME", &cache)
+        .env("HOME", &cache)
+        .env("LOCALAPPDATA", &cache);
+    cmd
 }
 
 #[test]
@@ -335,4 +342,34 @@ fn output_folder_is_checked_before_anything_else() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("inside the input folder"));
     assert!(!input.join("out").exists());
+}
+
+#[test]
+fn a_second_run_uses_the_checksum_cache() {
+    let dat = matching_dat();
+    let first = clean_run("cache-1", &dat, &["--dry-run"]);
+    assert!(
+        !first.stdout.contains("unchanged since last time"),
+        "{}",
+        first.stdout
+    );
+    // Same input folder again (clean_run recreates it, so rescan in place).
+    let input = first.dir.join("in");
+    let again = |extra: &[&str]| {
+        let out = momrom()
+            .arg("clean")
+            .args(extra)
+            .args(["--dry-run", "--dat"])
+            .arg(first.dir.join("snes.dat"))
+            .arg(&input)
+            .arg(first.dir.join("out"))
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let text = again(&[]);
+    assert!(text.contains("1 unchanged since last time"), "{text}");
+    let text = again(&["--no-cache"]);
+    assert!(!text.contains("unchanged since last time"), "{text}");
 }

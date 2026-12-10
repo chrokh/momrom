@@ -62,7 +62,7 @@ pub(super) fn scan_zip(s: &mut Collected, path: &Path) {
         // decompressed for entries that cannot match.
         let crc32 = entry.crc32();
         if !s.is_candidate(size, Some(crc32)) {
-            s.unread.push(UnreadFile {
+            s.skip(UnreadFile {
                 source,
                 size,
                 crc32: Some(crc32),
@@ -122,7 +122,9 @@ pub(super) fn scan_7z(s: &mut Collected, path: &Path) {
                 }
             })
             .collect();
-        s.unread.extend(unread);
+        for u in unread {
+            s.skip(u);
+        }
         return;
     }
     let mut current: Option<String> = None;
@@ -140,7 +142,7 @@ pub(super) fn scan_7z(s: &mut Collected, path: &Path) {
         current = Some(name.clone());
         if !s.is_candidate(size, crc32) {
             // The reader still decompresses and checks the data.
-            s.unread.push(UnreadFile {
+            s.skip(UnreadFile {
                 source,
                 size,
                 crc32,

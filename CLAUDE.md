@@ -23,7 +23,7 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
   - A folder that does not exist is created.
 - The output folder must **not be inside the input folder, and the input folder must not be inside the output folder**. Otherwise a later run would scan its own copies. Compare canonicalized paths and abort before doing any work.
 - **No sync or update mode.** momrom never deletes or replaces files in an existing output folder, even when a new priority order would pick a different file. To change the result, run again into a new or empty folder. This was decided because deleting files safely would need a manifest of what momrom wrote, and mistakes would destroy user data (compare `rsync --delete` accidents). See issue #4 for the parked idea.
-- `--dry-run` writes nothing at all.
+- `--dry-run` writes nothing in the output folder. (It may update the checksum cache, which lives outside it.)
 
 ### Legal
 - momrom must **never download, link to, or bundle** ROMs, BIOS files or DATs.
@@ -54,12 +54,12 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
 - **BIOS** entries (`isbios`) are their own category. They skip 1G1R selection, and every verified BIOS is copied to its own subfolder.
 - **Duplicates:** pick one source deterministically (an exact file before one with a copier header, then loose before archived, then shortest path, then path order), and list the others.
 - **Unidentified files:** only reported, never copied.
-- **No checksum cache** in v0.1 (issue #1).
+- **Checksum cache** (issue #1): `checksums.bin` in the platform cache folder (`$XDG_CACHE_HOME/momrom` or `~/.cache/momrom`, macOS `~/Library/Caches/momrom`, Windows `%LOCALAPPDATA%\momrom`). Keyed by absolute path and a stamp: size and mtime, plus ctime, inode and device on Unix. Any change means the file is read again. Archives store all entries; if an entry that was skipped becomes a candidate, the archive is read again. Files with problems are not cached; files under the scanned folder that are gone are forgotten. Saved atomically; a damaged cache is ignored. Copies are still checked against size, CRC32 and SHA1, so a stale cache can never produce a wrong copy. `--no-cache` turns it off.
 
 ### Commands
 ```
-momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--include beta,demo] [--priority region] [--dry-run] [--verbose] <in> <out>
-momrom clean --dat <file|dir> [--regions ...]              [--include ...]       [--dry-run] [--verbose] <in> <out>
+momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
+momrom clean --dat <file|dir> [--regions ...]              [--include ...]       [--dry-run] [--no-cache] [--verbose] <in> <out>
 ```
 - Flags only, with no config file.
 - Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip and Unofficial. `--include` turns them back on. Name-tag variants map onto these: `Auto Demo` and `Tech Demo` are Demo, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.

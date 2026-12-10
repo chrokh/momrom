@@ -399,3 +399,165 @@ fn progress_counts_files_on_disk() {
     assert!(progress.iter().all(|p| p.1 == 3 && p.3 == total_bytes));
     assert_eq!(progress.last().unwrap().2, total_bytes);
 }
+
+// --- Checksum cache ----------------------------------------------------------
+
+/// Scan with `cache` and a candidate test.
+fn scan_with_cache(root: &Path, cache: &mut Cache, candidate: Option<Candidate<'_>>) -> ScanReport {
+    let options = ScanOptions {
+        threads: 2,
+        candidate,
+    };
+    scan_cached(root, &options, cache, |_| {}).unwrap()
+}
+
+/// The report without the cache counter, to compare runs.
+fn without_counter(mut r: ScanReport) -> ScanReport {
+    r.from_cache = 0;
+    r
+}
+
+#[test]
+fn unchanged_files_come_from_the_cache() {
+    let dir = temp_dir("cache-hit");
+    let a = rom(4096, 1);
+    let b = rom(4096 + 512, 2);
+    let c = rom(2048, 3);
+    let d = rom(2048, 4);
+    fs::write(dir.join("a.sfc"), &a).unwrap();
+    fs::write(dir.join("b.smc"), &b).unwrap();
+    write_zip(
+        &dir.join("pack.zip"),
+        &[("c.sfc", &c), ("notes.txt", b"hi")],
+    );
+    write_7z(&dir.join("pack.7z"), &[("d.sfc", &d)]);
+
+    let mut cache = Cache::default();
+    let first = scan_with_cache(&dir, &mut cache, None);
+    assert_eq!(first.from_cache, 0);
+    assert_eq!(first.files.len(), 5);
+    assert_eq!(cache.len(), 4);
+
+    // Saved and loaded again, as between two runs.
+    let path = dir.join("cache").join("checksums.bin");
+    cache.save(&path).unwrap();
+    let mut cache = Cache::load(&path).unwrap();
+    assert_eq!(cache.len(), 4);
+
+    let second = scan_with_cache(&dir, &mut cache, None);
+    assert_eq!(second.from_cache, 5);
+    // The cache folder is inside the scanned folder here; ignore it.
+    let mut first = without_counter(first);
+    let mut second = without_counter(second);
+    for r in [&mut first, &mut second] {
+        r.files
+            .retain(|f| !f.source.path().starts_with(dir.join("cache")));
+    }
+    assert_eq!(second, first);
+}
+
+#[test]
+fn changed_files_are_read_again() {
+    let dir = temp_dir("cache-changed");
+    fs::write(dir.join("a.sfc"), rom(4096, 1)).unwrap();
+    fs::write(dir.join("b.sfc"), rom(4096, 2)).unwrap();
+    let mut cache = Cache::default();
+    scan_with_cache(&dir, &mut cache, None);
+
+    // Another size.
+    let new_a = rom(8192, 5);
+    fs::write(dir.join("a.sfc"), &new_a).unwrap();
+    let r = scan_with_cache(&dir, &mut cache, None);
+    assert_eq!(r.from_cache, 1);
+    expect_hashes(&r.files[0].hashes, &new_a);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rewritten_file_with_its_old_mtime_is_read_again() {
+    let dir = temp_dir("cache-touch");
+    let path = dir.join("a.sfc");
+    fs::write(&path, rom(4096, 1)).unwrap();
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut cache = Cache::default();
+    scan_with_cache(&dir, &mut cache, None);
+
+    // Same size, and the modification time set back: the change time and
+    // possibly the inode still differ.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let new = rom(4096, 9);
+    fs::write(&path, &new).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    let r = scan_with_cache(&dir, &mut cache, None);
+    assert_eq!(r.from_cache, 0);
+    expect_hashes(&r.files[0].hashes, &new);
+}
+
+#[test]
+fn archives_are_read_again_when_an_unread_entry_becomes_a_candidate() {
+    let dir = temp_dir("cache-candidates");
+    let game = rom(4096, 1);
+    let other = rom(2048, 2);
+    write_zip(
+        &dir.join("pack.zip"),
+        &[("game.sfc", &game), ("other.sfc", &other)],
+    );
+
+    // First run: only 4096-byte files can match.
+    let only_4096 = |size: u64, _: Option<u32>| size == 4096;
+    let mut cache = Cache::default();
+    let r = scan_with_cache(&dir, &mut cache, Some(&only_4096));
+    assert_eq!(r.files.len(), 1);
+    assert_eq!(r.unread.len(), 1);
+
+    // Same DATs: everything from the cache, nothing read.
+    let r = scan_with_cache(&dir, &mut cache, Some(&only_4096));
+    assert_eq!(r.from_cache, 1);
+    assert_eq!(r.unread.len(), 1);
+
+    // New DATs where the other entry could match: the archive is read.
+    let any = |_: u64, _: Option<u32>| true;
+    let r = scan_with_cache(&dir, &mut cache, Some(&any));
+    assert_eq!(r.from_cache, 0);
+    assert_eq!(r.files.len(), 2);
+    expect_hashes(&r.files[1].hashes, &other);
+
+    // And now both are cached.
+    let r = scan_with_cache(&dir, &mut cache, Some(&any));
+    assert_eq!(r.from_cache, 2);
+}
+
+#[test]
+fn problems_are_not_cached_and_gone_files_are_forgotten() {
+    let dir = temp_dir("cache-problems");
+    fs::write(dir.join("broken.zip"), b"not a zip").unwrap();
+    fs::write(dir.join("a.sfc"), rom(4096, 1)).unwrap();
+    let mut cache = Cache::default();
+    let r = scan_with_cache(&dir, &mut cache, None);
+    assert_eq!(r.problems.len(), 1);
+    assert_eq!(cache.len(), 1);
+
+    // Still a problem the next time: it is tried again.
+    let r = scan_with_cache(&dir, &mut cache, None);
+    assert_eq!(r.problems.len(), 1);
+
+    fs::remove_file(dir.join("a.sfc")).unwrap();
+    scan_with_cache(&dir, &mut cache, None);
+    assert!(cache.is_empty());
+}
+
+#[test]
+fn a_damaged_cache_file_is_ignored() {
+    let dir = temp_dir("cache-damaged");
+    let path = dir.join("checksums.bin");
+    assert!(Cache::load(&path).unwrap().is_empty());
+    fs::write(&path, b"momrom checksum cache v1\n\x05").unwrap();
+    assert!(Cache::load(&path).unwrap().is_empty());
+    fs::write(&path, b"something else").unwrap();
+    assert!(Cache::load(&path).unwrap().is_empty());
+}

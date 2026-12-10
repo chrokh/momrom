@@ -43,7 +43,7 @@ impl HeaderKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Hashed {
     pub hashes: Hashes,
     pub headerless: Option<super::Headerless>,

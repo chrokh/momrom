@@ -19,6 +19,7 @@
 //! result is returned as data.
 
 mod archive;
+mod cache;
 mod hash;
 #[cfg(test)]
 mod tests;
@@ -32,7 +33,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 pub(crate) use archive::read_entries as read_archive_entries;
+pub use cache::Cache;
 pub use hash::{Hashes, HeaderKind};
+
+use cache::{CachedEntry, CachedFile, Stamp};
 
 /// One file found in the input, loose or inside an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +190,9 @@ pub struct ScanProgress<'a> {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ScanReport {
     pub files: Vec<ScannedFile>,
+    /// How many of [`ScanReport::files`] came from the checksum cache
+    /// instead of being read.
+    pub from_cache: usize,
     /// Files skipped by the [`ScanOptions::candidate`] test.
     pub unread: Vec<UnreadFile>,
     pub problems: Vec<ScanProblem>,
@@ -278,9 +285,32 @@ pub fn scan_with_threads(
 pub fn scan_with(
     root: &Path,
     options: &ScanOptions<'_>,
+    on_event: impl FnMut(ScanEvent<'_>),
+) -> Result<ScanReport, ScanError> {
+    scan_inner(root, options, None, on_event)
+}
+
+/// Like [`scan_with`], with a checksum cache. Files that have not changed
+/// since they were cached are not read: their hashes come from the cache.
+/// Afterwards the cache holds what this scan found under `root`; save it
+/// with [`Cache::save`].
+pub fn scan_cached(
+    root: &Path,
+    options: &ScanOptions<'_>,
+    cache: &mut Cache,
+    on_event: impl FnMut(ScanEvent<'_>),
+) -> Result<ScanReport, ScanError> {
+    scan_inner(root, options, Some(cache), on_event)
+}
+
+fn scan_inner(
+    root: &Path,
+    options: &ScanOptions<'_>,
+    cache: Option<&mut Cache>,
     mut on_event: impl FnMut(ScanEvent<'_>),
 ) -> Result<ScanReport, ScanError> {
     let threads = options.threads;
+    let shared: Option<&Cache> = cache.as_deref();
     let candidate = options.candidate;
     let meta = fs::metadata(root).map_err(|source| ScanError::Io {
         path: root.to_path_buf(),
@@ -298,6 +328,7 @@ pub fn scan_with(
         items.push(Item::File {
             path: root.to_path_buf(),
             size: meta.len(),
+            stamp: Stamp::of(&meta),
         });
     }
 
@@ -335,12 +366,13 @@ pub fn scan_with(
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(item) = items.get(i) else { break };
-                    if let Item::File { path, size } = item {
+                    if let Item::File { path, size, stamp } = item {
                         let mut c = Collected {
                             candidate,
+                            cache: shared,
                             ..Collected::default()
                         };
-                        c.file(path, *size);
+                        c.file(path, *size, *stamp);
                         if tx.send((i, c)).is_err() {
                             break;
                         }
@@ -361,7 +393,7 @@ pub fn scan_with(
             for p in &c.problems {
                 on_event(ScanEvent::Problem(p));
             }
-            let Item::File { path, size } = &items[i] else {
+            let Item::File { path, size, .. } = &items[i] else {
                 unreachable!("only files are sent")
             };
             done_files += 1;
@@ -378,17 +410,27 @@ pub fn scan_with(
     });
 
     let mut report = ScanReport::default();
+    let mut records = Vec::new();
     for c in results.into_iter().flatten() {
         report.files.extend(c.files);
         report.unread.extend(c.unread);
         report.problems.extend(c.problems);
+        report.from_cache += c.from_cache;
+        records.extend(c.record);
+    }
+    if let Some(cache) = cache {
+        cache.update(root, records);
     }
     Ok(report)
 }
 
 /// Something found while walking: a file to read, or a problem.
 enum Item {
-    File { path: PathBuf, size: u64 },
+    File {
+        path: PathBuf,
+        size: u64,
+        stamp: Option<Stamp>,
+    },
     Problem(ScanProblem),
 }
 
@@ -426,6 +468,7 @@ fn walk(dir: &Path, items: &mut Vec<Item>) {
             Ok(meta) => items.push(Item::File {
                 path,
                 size: meta.len(),
+                stamp: Stamp::of(&meta),
             }),
             Err(e) => items.push(problem(&path, e)),
         }
@@ -436,14 +479,95 @@ fn walk(dir: &Path, items: &mut Vec<Item>) {
 #[derive(Default)]
 struct Collected<'a> {
     candidate: Option<Candidate<'a>>,
+    cache: Option<&'a Cache>,
     files: Vec<ScannedFile>,
     unread: Vec<UnreadFile>,
     problems: Vec<ScanProblem>,
+    /// Hashed files taken from the cache.
+    from_cache: usize,
+    /// Every loose file or archive entry seen, for the cache.
+    entries: Vec<CachedEntry>,
+    /// What to store in the cache for this file, if anything.
+    record: Option<(String, CachedFile)>,
 }
 
 impl Collected<'_> {
-    fn file(&mut self, path: &Path, size: u64) {
-        if let Some(format) = ArchiveFormat::from_path(path) {
+    fn file(&mut self, path: &Path, size: u64, stamp: Option<Stamp>) {
+        let archive = ArchiveFormat::from_path(path);
+        let key = stamp.and_then(|_| cache::key_of(path));
+        if let (Some(cache), Some(stamp), Some(key)) = (self.cache, stamp, &key)
+            && let Some(cached) = cache.get(key)
+            && cached.stamp == stamp
+            && cached.archive == archive.is_some()
+            && self.replay(path, archive, cached)
+        {
+            self.record = Some((key.clone(), cached.clone()));
+            return;
+        }
+
+        self.read(path, archive, size);
+        // Files with a problem are not cached, so they are tried again.
+        if self.problems.is_empty()
+            && let (Some(stamp), Some(key)) = (stamp, key)
+        {
+            let entries = std::mem::take(&mut self.entries);
+            self.record = Some((
+                key,
+                CachedFile {
+                    stamp,
+                    archive: archive.is_some(),
+                    entries,
+                },
+            ));
+        }
+    }
+
+    /// Use the cache for a file that has not changed, if every entry that
+    /// could match was read last time. Returns `false`, having done
+    /// nothing, if the file must be read.
+    fn replay(&mut self, path: &Path, archive: Option<ArchiveFormat>, cached: &CachedFile) -> bool {
+        // Loose files are judged by size alone, as when they are read.
+        let stored_crc = |e: &CachedEntry| if archive.is_some() { e.crc32 } else { None };
+        if cached
+            .entries
+            .iter()
+            .any(|e| e.hashed.is_none() && self.is_candidate(e.size, stored_crc(e)))
+        {
+            return false;
+        }
+        for e in &cached.entries {
+            let source = match archive {
+                Some(format) => Source::Archived {
+                    archive: path.to_path_buf(),
+                    format,
+                    entry: e.name.clone(),
+                },
+                None => Source::Loose {
+                    path: path.to_path_buf(),
+                },
+            };
+            match &e.hashed {
+                Some(h) if self.is_candidate(e.size, stored_crc(e)) => {
+                    self.from_cache += 1;
+                    self.files.push(ScannedFile {
+                        source,
+                        hashes: h.hashes,
+                        headerless: h.headerless.clone(),
+                        looks_like_smd: h.looks_like_smd,
+                    });
+                }
+                _ => self.unread.push(UnreadFile {
+                    source,
+                    size: e.size,
+                    crc32: if archive.is_some() { e.crc32 } else { None },
+                }),
+            }
+        }
+        true
+    }
+
+    fn read(&mut self, path: &Path, archive: Option<ArchiveFormat>, size: u64) {
+        if let Some(format) = archive {
             return match format {
                 ArchiveFormat::Zip => archive::scan_zip(self, path),
                 ArchiveFormat::SevenZip => archive::scan_7z(self, path),
@@ -453,7 +577,7 @@ impl Collected<'_> {
             path: path.to_path_buf(),
         };
         if !self.is_candidate(size, None) {
-            return self.unread.push(UnreadFile {
+            return self.skip(UnreadFile {
                 source: source(),
                 size,
                 crc32: None,
@@ -466,11 +590,28 @@ impl Collected<'_> {
         }
     }
 
+    /// A file that is not read, because it cannot match anything.
+    fn skip(&mut self, file: UnreadFile) {
+        self.entries.push(CachedEntry {
+            name: entry_name(&file.source),
+            size: file.size,
+            crc32: file.crc32,
+            hashed: None,
+        });
+        self.unread.push(file);
+    }
+
     fn is_candidate(&self, size: u64, crc32: Option<u32>) -> bool {
         self.candidate.is_none_or(|c| c(size, crc32))
     }
 
     fn found(&mut self, source: Source, h: hash::Hashed) {
+        self.entries.push(CachedEntry {
+            name: entry_name(&source),
+            size: h.hashes.size,
+            crc32: Some(h.hashes.crc32),
+            hashed: Some(h.clone()),
+        });
         self.files.push(ScannedFile {
             source,
             hashes: h.hashes,
@@ -485,5 +626,13 @@ impl Collected<'_> {
             entry,
             reason,
         });
+    }
+}
+
+/// The name of an archive entry, or `""` for a loose file.
+fn entry_name(source: &Source) -> String {
+    match source {
+        Source::Loose { .. } => String::new(),
+        Source::Archived { entry, .. } => entry.clone(),
     }
 }
