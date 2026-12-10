@@ -515,3 +515,130 @@ fn one_rom_used_by_two_games_is_copied_twice() {
     assert_eq!(fs::read(sys.join("First (USA).sfc")).unwrap(), data);
     assert_eq!(fs::read(sys.join("Second (USA).sfc")).unwrap(), data);
 }
+
+// --- outcomes and report -----------------------------------------------------
+
+#[test]
+fn every_dat_entry_gets_an_outcome_and_a_report_row() {
+    let dir = temp_dir("report");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let usa = rom(4096, 30);
+    let beta = rom(4096, 31);
+    let part1 = rom(2048, 32);
+    fs::write(input.join("usa.sfc"), &usa).unwrap();
+    fs::write(input.join("copy of usa.sfc"), &usa).unwrap();
+    fs::write(input.join("beta.sfc"), &beta).unwrap();
+    fs::write(input.join("part1.bin"), &part1).unwrap();
+    fs::write(input.join("notes.txt"), b"hello").unwrap();
+    let d = [dat(&[
+        game(
+            "1",
+            None,
+            "Game (Japan, USA)",
+            "",
+            &[rom_xml("Game (Japan, USA).sfc", &usa)],
+        ),
+        game(
+            "2",
+            Some("1"),
+            "Game (Europe)",
+            "",
+            &[rom_xml("Game (Europe).sfc", &rom(4096, 33))],
+        ),
+        game(
+            "3",
+            Some("1"),
+            "Game (USA) (Beta)",
+            "",
+            &[rom_xml("Game (USA) (Beta).sfc", &beta)],
+        ),
+        game(
+            "4",
+            None,
+            "Two Parts (USA)",
+            "",
+            &[
+                rom_xml("Two Parts (USA) (Part 1).bin", &part1),
+                rom_xml("Two Parts (USA) (Part 2).bin", &rom(2048, 34)),
+            ],
+        ),
+    ])];
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let p = plan_clean(&d, &scan, &matched, &Filter::default());
+
+    // A dry run has outcomes too.
+    let dry = outcomes(&d, &scan, &matched, &p, None);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    assert_eq!(dry, all);
+
+    let statuses: Vec<_> = all.iter().map(|o| o.status.clone()).collect();
+    assert_eq!(
+        statuses,
+        [
+            Status::Copied,
+            Status::Missing,
+            Status::LeftOut(Exclusion::Type(ExcludableType::Beta)),
+            Status::Partly {
+                missing: 1,
+                total: 2
+            },
+            // The two filler entries.
+            Status::Missing,
+            Status::Missing,
+        ]
+    );
+    assert_eq!(all[2].sources[0].file_name(), "beta.sfc");
+    assert_eq!(
+        Totals::of(&all),
+        Totals {
+            copied: 1,
+            partly: 1,
+            left_out: 1,
+            failed: 0,
+            missing: 3
+        }
+    );
+
+    let path = write_report(&out, &input, &d, &scan, &matched, &all).unwrap();
+    assert_eq!(path, out.join(REPORT_FILE));
+    let csv = fs::read_to_string(&path).unwrap();
+    let lines: Vec<_> = csv.lines().collect();
+    assert_eq!(lines[0], "system,game,status,reason,output,source");
+    assert_eq!(
+        lines[1],
+        format!(
+            r#"snes,"Game (Japan, USA)",copied,,{},usa.sfc"#,
+            csv_path(&["snes", "Game (Japan, USA).sfc"])
+        )
+    );
+    assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
+    assert_eq!(lines[3], "snes,Game (USA) (Beta),left out,beta,,beta.sfc");
+    assert!(
+        lines[4].starts_with("snes,Two Parts (USA),partly copied,1 of 2 files missing,"),
+        "{}",
+        lines[4]
+    );
+    assert!(lines.contains(
+        &r#"snes,"Game (Japan, USA)",extra copy,another file was used,,copy of usa.sfc"#
+    ));
+    assert!(lines.contains(&",,not recognized,,,notes.txt"));
+
+    // The report is a new file too: it never replaces anything.
+    assert!(write_report(&out, &input, &d, &scan, &matched, &all).is_err());
+}
+
+/// A relative path as the report writes it, quoted if needed.
+fn csv_path(parts: &[&str]) -> String {
+    let p: PathBuf = parts.iter().collect();
+    let s = p.to_string_lossy().into_owned();
+    if s.contains(',') {
+        format!("\"{s}\"")
+    } else {
+        s
+    }
+}

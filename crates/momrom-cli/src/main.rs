@@ -2,17 +2,16 @@
 
 mod ui;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
-use momrom_core::dat::{self, Dat, ExcludableType, GameId, Loaded};
+use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
-use momrom_core::output::{self, Plan, WriteEvent};
+use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
 use momrom_core::scan::{self, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source};
-use momrom_core::select::{self, Criterion, Exclusion, Filter};
+use momrom_core::select::{self, Criterion, Filter};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
@@ -150,13 +149,19 @@ fn main() -> ExitCode {
     };
     let plan = output::plan_clean(&loaded.dats, &report, &matched, &filter);
     println!();
-    copy_files(args, &loaded.dats, &matched, &plan)
+    copy_files(args, &loaded.dats, &report, &matched, &plan)
 }
 
-/// Copy (or, with --dry-run, only plan), then report every entry of every
-/// DAT, in DAT order: copied, partly found, left out by a filter, failed or
-/// missing. Then the totals.
-fn copy_files(args: &CommonArgs, dats: &[Dat], matched: &MatchReport, plan: &Plan) -> ExitCode {
+/// Copy (or, with --dry-run, only plan), then print totals per system.
+/// What happened to each DAT entry goes to the report file in the output
+/// folder; a dry run writes nothing, so it only prints the totals.
+fn copy_files(
+    args: &CommonArgs,
+    dats: &[Dat],
+    scan: &ScanReport,
+    matched: &MatchReport,
+    plan: &Plan,
+) -> ExitCode {
     let title = if args.dry_run {
         "📦 Dry run (nothing is written)"
     } else {
@@ -168,7 +173,7 @@ fn copy_files(args: &CommonArgs, dats: &[Dat], matched: &MatchReport, plan: &Pla
         paint(DIM, args.output.display())
     );
 
-    let report = if args.dry_run {
+    let written = if args.dry_run {
         None
     } else {
         let mut progress = ui::ProgressLine::new();
@@ -190,96 +195,35 @@ fn copy_files(args: &CommonArgs, dats: &[Dat], matched: &MatchReport, plan: &Pla
             }
         }
     };
+    let outcomes = output::outcomes(dats, scan, matched, plan, written.as_ref());
 
-    // What happened to each DAT entry.
-    type Key = (usize, GameId);
-    let mut copies: BTreeMap<Key, usize> = BTreeMap::new();
-    for c in &plan.copies {
-        *copies.entry((c.dat, c.game)).or_default() += 1;
-    }
-    let mut failed: BTreeMap<Key, String> = BTreeMap::new();
-    for f in report.iter().flat_map(|r| &r.failed) {
-        failed
-            .entry((f.copy.dat, f.copy.game))
-            .or_insert_with(|| f.error.to_string());
-    }
-    let mut skipped: BTreeMap<Key, String> = BTreeMap::new();
-    for s in &plan.skipped {
-        skipped
-            .entry((s.dat, s.game))
-            .or_insert_with(|| s.reason.to_string());
-    }
-    let excluded: BTreeMap<Key, &Exclusion> = plan
-        .excluded
+    let copied = if args.dry_run { "to copy" } else { "copied" };
+    let width = dats
         .iter()
-        .map(|e| ((e.dat, e.game), &e.reason))
-        .collect();
-    let found: BTreeMap<Key, &matching::FoundGame> =
-        matched.all().map(|g| ((g.dat, g.game), g)).collect();
-
-    let copied_word = if args.dry_run { "to copy" } else { "copied" };
-    let mut totals = Totals::default();
-    for (d, dat) in dats.iter().enumerate() {
-        println!();
+        .map(|d| output::system_folder(d).len())
+        .max()
+        .unwrap_or(0);
+    for (i, d) in dats.iter().enumerate() {
+        let t = Totals::of(outcomes.iter().filter(|o| o.dat == i));
+        let mut parts = vec![format!("{} {copied}", ui::count(t.copied))];
+        if t.partly > 0 {
+            parts.push(paint(WARN, format!("{} partly", ui::count(t.partly))));
+        }
+        if t.left_out > 0 {
+            parts.push(format!("{} left out", ui::count(t.left_out)));
+        }
+        if t.failed > 0 {
+            parts.push(paint(ERROR, format!("{} failed", ui::count(t.failed))));
+        }
+        parts.push(format!("{} missing", ui::count(t.missing)));
         println!(
             "  {}  {}",
-            paint(BOLD, output::system_folder(dat)),
-            paint(DIM, dat.system.no_intro_name())
+            paint(BOLD, format!("{:<width$}", output::system_folder(d))),
+            parts.join(" · ")
         );
-        for (g, game) in dat.games.iter().enumerate() {
-            let key = (d, GameId(g));
-            let (mark, note) = if let Some(reason) = excluded.get(&key) {
-                totals.excluded += 1;
-                let why = match reason {
-                    Exclusion::Type(t) => t.flag_name(),
-                    Exclusion::Region => "region",
-                };
-                (paint(DIM, "–"), paint(DIM, format!("left out: {why}")))
-            } else if let Some(error) = failed.get(&key).or(skipped.get(&key)) {
-                totals.failed += 1;
-                (paint(ERROR, "✗"), paint(ERROR, error))
-            } else if copies.contains_key(&key) {
-                let g = found[&key];
-                if g.is_complete() {
-                    totals.copied += 1;
-                    (paint(OK, "✓"), paint(DIM, copied_word))
-                } else {
-                    totals.partly += 1;
-                    let missing = g.missing.len();
-                    let all = missing + g.roms.len();
-                    (
-                        paint(WARN, "◐"),
-                        paint(
-                            WARN,
-                            format!("{copied_word}, but {missing} of {all} files are missing"),
-                        ),
-                    )
-                }
-            } else {
-                totals.missing += 1;
-                (paint(DIM, "·"), paint(DIM, "missing"))
-            };
-            println!("  {mark} {}  {note}", game.name);
-        }
     }
 
-    println!();
-    let mut parts = vec![format!(
-        "{} {copied_word}",
-        ui::plural(totals.copied, "entry", "entries")
-    )];
-    if totals.partly > 0 {
-        parts.push(format!("{} partly", ui::count(totals.partly)));
-    }
-    if totals.excluded > 0 {
-        parts.push(format!("{} left out", ui::count(totals.excluded)));
-    }
-    if totals.failed > 0 {
-        parts.push(format!("{} failed", ui::count(totals.failed)));
-    }
-    parts.push(format!("{} missing", ui::count(totals.missing)));
-    println!("  {}", parts.join(" · "));
-    let (files, bytes) = match &report {
+    let (files, bytes) = match &written {
         Some(r) => (r.copied, r.bytes),
         None => (plan.copies.len(), plan.bytes()),
     };
@@ -295,21 +239,43 @@ fn copy_files(args: &CommonArgs, dats: &[Dat], matched: &MatchReport, plan: &Pla
         ui::bytes(bytes)
     );
 
-    if totals.failed > 0 {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
+    // Problems are always shown, not only in the report.
+    let failed: Vec<_> = outcomes
+        .iter()
+        .filter_map(|o| match &o.status {
+            Status::Failed(e) => Some((dats[o.dat].game(o.game).name.as_str(), e)),
+            _ => None,
+        })
+        .collect();
+    if !failed.is_empty() {
+        println!(
+            "  {} {} could not be copied:",
+            paint(ERROR, "✗"),
+            ui::plural(failed.len(), "game", "games")
+        );
+        for (game, error) in &failed {
+            println!("    {game}  {}", paint(DIM, error));
+        }
     }
-}
 
-/// Counts of DAT entries by outcome.
-#[derive(Default)]
-struct Totals {
-    copied: usize,
-    partly: usize,
-    excluded: usize,
-    failed: usize,
-    missing: usize,
+    if written.is_none() {
+        return ExitCode::SUCCESS;
+    };
+    match output::write_report(&args.output, &args.input, dats, scan, matched, &outcomes) {
+        Ok(path) => println!("  📄 Report: {}", path.display()),
+        Err(e) => {
+            eprintln!(
+                "{} could not write the report: {e}",
+                paint(ERROR, "✗ error:")
+            );
+            return ExitCode::FAILURE;
+        }
+    }
+    if failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// A path relative to the input folder, for display.

@@ -213,15 +213,26 @@ fn clean_copies_verified_files_with_dat_names() {
     let run = clean_run("copy", &matching_dat(), &[]);
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
-    // Every DAT entry gets a line, in DAT order.
-    let copied = run.stdout.find("✓ Space Game (USA)  copied").unwrap();
-    let missing = run.stdout.find("· Space Game (Europe)  missing").unwrap();
-    assert!(copied < missing, "{}", run.stdout);
+    // The terminal gets totals; every DAT entry goes to the report.
     assert!(
-        run.stdout.contains("1 entry copied · 1 missing"),
+        run.stdout.contains("snes  1 copied · 1 missing"),
         "{}",
         run.stdout
     );
+    assert!(
+        !run.stdout.contains("Space Game (Europe)"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("momrom-report.csv"), "{}", run.stdout);
+    let report = std::fs::read_to_string(run.dir.join("out").join("momrom-report.csv")).unwrap();
+    let lines: Vec<_> = report.lines().collect();
+    assert_eq!(lines[0], "system,game,status,reason,output,source");
+    assert!(
+        lines[1].starts_with("snes,Space Game (USA),copied,,"),
+        "{report}"
+    );
+    assert_eq!(lines[2], "snes,Space Game (Europe),missing,,,");
     let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
     assert_eq!(std::fs::read(copy).unwrap(), b"abcd");
     // The input is untouched.
@@ -241,10 +252,12 @@ fn dry_run_writes_nothing() {
         run.stdout
     );
     assert!(
-        run.stdout.contains("✓ Space Game (USA)  to copy"),
+        run.stdout.contains("snes  1 to copy · 1 missing"),
         "{}",
         run.stdout
     );
+    // No report either.
+    assert!(!run.stdout.contains("momrom-report.csv"), "{}", run.stdout);
     assert!(!run.dir.join("out").exists());
 }
 
@@ -255,7 +268,7 @@ fn filters_leave_out_versions() {
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("– Space Game (USA) (Beta)  left out: beta"),
+            .contains("snes  0 copied · 1 left out · 1 missing"),
         "{}",
         run.stdout
     );
@@ -266,7 +279,8 @@ fn filters_leave_out_versions() {
 
     let run = clean_run("filter-region", &matching_dat(), &["--regions", "europe"]);
     assert!(
-        run.stdout.contains("Space Game (USA)  left out: region"),
+        run.stdout
+            .contains("snes  0 copied · 1 left out · 1 missing"),
         "{}",
         run.stdout
     );

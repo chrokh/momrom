@@ -15,6 +15,8 @@
 //! 2. [`plan_clean`]: what would be copied where, and which versions were
 //!    filtered out. Nothing is written; a dry run stops here.
 //! 3. [`write`]: perform the plan. It checks the folders again first.
+//! 4. [`outcomes`] and [`write_report`]: what happened to every DAT entry,
+//!    written as [`REPORT_FILE`] in the root of the output folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, OpenOptions};
@@ -25,6 +27,10 @@ use crate::dat::{Dat, DumpStatus, Game, GameId, Rom, System};
 use crate::matching::{FoundGame, MatchReport};
 use crate::scan::{self, ProblemReason, ScanReport, Source};
 use crate::select::{Exclusion, Filter};
+
+mod report;
+
+pub use report::{Outcome, REPORT_FILE, Status, Totals, outcomes, write_report};
 
 /// The subfolder of a system folder that BIOS files go in.
 pub const BIOS_FOLDER: &str = "BIOS";
