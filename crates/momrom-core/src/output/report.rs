@@ -22,10 +22,10 @@ pub const FILES_REPORT: &str = "momrom-files.csv";
 /// What happened to one DAT entry (one version of a game).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// Every ROM was copied (or, in a dry run, would be).
+    /// The ROMs that were found were copied (or, in a dry run, would be).
+    /// Any one ROM of a game is the whole game; see
+    /// [`Outcome::missing_variants`].
     Copied,
-    /// The ROMs that were found were copied, but some are missing.
-    Partly { missing: usize, total: usize },
     /// Found, but a filter left it out.
     LeftOut(Exclusion),
     /// Found, but could not be copied.
@@ -48,13 +48,16 @@ pub struct Outcome {
     /// The same files, as indexes into the scan. For a copied entry,
     /// `files[i]` was copied to `dests[i]`.
     pub files: Vec<FileId>,
+    /// For a found entry, its other ROMs that were not found (indexes into
+    /// [`crate::dat::Game::roms`]). These are alternative variants, e.g.
+    /// without an extra chip, so the game is complete without them.
+    pub missing_variants: Vec<usize>,
 }
 
 /// Counts of [`Outcome`]s by status.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Totals {
     pub copied: usize,
-    pub partly: usize,
     pub left_out: usize,
     pub failed: usize,
     pub missing: usize,
@@ -66,7 +69,6 @@ impl Totals {
         for o in outcomes {
             match o.status {
                 Status::Copied => t.copied += 1,
-                Status::Partly { .. } => t.partly += 1,
                 Status::LeftOut(_) => t.left_out += 1,
                 Status::Failed(_) => t.failed += 1,
                 Status::Missing => t.missing += 1,
@@ -126,15 +128,8 @@ pub fn outcomes(
                 Status::LeftOut((*reason).clone())
             } else if let Some(error) = problems.get(&key) {
                 Status::Failed(error.clone())
-            } else if let Some(f) = found.get(&key) {
-                if f.is_complete() {
-                    Status::Copied
-                } else {
-                    Status::Partly {
-                        missing: f.missing.len(),
-                        total: f.missing.len() + f.roms.len(),
-                    }
-                }
+            } else if found.contains_key(&key) {
+                Status::Copied
             } else {
                 Status::Missing
             };
@@ -148,6 +143,9 @@ pub fn outcomes(
                     .iter()
                     .map(|f| scan.files[f.0].source.clone())
                     .collect(),
+                missing_variants: found
+                    .get(&key)
+                    .map_or_else(Vec::new, |f| f.missing_variants.clone()),
             });
         }
     }
@@ -191,11 +189,19 @@ pub fn write_reports(
     for o in outcomes {
         let dat = &dats[o.dat];
         let (status, reason) = match &o.status {
-            Status::Copied => ("copied", String::new()),
-            Status::Partly { missing, total } => (
-                "partly copied",
-                format!("{missing} of {total} files missing"),
-            ),
+            Status::Copied if o.missing_variants.is_empty() => ("copied", String::new()),
+            Status::Copied => {
+                let roms = &dat.game(o.game).roms;
+                let names: Vec<_> = o
+                    .missing_variants
+                    .iter()
+                    .map(|&r| roms[r].name.as_str())
+                    .collect();
+                (
+                    "copied",
+                    format!("variant not found: {}", names.join(" | ")),
+                )
+            }
             Status::LeftOut(e) => ("left out", exclusion_reason(e).to_string()),
             Status::Failed(e) => ("failed", e.clone()),
             Status::Missing => ("missing", String::new()),

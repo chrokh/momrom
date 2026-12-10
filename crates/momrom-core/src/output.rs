@@ -26,9 +26,9 @@ use std::path::{Component, Path, PathBuf};
 
 use sha1::Digest as _;
 
-use crate::dat::{Dat, DumpStatus, Game, GameId, Rom, System};
+use crate::dat::{Dat, Game, GameId, Rom, System};
 use crate::matching::{FileId, FoundGame, MatchReport};
-use crate::scan::{self, ProblemReason, ScanReport, Source};
+use crate::scan::{self, HeaderKind, ProblemReason, ScanReport, Source};
 use crate::select::{Exclusion, Filter};
 
 mod report;
@@ -240,8 +240,9 @@ impl Plan {
 /// BIOS. BIOS entries are never filtered.
 ///
 /// `dats`, `scan` and `matched` must belong together, as passed to
-/// [`crate::matching::match_files`]. Games whose ROMs were only partly found
-/// still get the ROMs that were found.
+/// [`crate::matching::match_files`]. Every found ROM of a game is copied;
+/// the ROMs of a game are alternatives (see
+/// [`FoundGame::missing_variants`]), so any one of them is enough.
 pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter: &Filter) -> Plan {
     let mut plan = Plan::default();
     let mut taken = HashSet::new();
@@ -279,7 +280,7 @@ fn add_game(
             rom: m.rom,
             reason,
         };
-        let Some(dest) = rom_path(dat, game, &game.roms[m.rom]) else {
+        let Some(dest) = rom_path(dat, game, &game.roms[m.rom], m.chosen.header) else {
             plan.skipped.push(skip(SkipReason::UnsafeName));
             continue;
         };
@@ -302,26 +303,41 @@ fn add_game(
     }
 }
 
-/// Where a ROM goes, relative to the output folder:
-/// `<System>/<ROM name>` for a game with one ROM,
-/// `<System>/<Game name>/<ROM name>` for a game with several, and
-/// `<System>/BIOS/...` for BIOS entries. `None` if a name from the DAT is
-/// not a plain file name.
-pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom) -> Option<PathBuf> {
+/// Where a ROM goes, relative to the output folder: `<System>/<ROM name>`,
+/// or `<System>/BIOS/<ROM name>` for BIOS entries. The ROMs of a game are
+/// alternatives, so they go side by side without a game folder.
+///
+/// `header` is the copier header of the file being copied, if it has one.
+/// A file with an iNES header always gets the extension `.nes`, even where
+/// the DAT names the headerless ROM otherwise (e.g. `.unh`), so that
+/// emulators recognize it. The content is never changed.
+///
+/// `None` if a name from the DAT is not a plain file name.
+pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
     let mut path = PathBuf::from(system_folder(dat));
     if game.is_bios {
         path.push(BIOS_FOLDER);
     }
-    let roms = game
-        .roms
-        .iter()
-        .filter(|r| r.status != DumpStatus::NoDump)
-        .count();
-    if roms > 1 {
-        path.push(safe_name(&game.name)?);
-    }
-    path.push(safe_name(&rom.name)?);
+    let name = safe_name(&rom.name)?;
+    let name = match header {
+        Some(HeaderKind::Ines) => with_extension(name, "nes"),
+        _ => name.to_string(),
+    };
+    path.push(name);
     Some(path)
+}
+
+/// `name` with its extension set to `ext`. An extension already equal to
+/// `ext` (case-insensitively) is kept. Only a short alphanumeric ending
+/// counts as an extension, so `A (Rev 1.1)` gets `.nes` added.
+fn with_extension(name: &str, ext: &str) -> String {
+    let is_ext =
+        |e: &str| (1..=4).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric());
+    match name.rsplit_once('.') {
+        Some((_, e)) if e.eq_ignore_ascii_case(ext) => name.to_string(),
+        Some((stem, e)) if !stem.is_empty() && is_ext(e) => format!("{stem}.{ext}"),
+        _ => format!("{name}.{ext}"),
+    }
 }
 
 /// The folder for a system, named as Knulli (and Batocera) name their ROM

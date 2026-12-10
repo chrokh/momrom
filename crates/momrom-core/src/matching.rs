@@ -137,14 +137,12 @@ pub struct FoundGame {
     pub roms: Vec<RomMatch>,
     /// ROMs of the game that were not found (indexes into
     /// [`crate::dat::Game::roms`]). `nodump` ROMs are never missing.
-    pub missing: Vec<usize>,
-}
-
-impl FoundGame {
-    /// Whether every ROM of the game was found.
-    pub fn is_complete(&self) -> bool {
-        self.missing.is_empty()
-    }
+    ///
+    /// In the cartridge DATs momrom supports, the ROMs of one game are
+    /// alternatives, not parts: e.g. No-Intro lists `Bases Loaded (USA)`
+    /// with and without its EXP chip. Any one of them is the whole game, so
+    /// a found game is complete even if some of these are missing.
+    pub missing_variants: Vec<usize>,
 }
 
 /// A file that matches nothing in the DATs.
@@ -259,7 +257,7 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
     };
     for ((dat, game), roms) in by_game {
         let g = dats[dat].game(game);
-        let missing = (0..g.roms.len())
+        let missing_variants = (0..g.roms.len())
             .filter(|&r| g.roms[r].status != DumpStatus::NoDump)
             .filter(|&r| roms.iter().all(|m| m.rom != r))
             .collect();
@@ -267,7 +265,7 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
             dat,
             game,
             roms,
-            missing,
+            missing_variants,
         };
         if g.is_bios {
             report.bios.push(found);

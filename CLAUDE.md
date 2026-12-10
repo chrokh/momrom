@@ -51,6 +51,7 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
   - One file can verify the same ROM in several games or DATs, and is then used for each.
 - **Headers:** SNES copier headers (size % 1024 == 512) and NES iNES headers (`NES\x1A`) are detected, and such files are hashed both with and without the header, so matching can use either. The copy is unchanged.
 - **Mega Drive `.smd`** (interleaved): not supported. Report as unidentified with a hint (issue #2).
+- **Several ROMs in one game are variants, not parts.** In the cartridge DATs we support, a `<game>` with more than one ROM lists alternatives, e.g. `Bases Loaded (USA)` with and without its EXP chip. Any one of them is the whole game, so a game is found as soon as one ROM is; the others are reported as variants not found. Every found variant is copied, side by side, with no game folder. (Disc systems will need parts; decide then.)
 - **BIOS** entries (`isbios`) are their own category. They skip 1G1R selection, and every verified BIOS is copied to its own subfolder.
 - **Duplicates:** pick one source deterministically (an exact file before one with a copier header, then loose before archived, then shortest path, then path order), and list the others.
 - **Unidentified files:** only reported, never copied.
@@ -88,11 +89,11 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 - 🔴 **Red:** no version of the game was found.
 
 ### Output
-- Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. System folders use Knulli's ROM folder names: `nes`, `snes`, `megadrive`, `gb`, `gbc`, `gba`. BIOS files go in their own subfolder.
+- Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. A copy with an iNES header always gets `.nes`, even where the headerless DAT says otherwise (e.g. `.unh`), so emulators recognize it. System folders use Knulli's ROM folder names: `nes`, `snes`, `megadrive`, `gb`, `gbc`, `gba`. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
-- Terminal output is a summary: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. After matching, one line per system with games found (BIOS counted separately), then counts of identified files, extra copies, partly found games and files not recognized; `--verbose` lists those, sorted. Then totals per system (`1g1r`: a color summary). Copy failures are always listed.
+- Terminal output is a summary: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), the files that could not be read are listed below the counts, with the reason. Files that were read fine are never listed one by one. After matching, one line per system with games found (BIOS counted separately), then counts of identified files, extra copies and files not recognized; `--verbose` lists those, sorted. Then totals per system (`1g1r`: a color summary). Copy failures are always listed.
 - **Reports:** a real run writes two CSV files in the root of the output folder (new files, like every copy). `--dry-run` writes neither.
-  - `momrom-games.csv`, from the DAT's side: one row per DAT entry, in DAT order, with what happened to it (`clean`: copied, partly copied, left out and why, failed, missing; `1g1r`: the traffic light). Columns: system, game, status, reason, output, source.
+  - `momrom-games.csv`, from the DAT's side: one row per DAT entry, in DAT order, with what happened to it (`clean`: copied (with any variants not found as the reason), left out and why, failed, missing; `1g1r`: the traffic light). Columns: system, game, status, reason, output, source.
   - `momrom-files.csv`, from the user's side: one row per input file (loose file or archive entry), sorted by path, so every file appears exactly once: copied, failed, left out, extra copy (and which file was used instead), not recognized (with a `.smd` hint where it applies, and whether it was read at all) or could not be read. A file used for several games lists them all. Columns: file, size, crc32, status, system, game, reason, output.
 - The library returns structured data.
 
