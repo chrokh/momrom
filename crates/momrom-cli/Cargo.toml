@@ -1,0 +1,21 @@
+[package]
+name = "momrom-cli"
+description = "Command-line interface for momrom"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "momrom"
+path = "src/main.rs"
+
+[dependencies]
+momrom-core.workspace = true
+clap.workspace = true
+anstream = "1.0.1"
+anstyle = "1.0.15"
+
+[lints]
+workspace = true

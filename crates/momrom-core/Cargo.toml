@@ -1,0 +1,19 @@
+[package]
+name = "momrom-core"
+description = "Engine for building 1G1R ROM collections from the files you actually have"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+quick-xml = "0.42.0"
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+anstream = "1.0.1"
+anstyle = "1.0.15"

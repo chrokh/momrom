@@ -1,0 +1,5 @@
+/target
+# Never commit DATs, ROMs, BIOS files or clone lists.
+*.dat
+*.xml
+!/.github/**/*.xml
