@@ -763,3 +763,55 @@ fn extensions_are_replaced_case_insensitively() {
     assert_eq!(with_extension("A", "nes"), "A.nes");
     assert_eq!(with_extension("A (Rev 1.1)", "nes"), "A (Rev 1.1).nes");
 }
+
+#[test]
+fn smd_files_are_copied_unchanged_as_smd() {
+    let dir = temp_dir("smd");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let plain = rom(16384 * 2, 50);
+    let mut smd = vec![0u8; 512];
+    smd[8] = 0xAA;
+    smd[9] = 0xBB;
+    smd[10] = 6;
+    for block in plain.chunks(16384) {
+        smd.extend(block.iter().skip(1).step_by(2));
+        smd.extend(block.iter().step_by(2));
+    }
+    fs::write(input.join("space.smd"), &smd).unwrap();
+    let md = Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Sega - Mega Drive - Genesis (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+</datafile>"#,
+        game(
+            "1",
+            None,
+            "Space Game (USA)",
+            "",
+            &[rom_xml("Space Game (USA).md", &plain)],
+        ),
+        game(
+            "2",
+            Some("1"),
+            "Space Game (Europe)",
+            "",
+            &[rom_xml("Space Game (Europe).md", &rom(16384, 51))],
+        ),
+    ))
+    .unwrap();
+    let (_, p) = plan(&[md], &input, &Filter::default());
+    let dest = PathBuf::from("megadrive").join("Space Game (USA).smd");
+    assert_eq!(
+        p.copies.iter().map(|c| c.dest.clone()).collect::<Vec<_>>(),
+        std::slice::from_ref(&dest)
+    );
+    let out = dir.join("out");
+    write(&p, &input, &out, |_| {}).unwrap();
+    assert_eq!(fs::read(out.join(dest)).unwrap(), smd);
+}

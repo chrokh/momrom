@@ -77,12 +77,9 @@ impl Index {
     }
 
     /// Whether a file with this size (and stored CRC32, if known) could
-    /// match a ROM, with or without a copier header, or deserves a `.smd`
-    /// hint. Meant for [`crate::scan::ScanOptions::candidate`].
+    /// match a ROM, with or without a copier header (`.smd` included).
+    /// Meant for [`crate::scan::ScanOptions::candidate`].
     pub fn could_match(&self, size: u64, crc32: Option<u32>) -> bool {
-        if scan::might_be_smd(size) {
-            return true;
-        }
         match crc32 {
             // The stored CRC32 covers the whole file, header included, so
             // a headered file can only be ruled out by its size.
@@ -157,9 +154,6 @@ pub struct Unknown {
     /// Whether the file was read and hashed. Files whose size (and stored
     /// CRC32) cannot match anything in the DATs are not read.
     pub read: bool,
-    /// The file looks like an interleaved Mega Drive `.smd`, which momrom
-    /// does not support yet (issue #2).
-    pub looks_like_smd: bool,
 }
 
 /// The result of [`match_files`].
@@ -207,7 +201,7 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
         let id = FileId(i);
         let mut hits: Vec<(RomRef, Option<HeaderKind>)> =
             index.lookup(&file.hashes).map(|r| (r, None)).collect();
-        if let Some(h) = &file.headerless {
+        for h in &file.headerless {
             hits.extend(index.lookup(&h.hashes).map(|r| (r, Some(h.header))));
         }
         if hits.is_empty() {
@@ -216,7 +210,6 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
                 size: file.hashes.size,
                 crc32: Some(file.hashes.crc32),
                 read: true,
-                looks_like_smd: file.looks_like_smd,
             });
         }
         for (rom, header) in hits {
@@ -232,7 +225,6 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
             size: f.size,
             crc32: f.crc32,
             read: false,
-            looks_like_smd: false,
         });
     }
 

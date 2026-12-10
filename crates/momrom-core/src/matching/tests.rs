@@ -91,8 +91,7 @@ fn loose(path: &str, data: &[u8]) -> ScannedFile {
             path: PathBuf::from(path),
         },
         hashes: hashes(data),
-        headerless: None,
-        looks_like_smd: false,
+        headerless: Vec::new(),
     }
 }
 
@@ -117,6 +116,7 @@ fn run(dats: &[Dat], files: Vec<ScannedFile>) -> MatchReport {
 
 const SNES: &str = "Nintendo - Super Nintendo Entertainment System";
 const NES: &str = "Nintendo - Nintendo Entertainment System";
+const MEGA_DRIVE: &str = "Sega - Mega Drive - Genesis";
 
 #[test]
 fn verifies_by_sha1_and_reports_unknown_files() {
@@ -209,10 +209,10 @@ fn matches_files_with_a_copier_header() {
         )],
     );
     let mut f = loose("in/a.smc", &headered);
-    f.headerless = Some(Headerless {
+    f.headerless = vec![Headerless {
         header: HeaderKind::SnesCopier,
         hashes: hashes(&data),
-    });
+    }];
     let r = run(&[d], vec![f]);
     assert_eq!(r.games.len(), 1);
     assert_eq!(
@@ -236,10 +236,10 @@ fn a_header_lookalike_still_matches_on_the_whole_file() {
         )],
     );
     let mut f = loose("in/a.sfc", &data);
-    f.headerless = Some(Headerless {
+    f.headerless = vec![Headerless {
         header: HeaderKind::SnesCopier,
         hashes: hashes(&data[512..]),
-    });
+    }];
     let r = run(&[d], vec![f]);
     assert_eq!(r.games[0].roms[0].chosen.header, None);
 }
@@ -290,10 +290,10 @@ fn prefers_exact_file_over_headered_duplicate() {
         )],
     );
     let mut h = loose("in/a.nes", &headered);
-    h.headerless = Some(Headerless {
+    h.headerless = vec![Headerless {
         header: HeaderKind::Ines,
         hashes: hashes(&data),
-    });
+    }];
     let r = run(&[d], vec![h, loose("in/long/folder/name/b.nes", &data)]);
     let m = &r.games[0].roms[0];
     assert_eq!(m.chosen.file, FileId(1));
@@ -406,7 +406,38 @@ fn one_file_can_verify_the_same_rom_in_several_dats() {
 }
 
 #[test]
-fn smd_hint_and_unread_files_are_unknown() {
+fn smd_files_match_on_their_de_interleaved_hashes() {
+    let data = rom(16384 * 2, 2);
+    let d = dat(
+        MEGA_DRIVE,
+        &[game_xml(
+            "1",
+            None,
+            "Game (USA)",
+            "",
+            &[rom_xml("Game (USA).md", &data, true)],
+        )],
+    );
+    // What the scanner reports for an .smd holding `data`; the whole-file
+    // hashes do not matter here.
+    let mut smd = loose("in/a.smd", &rom(16384 * 2 + 512, 3));
+    smd.headerless = vec![
+        Headerless {
+            header: HeaderKind::SnesCopier,
+            hashes: hashes(&rom(16384 * 2, 4)),
+        },
+        Headerless {
+            header: HeaderKind::Smd,
+            hashes: hashes(&data),
+        },
+    ];
+    let r = run(&[d], vec![smd]);
+    assert!(r.unknown.is_empty());
+    assert_eq!(r.games[0].roms[0].chosen.header, Some(HeaderKind::Smd));
+}
+
+#[test]
+fn unread_files_are_unknown() {
     let d = dat(
         SNES,
         &[game_xml(
@@ -417,10 +448,8 @@ fn smd_hint_and_unread_files_are_unknown() {
             &[rom_xml("a.sfc", &rom(1024, 1), true)],
         )],
     );
-    let mut smd = loose("in/a.smd", &rom(16384 + 512, 2));
-    smd.looks_like_smd = true;
     let report = ScanReport {
-        files: vec![smd],
+        files: vec![loose("in/b.sfc", &rom(1024, 2))],
         unread: vec![UnreadFile {
             source: Source::Loose {
                 path: PathBuf::from("in/movie.mkv"),
@@ -436,12 +465,12 @@ fn smd_hint_and_unread_files_are_unknown() {
         &report,
     );
     assert_eq!(r.unknown.len(), 2);
-    assert!(r.unknown[0].looks_like_smd);
-    assert!(!r.unknown[1].looks_like_smd);
+    assert!(r.unknown[0].read);
+    assert!(!r.unknown[1].read);
 }
 
 #[test]
-fn candidate_test_allows_matches_headers_and_smd() {
+fn candidate_test_allows_matches_and_headers() {
     let data = rom(4096, 15);
     let h = hashes(&data);
     let d = [dat(
@@ -462,7 +491,8 @@ fn candidate_test_allows_matches_headers_and_smd() {
     // With a copier header the stored CRC32 is of the whole file.
     assert!(index.could_match(4096 + 512, Some(12345)));
     assert!(index.could_match(4096 + 16, Some(12345)));
-    assert!(index.could_match(16384 + 512, Some(1)));
+    // An .smd header is 512 bytes, so sizes are judged like the SNES rule.
+    assert!(!index.could_match(16384 + 512, Some(1)));
 }
 
 // --- Together with the scanner ---------------------------------------------

@@ -308,9 +308,10 @@ fn add_game(
 /// alternatives, so they go side by side without a game folder.
 ///
 /// `header` is the copier header of the file being copied, if it has one.
-/// A file with an iNES header always gets the extension `.nes`, even where
-/// the DAT names the headerless ROM otherwise (e.g. `.unh`), so that
-/// emulators recognize it. The content is never changed.
+/// The content is never changed, so the extension follows the file's real
+/// format: a file with an iNES header always gets `.nes`, even where the
+/// DAT names the headerless ROM otherwise (e.g. `.unh`), and an interleaved
+/// Mega Drive file gets `.smd`, so emulators read it correctly.
 ///
 /// `None` if a name from the DAT is not a plain file name.
 pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
@@ -321,6 +322,7 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
     let name = safe_name(&rom.name)?;
     let name = match header {
         Some(HeaderKind::Ines) => with_extension(name, "nes"),
+        Some(HeaderKind::Smd) => with_extension(name, "smd"),
         _ => name.to_string(),
     };
     path.push(name);
