@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, ExcludableType, Loaded};
-use momrom_core::scan::{self, ScanError, ScanEvent, ScanReport};
+use momrom_core::scan::{self, ScanError, ScanEvent, ScanReport, Source};
 use momrom_core::select::{self, Criterion};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
@@ -63,6 +63,10 @@ struct CommonArgs {
     #[arg(long)]
     dry_run: bool,
 
+    /// List every file as it is read, and every file that could not be read.
+    #[arg(long, short)]
+    verbose: bool,
+
     /// Folder with your messy ROM and BIOS files. Never modified.
     input: PathBuf,
 
@@ -103,7 +107,7 @@ fn main() -> ExitCode {
     }
 
     println!();
-    if let Err(e) = scan_input(&args.input) {
+    if let Err(e) = scan_input(&args.input, args.verbose) {
         eprintln!("{} {e}", paint(ERROR, "✗ error:"));
         return ExitCode::FAILURE;
     }
@@ -117,9 +121,9 @@ fn main() -> ExitCode {
 }
 
 /// Scan the input. A terminal gets one progress line that is redrawn in
-/// place; files that cannot be read are listed as they are found. Then a
-/// short summary.
-fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
+/// place. With `verbose`, every file and every problem is listed as it is
+/// found. Then a short summary with counts.
+fn scan_input(input: &Path, verbose: bool) -> Result<ScanReport, ScanError> {
     println!(
         "{}  {}",
         paint(BOLD, "🔍 Scanning"),
@@ -135,7 +139,17 @@ fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
     };
     let mut progress = ui::ProgressLine::new();
     let report = scan::scan(input, |event| match event {
-        ScanEvent::Problem(p) => {
+        ScanEvent::File(f) if verbose => {
+            let name = match &f.source {
+                Source::Loose { path } => shown(path),
+                Source::Archived { archive, entry, .. } => {
+                    format!("{} › {entry}", shown(archive))
+                }
+            };
+            progress.clear();
+            println!("  {} {name}", paint(DIM, "·"));
+        }
+        ScanEvent::Problem(p) if verbose => {
             let mut name = shown(&p.path);
             if let Some(entry) = &p.entry {
                 name = format!("{name} › {entry}");
@@ -154,7 +168,7 @@ fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
                 shown(p.path)
             ));
         }
-        ScanEvent::Started { .. } | ScanEvent::File(_) => {}
+        ScanEvent::Started { .. } | ScanEvent::File(_) | ScanEvent::Problem(_) => {}
     })?;
     progress.clear();
 
@@ -167,13 +181,18 @@ fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
-    if !report.problems.is_empty() {
+    if verbose {
         println!();
     }
     println!("  {} {summary} read", paint(OK, "✓"));
     if !report.problems.is_empty() {
+        let hint = if verbose {
+            String::new()
+        } else {
+            format!("  {}", paint(DIM, "(use --verbose to see which)"))
+        };
         println!(
-            "  {} {} could not be read",
+            "  {} {} could not be read{hint}",
             paint(WARN, "⚠"),
             ui::plural(report.problems.len(), "file", "files")
         );

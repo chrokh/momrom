@@ -56,8 +56,8 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
 
 ### Commands
 ```
-momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--include beta,demo] [--priority region] [--dry-run] <in> <out>
-momrom clean --dat <file|dir> [--regions ...]              [--include ...]       [--dry-run] <in> <out>
+momrom 1g1r  --dat <file|dir> [--regions USA,World,Europe] [--include beta,demo] [--priority region] [--dry-run] [--verbose] <in> <out>
+momrom clean --dat <file|dir> [--regions ...]              [--include ...]       [--dry-run] [--verbose] <in> <out>
 ```
 - Flags only, with no config file.
 - Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip and Unofficial. `--include` turns them back on. Name-tag variants map onto these: `Auto Demo` and `Tech Demo` are Demo, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.
@@ -88,7 +88,7 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 ### Output
 - Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
-- Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), and files that could not be read are listed. Files that were read fine are not listed one by one. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
+- Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), then how many files were read and how many could not be read. With `--verbose` (`-v`, both commands), every file that was read and every file that could not be read is listed as it is found, before the counts. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
 
 ## Workspace
 

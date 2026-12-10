@@ -89,9 +89,9 @@ const DAT: &str = r#"<?xml version="1.0"?>
 </datafile>
 "#;
 
-#[test]
-fn scanning_reports_problems_and_never_changes_input() {
-    let dir = std::env::temp_dir().join(format!("momrom-cli-scan-{}", std::process::id()));
+/// Run `momrom clean` on a small synthetic input and return stdout.
+fn clean_scan(name: &str, extra: &[&str]) -> (String, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("momrom-cli-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let input = dir.join("in");
     std::fs::create_dir_all(input.join("sub")).unwrap();
@@ -101,6 +101,7 @@ fn scanning_reports_problems_and_never_changes_input() {
 
     let out = momrom()
         .arg("clean")
+        .args(extra)
         .arg("--dat")
         .arg(dir.join("snes.dat"))
         .arg(&input)
@@ -108,15 +109,28 @@ fn scanning_reports_problems_and_never_changes_input() {
         .env("NO_COLOR", "1")
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    // Without a terminal there is no progress line, and files that were read
-    // fine are not listed one by one.
+    (String::from_utf8_lossy(&out.stdout).into_owned(), input)
+}
+
+#[test]
+fn scanning_only_prints_counts_and_never_changes_input() {
+    let (text, input) = clean_scan("scan", &[]);
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
-    assert!(text.contains("broken.zip"), "{text}");
+    assert!(!text.contains("broken.zip"), "{text}");
     assert!(text.contains("1 file read"), "{text}");
     assert!(text.contains("1 file could not be read"), "{text}");
+    assert!(text.contains("--verbose"), "{text}");
     assert_eq!(
         std::fs::read(input.join("sub").join("Space Game (USA).sfc")).unwrap(),
         b"abcd"
     );
+}
+
+#[test]
+fn verbose_scanning_lists_each_file() {
+    let (text, _) = clean_scan("scan-verbose", &["--verbose"]);
+    assert!(text.contains("Space Game (USA).sfc"), "{text}");
+    assert!(text.contains("broken.zip"), "{text}");
+    assert!(text.contains("1 file read"), "{text}");
+    assert!(text.contains("1 file could not be read"), "{text}");
 }
