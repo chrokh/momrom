@@ -19,25 +19,25 @@ use crate::select::{Criterion, Exclusion, GroupChoice};
 // never part of a reason, and the system's own error text goes in a
 // separate `detail` column.
 
-/// 1g1r, not chosen: ranked the same as the chosen version, so the DAT
+/// 1g1r, lost to better version: ranked the same as the chosen version, so the DAT
 /// order (parent first) decided.
 pub const TIE: &str = "same rank (DAT order decided)";
-/// 1g1r, not chosen: another ROM of the chosen version (the ROMs of a game
-/// are variants, e.g. with and without a chip) was copied.
-pub const OTHER_VARIANT: &str = "other ROM of chosen version";
+/// 1g1r, other ROM copied: the ROMs of a game are variants (e.g. with and
+/// without a chip), and the first one in the DAT was copied.
+pub const FIRST_ROM_PREFERRED: &str = "first ROM in DAT preferred";
 /// An extra copy of a ROM; another file was copied.
 pub const OTHER_FILE_USED: &str = "other file used";
 /// Not recognized: the file is not in any DAT. (Whether it was read at
 /// all shows in the CRC32 column.)
 pub const NOT_IN_DATS: &str = "not in DATs";
 
-/// 1g1r, not chosen: why this version lost to the chosen one, by the
+/// 1g1r, lost to better version: why this version lost to the chosen one, by the
 /// criterion that decided.
 pub fn lost_on(c: Criterion) -> &'static str {
     match c {
         Criterion::Original => "re-release",
-        Criterion::Region => "region ranked lower",
-        Criterion::Languages => "languages ranked lower",
+        Criterion::Region => "worse region",
+        Criterion::Languages => "worse languages",
         Criterion::Revision => "older revision",
         Criterion::GoodDump => "bad dump",
         Criterion::NoAlt => "alt dump",
@@ -224,7 +224,8 @@ pub fn outcomes(
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
 ///   and game, sorted by path. Columns: file, size, crc32, status, system,
 ///   game, reason, detail, output. The status is `copied`, `failed`,
-///   `left out`, `not chosen`, `extra copy`, `not recognized` or
+///   `filtered out`, `lost to better version`, `other ROM copied`,
+///   `extra copy`, `not recognized` or
 ///   `could not be read`.
 ///
 /// Every cell holds one value.
@@ -290,7 +291,7 @@ pub fn write_reports(
                 (Some(Status::Failed(_)), _) => "copy failed",
                 (_, TrafficLight::Green) => "best match copied",
                 (_, TrafficLight::Yellow) => "alternative match copied",
-                (_, TrafficLight::Orange) => "only excluded found",
+                (_, TrafficLight::Orange) => "only filtered out found",
                 (_, TrafficLight::Red) => "not found",
             };
             let game = &dat.game(c.chosen.unwrap_or(c.parent)).name;
@@ -311,8 +312,8 @@ pub fn write_reports(
             let dat = &dats[o.dat];
             let status = match &o.status {
                 Status::Copied => "copied",
-                Status::LeftOut(_) => "left out",
-                Status::NotChosen(_) => "not chosen",
+                Status::LeftOut(_) => "filtered out",
+                Status::NotChosen(_) => "lost to better version",
                 Status::Failed(_) => "failed",
                 Status::Missing => "missing",
             };
@@ -383,8 +384,8 @@ pub fn write_reports(
 fn exclusion_reason(e: &Exclusion) -> &'static str {
     match e {
         Exclusion::Type(t) => t.flag_name(),
-        Exclusion::Region => "region",
-        Exclusion::Language => "language",
+        Exclusion::Region => "region not wanted",
+        Exclusion::Language => "language not wanted",
     }
 }
 
@@ -465,17 +466,29 @@ fn file_rows(
         for r in &g.roms {
             let file = r.chosen.file;
             match outcome.map(|o| &o.status) {
-                Some(Status::LeftOut(e)) => {
-                    push(file, g.dat, g.game, "left out", exclusion_reason(e), None)
-                }
+                Some(Status::LeftOut(e)) => push(
+                    file,
+                    g.dat,
+                    g.game,
+                    "filtered out",
+                    exclusion_reason(e),
+                    None,
+                ),
                 Some(Status::NotChosen(_)) => {
                     let reason = lost.get(&(g.dat, g.game)).copied().unwrap_or(TIE);
-                    push(file, g.dat, g.game, "not chosen", reason, None)
+                    push(file, g.dat, g.game, "lost to better version", reason, None)
                 }
                 Some(Status::Failed(f)) => push(file, g.dat, g.game, "failed", f.kind, None),
                 _ => match dests.get(&file) {
                     Some(dest) => push(file, g.dat, g.game, "copied", "", Some(dest)),
-                    None => push(file, g.dat, g.game, "not chosen", OTHER_VARIANT, None),
+                    None => push(
+                        file,
+                        g.dat,
+                        g.game,
+                        "other ROM copied",
+                        FIRST_ROM_PREFERRED,
+                        None,
+                    ),
                 },
             }
         }

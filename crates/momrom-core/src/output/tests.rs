@@ -616,7 +616,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         )
     );
     assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
-    assert_eq!(lines[3], "snes,Game (USA) (Beta),left out,,,beta.sfc");
+    assert_eq!(lines[3], "snes,Game (USA) (Beta),filtered out,,,beta.sfc");
     assert!(
         lines[4].starts_with("snes,Two Parts (USA),copied,yes,"),
         "{}",
@@ -634,7 +634,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         [
             "file,size,crc32,status,reason,system,game,output".to_string(),
             format!(
-                "beta.sfc,4096,{},left out,beta,snes,Game (USA) (Beta),",
+                "beta.sfc,4096,{},filtered out,beta,snes,Game (USA) (Beta),",
                 crc(&beta)
             ),
             format!(
@@ -935,11 +935,11 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
     assert!(
         files.contains("game.sfc,4096,")
-            && files.contains(",not chosen,older revision,snes,Game (USA),")
+            && files.contains(",lost to better version,older revision,snes,Game (USA),")
             && files.contains("game chip.sfc,4096,")
-            && files.contains(",not chosen,other ROM of chosen version,snes,Game (USA) (Rev 1),")
+            && files.contains(",other ROM copied,first ROM in DAT preferred,snes,Game (USA) (Rev 1),")
             && files.contains(
-                ",not chosen,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
+                ",lost to better version,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
             ),
         "{files}"
     );
