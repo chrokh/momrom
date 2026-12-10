@@ -15,9 +15,9 @@
 //! 2. [`plan_clean`]: what would be copied where, and which versions were
 //!    filtered out. Nothing is written; a dry run stops here.
 //! 3. [`write`]: perform the plan. It checks the folders again first.
-//! 4. [`outcomes`] and [`write_reports`]: what happened to every DAT entry,
-//!    and which input files were not recognized, written as two CSV files
-//!    in the root of the output folder.
+//! 4. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
+//!    and to every input file, written as two CSV files in the root of the
+//!    output folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, OpenOptions};
@@ -25,15 +25,13 @@ use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use crate::dat::{Dat, DumpStatus, Game, GameId, Rom, System};
-use crate::matching::{FoundGame, MatchReport};
+use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{self, ProblemReason, ScanReport, Source};
 use crate::select::{Exclusion, Filter};
 
 mod report;
 
-pub use report::{
-    Outcome, RECOGNIZED_REPORT, Status, Totals, UNRECOGNIZED_REPORT, outcomes, write_reports,
-};
+pub use report::{FILES_REPORT, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports};
 
 /// The subfolder of a system folder that BIOS files go in.
 pub const BIOS_FOLDER: &str = "BIOS";
@@ -170,6 +168,8 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
 /// One file to copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedCopy {
+    /// The scanned file it is copied from.
+    pub file: FileId,
     /// Where the file is read from.
     pub source: Source,
     /// Size and CRC32 of the source when it was scanned. The copy is checked
@@ -285,6 +285,7 @@ fn add_game(
         }
         let file = &scan.files[m.chosen.file.0];
         plan.copies.push(PlannedCopy {
+            file: m.chosen.file,
             source: file.source.clone(),
             size: file.hashes.size,
             crc32: file.hashes.crc32,

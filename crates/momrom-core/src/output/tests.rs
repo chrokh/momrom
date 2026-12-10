@@ -604,12 +604,11 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         }
     );
 
-    let [recognized, unrecognized] =
-        write_reports(&out, &input, &d, &scan, &matched, &all).unwrap();
-    assert_eq!(recognized, out.join(RECOGNIZED_REPORT));
-    assert_eq!(unrecognized, out.join(UNRECOGNIZED_REPORT));
+    let [games, files] = write_reports(&out, &input, &d, &scan, &matched, &all).unwrap();
+    assert_eq!(games, out.join(GAMES_REPORT));
+    assert_eq!(files, out.join(FILES_REPORT));
 
-    let csv = fs::read_to_string(&recognized).unwrap();
+    let csv = fs::read_to_string(&games).unwrap();
     let lines: Vec<_> = csv.lines().collect();
     assert_eq!(lines[0], "system,game,status,reason,output,source");
     assert_eq!(
@@ -626,16 +625,41 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         "{}",
         lines[4]
     );
-    assert!(lines.contains(
-        &r#"snes,"Game (Japan, USA)",extra copy,another file was used,,copy of usa.sfc"#
-    ));
-    assert!(!csv.contains("notes.txt"));
+    // One row per DAT entry, nothing else.
+    assert_eq!(lines.len(), 1 + 6);
 
-    // This scan reads every file (no fast path), so notes.txt has a CRC32.
-    let csv = fs::read_to_string(&unrecognized).unwrap();
+    // One row per input file, sorted by path.
+    let csv = fs::read_to_string(&files).unwrap();
+    let lines: Vec<_> = csv.lines().collect();
+    let crc = |data: &[u8]| format!("{:08x}", crc32fast::hash(data));
     assert_eq!(
-        csv,
-        "file,size,crc32,reason\nnotes.txt,5,3610a686,matches nothing in the DATs\n"
+        lines,
+        [
+            "file,size,crc32,status,system,game,reason,output".to_string(),
+            format!(
+                "beta.sfc,4096,{},left out,snes,Game (USA) (Beta),beta,",
+                crc(&beta)
+            ),
+            format!(
+                r#"copy of usa.sfc,4096,{},extra copy,snes,"Game (Japan, USA)",usa.sfc was used,"#,
+                crc(&usa)
+            ),
+            // This scan reads every file (no fast path), so it has a CRC32.
+            format!(
+                "notes.txt,5,{},not recognized,,,matches nothing in the DATs,",
+                crc(b"hello")
+            ),
+            format!(
+                "part1.bin,2048,{},copied,snes,Two Parts (USA),,{}",
+                crc(&part1),
+                csv_path(&["snes", "Two Parts (USA)", "Two Parts (USA) (Part 1).bin"])
+            ),
+            format!(
+                r#"usa.sfc,4096,{},copied,snes,"Game (Japan, USA)",,{}"#,
+                crc(&usa),
+                csv_path(&["snes", "Game (Japan, USA).sfc"])
+            ),
+        ]
     );
 
     // The reports are new files too: they never replace anything.
