@@ -9,8 +9,9 @@ use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
+use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
 use momrom_core::scan::{self, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source};
-use momrom_core::select::{self, Criterion};
+use momrom_core::select::{self, Criterion, Filter};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
@@ -64,7 +65,8 @@ struct CommonArgs {
     #[arg(long)]
     dry_run: bool,
 
-    /// List the files that could not be read, and why.
+    /// List the files behind each count, e.g. which could not be read and
+    /// why.
     #[arg(long, short)]
     verbose: bool,
 
@@ -91,6 +93,13 @@ fn main() -> ExitCode {
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
 
+    // Before anything else, also with --dry-run, so the user learns early
+    // that a real run would stop.
+    if let Err(e) = output::check_folders(&args.input, &args.output) {
+        eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+        return ExitCode::FAILURE;
+    }
+
     let loaded = match dat::load(&args.dat) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -100,12 +109,16 @@ fn main() -> ExitCode {
     };
     print_dats(&args.dat, &loaded);
 
-    if let Some(regions) = &args.regions
-        && let Err(e) = dat::resolve_regions(regions, &loaded.dats)
-    {
-        eprintln!("{} {e}", paint(ERROR, "✗ error:"));
-        return ExitCode::FAILURE;
-    }
+    let regions = match &args.regions {
+        None => None,
+        Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                return ExitCode::FAILURE;
+            }
+        },
+    };
 
     let index = Index::new(&loaded.dats);
     println!();
@@ -121,9 +134,153 @@ fn main() -> ExitCode {
     println!();
     print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
 
+    if name == "1g1r" {
+        println!();
+        println!(
+            "{} 1G1R selection is not implemented yet. Use `momrom clean` to copy every verified file.",
+            paint(INFO, "ℹ")
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let filter = Filter {
+        regions,
+        include: args.include.clone(),
+    };
+    let plan = output::plan_clean(&loaded.dats, &report, &matched, &filter);
     println!();
-    println!("{} Copying files is not implemented yet.", paint(INFO, "ℹ"));
-    ExitCode::FAILURE
+    copy_files(args, &loaded.dats, &report, &matched, &plan)
+}
+
+/// Copy (or, with --dry-run, only plan), then print totals per system.
+/// What happened to each DAT entry, and which files were not recognized, go
+/// to the two reports in the output folder; a dry run writes nothing, so it
+/// only prints the totals.
+fn copy_files(
+    args: &CommonArgs,
+    dats: &[Dat],
+    scan: &ScanReport,
+    matched: &MatchReport,
+    plan: &Plan,
+) -> ExitCode {
+    let title = if args.dry_run {
+        "📦 Dry run (nothing is written)"
+    } else {
+        "📦 Copying"
+    };
+    println!(
+        "{}  {}",
+        paint(BOLD, title),
+        paint(DIM, args.output.display())
+    );
+
+    let written = if args.dry_run {
+        None
+    } else {
+        let mut progress = ui::ProgressLine::new();
+        let result = output::write(plan, &args.input, &args.output, |event| {
+            let WriteEvent::Progress { copy, done, total } = event;
+            progress.show(&format!(
+                "  {} / {} files · {}",
+                ui::count(done),
+                ui::count(total),
+                copy.dest.display()
+            ));
+        });
+        progress.clear();
+        match result {
+            Ok(report) => Some(report),
+            Err(e) => {
+                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+    let outcomes = output::outcomes(dats, scan, matched, plan, written.as_ref());
+
+    let copied = if args.dry_run { "to copy" } else { "copied" };
+    let width = dats
+        .iter()
+        .map(|d| output::system_folder(d).len())
+        .max()
+        .unwrap_or(0);
+    for (i, d) in dats.iter().enumerate() {
+        let t = Totals::of(outcomes.iter().filter(|o| o.dat == i));
+        let mut parts = vec![format!("{} {copied}", ui::count(t.copied))];
+        if t.partly > 0 {
+            parts.push(paint(WARN, format!("{} partly", ui::count(t.partly))));
+        }
+        if t.left_out > 0 {
+            parts.push(format!("{} left out", ui::count(t.left_out)));
+        }
+        if t.failed > 0 {
+            parts.push(paint(ERROR, format!("{} failed", ui::count(t.failed))));
+        }
+        parts.push(format!("{} missing", ui::count(t.missing)));
+        println!(
+            "  {}  {}",
+            paint(BOLD, format!("{:<width$}", output::system_folder(d))),
+            parts.join(" · ")
+        );
+    }
+
+    let (files, bytes) = match &written {
+        Some(r) => (r.copied, r.bytes),
+        None => (plan.copies.len(), plan.bytes()),
+    };
+    let verb = if args.dry_run {
+        "would be copied"
+    } else {
+        "copied"
+    };
+    println!(
+        "  {} {} {verb} ({})",
+        paint(OK, "✓"),
+        ui::plural(files, "file", "files"),
+        ui::bytes(bytes)
+    );
+
+    // Problems are always shown, not only in the report.
+    let failed: Vec<_> = outcomes
+        .iter()
+        .filter_map(|o| match &o.status {
+            Status::Failed(e) => Some((dats[o.dat].game(o.game).name.as_str(), e)),
+            _ => None,
+        })
+        .collect();
+    if !failed.is_empty() {
+        println!(
+            "  {} {} could not be copied:",
+            paint(ERROR, "✗"),
+            ui::plural(failed.len(), "game", "games")
+        );
+        for (game, error) in &failed {
+            println!("    {game}  {}", paint(DIM, error));
+        }
+    }
+
+    if written.is_none() {
+        return ExitCode::SUCCESS;
+    };
+    match output::write_reports(&args.output, &args.input, dats, scan, matched, &outcomes) {
+        Ok(paths) => {
+            for path in paths {
+                println!("  📄 {}", path.display());
+            }
+        }
+        Err(e) => {
+            eprintln!(
+                "{} could not write the reports: {e}",
+                paint(ERROR, "✗ error:")
+            );
+            return ExitCode::FAILURE;
+        }
+    }
+    if failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// A path relative to the input folder, for display.

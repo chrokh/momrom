@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::Command;
 
 fn momrom() -> Command {
@@ -31,8 +32,12 @@ fn unknown_include_type_is_rejected() {
 
 #[test]
 fn missing_dat_gives_readable_error() {
+    let dir = temp_dir("missing-dat");
+    std::fs::create_dir_all(dir.join("in")).unwrap();
     let out = momrom()
-        .args(["clean", "--dat", "does-not-exist.xml", "in", "out"])
+        .args(["clean", "--dat", "does-not-exist.xml"])
+        .arg(dir.join("in"))
+        .arg(dir.join("out"))
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -95,14 +100,34 @@ fn matching_dat() -> String {
     DAT.replace(r#"size="4" crc="00000000""#, r#"size="4" crc="ed82cd11""#)
 }
 
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("momrom-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 /// Run `momrom clean` on a small synthetic input and return stdout.
-fn clean_scan(name: &str, extra: &[&str]) -> (String, std::path::PathBuf) {
+fn clean_scan(name: &str, extra: &[&str]) -> (String, PathBuf) {
     clean_scan_with(name, DAT, extra)
 }
 
-fn clean_scan_with(name: &str, dat: &str, extra: &[&str]) -> (String, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("momrom-cli-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn clean_scan_with(name: &str, dat: &str, extra: &[&str]) -> (String, PathBuf) {
+    let run = clean_run(name, dat, extra);
+    (run.stdout, run.dir.join("in"))
+}
+
+struct Run {
+    stdout: String,
+    stderr: String,
+    success: bool,
+    dir: PathBuf,
+}
+
+/// Run `momrom clean` on `<dir>/in` (one matching-or-not file and a broken
+/// zip) into `<dir>/out`.
+fn clean_run(name: &str, dat: &str, extra: &[&str]) -> Run {
+    let dir = temp_dir(name);
     let input = dir.join("in");
     std::fs::create_dir_all(input.join("sub")).unwrap();
     std::fs::write(dir.join("snes.dat"), dat).unwrap();
@@ -119,7 +144,12 @@ fn clean_scan_with(name: &str, dat: &str, extra: &[&str]) -> (String, std::path:
         .env("NO_COLOR", "1")
         .output()
         .unwrap();
-    (String::from_utf8_lossy(&out.stdout).into_owned(), input)
+    Run {
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        success: out.status.success(),
+        dir,
+    }
 }
 
 #[test]
@@ -174,4 +204,135 @@ fn unknown_files_are_listed_only_with_verbose() {
     let (text, _) = clean_scan("unknown-verbose", &["-v"]);
     assert!(text.contains("1 file not recognized"), "{text}");
     assert!(text.contains("Space Game (USA).sfc"), "{text}");
+}
+
+const SNES: &str = "snes";
+
+#[test]
+fn clean_copies_verified_files_with_dat_names() {
+    let run = clean_run("copy", &matching_dat(), &[]);
+    assert!(run.success, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
+    // The terminal gets totals; every DAT entry goes to the report.
+    assert!(
+        run.stdout.contains("snes  1 copied · 1 missing"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        !run.stdout.contains("Space Game (Europe)"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("momrom-games.csv"), "{}", run.stdout);
+    assert!(run.stdout.contains("momrom-files.csv"), "{}", run.stdout);
+    let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
+    assert!(
+        files.contains("broken.zip,,,could not be read,,,damaged or unsupported zip archive"),
+        "{files}"
+    );
+    let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
+    let lines: Vec<_> = report.lines().collect();
+    assert_eq!(lines[0], "system,game,status,reason,output,source");
+    assert!(
+        lines[1].starts_with("snes,Space Game (USA),copied,,"),
+        "{report}"
+    );
+    assert_eq!(lines[2], "snes,Space Game (Europe),missing,,,");
+    let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
+    assert_eq!(std::fs::read(copy).unwrap(), b"abcd");
+    // The input is untouched.
+    assert_eq!(
+        std::fs::read(run.dir.join("in/sub/Space Game (USA).sfc")).unwrap(),
+        b"abcd"
+    );
+}
+
+#[test]
+fn dry_run_writes_nothing() {
+    let run = clean_run("dry", &matching_dat(), &["--dry-run"]);
+    assert!(run.success, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("1 file would be copied"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("snes  1 to copy · 1 missing"),
+        "{}",
+        run.stdout
+    );
+    // No report either.
+    assert!(!run.stdout.contains("momrom-games.csv"), "{}", run.stdout);
+    assert!(!run.dir.join("out").exists());
+}
+
+#[test]
+fn filters_leave_out_versions() {
+    let dat = matching_dat().replace("Space Game (USA)", "Space Game (USA) (Beta)");
+    let run = clean_run("filter", &dat, &[]);
+    assert!(run.success, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("snes  0 copied · 1 left out · 1 missing"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("0 files copied"), "{}", run.stdout);
+
+    let run = clean_run("filter-include", &dat, &["--include", "beta"]);
+    assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
+
+    let run = clean_run("filter-region", &matching_dat(), &["--regions", "europe"]);
+    assert!(
+        run.stdout
+            .contains("snes  0 copied · 1 left out · 1 missing"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("0 files copied"), "{}", run.stdout);
+
+    let run = clean_run("filter-bad-region", &matching_dat(), &["--regions", "Mars"]);
+    assert!(!run.success);
+    assert!(
+        run.stderr.contains("unknown region `Mars`"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn output_folder_is_checked_before_anything_else() {
+    let dir = temp_dir("not-empty");
+    let input = dir.join("in");
+    let output = dir.join("out");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(&output).unwrap();
+    std::fs::write(output.join("keep.txt"), b"mine").unwrap();
+    for extra in [&[][..], &["--dry-run"][..]] {
+        // The DAT does not exist: the folder check comes first.
+        let out = momrom()
+            .arg("clean")
+            .args(extra)
+            .args(["--dat", "does-not-exist.xml"])
+            .arg(&input)
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("never overwrites or deletes files"), "{err}");
+        assert!(!err.contains("does-not-exist.xml"), "{err}");
+    }
+    assert_eq!(std::fs::read(output.join("keep.txt")).unwrap(), b"mine");
+
+    let out = momrom()
+        .args(["clean", "--dat", "does-not-exist.xml"])
+        .arg(&input)
+        .arg(input.join("out"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("inside the input folder"));
+    assert!(!input.join("out").exists());
 }

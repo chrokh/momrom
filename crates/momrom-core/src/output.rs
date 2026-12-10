@@ -1,6 +1,6 @@
 //! Planning and writing the output folder.
 //!
-//! Layout: `<out>/<System>/<DAT name>.<ext>`, with BIOS files in their own
+//! Layout: `<out>/<System>/<DAT name>.<ext>` (e.g. `snes/`), with BIOS files in their own
 //! subfolder. All naming decisions live here, so export profiles can be added
 //! later without touching the rest of the engine.
 //!
@@ -8,3 +8,495 @@
 //! inside the input folder (or the other way around), files are always plain
 //! copies, nothing in the output is ever deleted or replaced, and
 //! `--dry-run` writes nothing.
+//!
+//! Use it in three steps:
+//!
+//! 1. [`check_folders`], before any other work, also for a dry run.
+//! 2. [`plan_clean`]: what would be copied where, and which versions were
+//!    filtered out. Nothing is written; a dry run stops here.
+//! 3. [`write`]: perform the plan. It checks the folders again first.
+//! 4. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
+//!    and to every input file, written as two CSV files in the root of the
+//!    output folder.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::{Component, Path, PathBuf};
+
+use crate::dat::{Dat, DumpStatus, Game, GameId, Rom, System};
+use crate::matching::{FileId, FoundGame, MatchReport};
+use crate::scan::{self, ProblemReason, ScanReport, Source};
+use crate::select::{Exclusion, Filter};
+
+mod report;
+
+pub use report::{FILES_REPORT, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports};
+
+/// The subfolder of a system folder that BIOS files go in.
+pub const BIOS_FOLDER: &str = "BIOS";
+
+/// Files that operating systems put in folders on their own. An output
+/// folder that holds only these counts as empty, and they are left alone.
+fn is_os_clutter(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        ".ds_store" | "thumbs.db" | "desktop.ini"
+    )
+}
+
+/// Why the input and output folders cannot be used. Checked before any
+/// other work.
+#[derive(Debug, thiserror::Error)]
+pub enum FolderError {
+    #[error("cannot read {}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("the output {} is a file, not a folder. Choose a new folder.", path.display())]
+    NotAFolder { path: PathBuf },
+    #[error(
+        "the output folder {} is not empty. momrom never overwrites or deletes files; choose a new folder or empty this one.",
+        path.display()
+    )]
+    NotEmpty { path: PathBuf },
+    #[error(
+        "the input and output are the same folder ({}). momrom never changes your files; choose a new, empty output folder.",
+        path.display()
+    )]
+    Same { path: PathBuf },
+    #[error(
+        "the output folder {} is inside the input folder {}, so a later run would scan its own copies. Choose an output folder outside the input.",
+        output.display(),
+        input.display()
+    )]
+    OutputInsideInput { input: PathBuf, output: PathBuf },
+    #[error(
+        "the input folder {} is inside the output folder {}. Choose an output folder that is not around the input.",
+        input.display(),
+        output.display()
+    )]
+    InputInsideOutput { input: PathBuf, output: PathBuf },
+}
+
+/// Check that `output` can be written to, before reading DATs or scanning.
+///
+/// - `output` must be an empty folder or not exist. A folder that holds only
+///   OS clutter (`.DS_Store`, `Thumbs.db`, `desktop.ini`) counts as empty.
+/// - Neither folder may be inside the other, compared after resolving links
+///   and `..`, so a later run never scans its own copies.
+///
+/// Nothing is created or changed.
+pub fn check_folders(input: &Path, output: &Path) -> Result<(), FolderError> {
+    let io_err = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| FolderError::Io { path, source }
+    };
+    let input_real = fs::canonicalize(input).map_err(io_err(input))?;
+    let output_real = resolve(output).map_err(io_err(output))?;
+
+    if input_real == output_real {
+        return Err(FolderError::Same { path: input_real });
+    }
+    if output_real.starts_with(&input_real) {
+        return Err(FolderError::OutputInsideInput {
+            input: input_real,
+            output: output_real,
+        });
+    }
+    if input_real.starts_with(&output_real) {
+        return Err(FolderError::InputInsideOutput {
+            input: input_real,
+            output: output_real,
+        });
+    }
+
+    match fs::metadata(output) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_err(output)(e)),
+        Ok(meta) if !meta.is_dir() => Err(FolderError::NotAFolder {
+            path: output.to_path_buf(),
+        }),
+        Ok(_) => {
+            for entry in fs::read_dir(output).map_err(io_err(output))? {
+                let entry = entry.map_err(io_err(output))?;
+                if !is_os_clutter(&entry.file_name().to_string_lossy()) {
+                    return Err(FolderError::NotEmpty {
+                        path: output.to_path_buf(),
+                    });
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The real path of `path`, which may not exist yet: the longest existing
+/// ancestor is resolved, and the rest is added without following anything.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut rest = Vec::new();
+    let mut existing = absolute.as_path();
+    loop {
+        match fs::canonicalize(existing) {
+            Ok(mut real) => {
+                for c in rest.iter().rev() {
+                    match c {
+                        Component::ParentDir => {
+                            real.pop();
+                        }
+                        Component::Normal(name) => real.push(name),
+                        _ => {}
+                    }
+                }
+                return Ok(real);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let Some(parent) = existing.parent() else {
+                    return Err(e);
+                };
+                rest.extend(existing.components().next_back());
+                existing = parent;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// One file to copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedCopy {
+    /// The scanned file it is copied from.
+    pub file: FileId,
+    /// Where the file is read from.
+    pub source: Source,
+    /// Size and CRC32 of the source when it was scanned. The copy is checked
+    /// against them, so a file that changed since is not copied.
+    pub size: u64,
+    pub crc32: u32,
+    /// Where it goes, relative to the output folder.
+    pub dest: PathBuf,
+    /// Index into the DATs the plan was made from.
+    pub dat: usize,
+    pub game: GameId,
+    /// Index into [`crate::dat::Game::roms`].
+    pub rom: usize,
+}
+
+/// A found version that the filter left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcludedGame {
+    pub dat: usize,
+    pub game: GameId,
+    pub reason: Exclusion,
+}
+
+/// A ROM that could not be given a place in the output. With real No-Intro
+/// DATs this should not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedRom {
+    pub dat: usize,
+    pub game: GameId,
+    pub rom: usize,
+    pub reason: SkipReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SkipReason {
+    /// The DAT name is not a plain file name, e.g. it contains `/`.
+    #[error("the name in the DAT is not a safe file name")]
+    UnsafeName,
+    /// Another ROM already goes to the same place (names compared without
+    /// regard to case, for case-insensitive file systems).
+    #[error("another file already goes to {}", .0.display())]
+    NameTaken(PathBuf),
+}
+
+/// What [`write`] would do. Made by [`plan_clean`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// Files to copy, in DAT order, games before BIOS.
+    pub copies: Vec<PlannedCopy>,
+    /// Found versions that were filtered out, in DAT order.
+    pub excluded: Vec<ExcludedGame>,
+    /// ROMs that were found but cannot be placed.
+    pub skipped: Vec<SkippedRom>,
+}
+
+impl Plan {
+    /// Total bytes to copy.
+    pub fn bytes(&self) -> u64 {
+        self.copies.iter().map(|c| c.size).sum()
+    }
+}
+
+/// Plan `clean`: every found ROM of every allowed version, and every found
+/// BIOS. BIOS entries are never filtered.
+///
+/// `dats`, `scan` and `matched` must belong together, as passed to
+/// [`crate::matching::match_files`]. Games whose ROMs were only partly found
+/// still get the ROMs that were found.
+pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter: &Filter) -> Plan {
+    let mut plan = Plan::default();
+    let mut taken = HashSet::new();
+    for found in &matched.games {
+        let game = dats[found.dat].game(found.game);
+        if let Some(reason) = filter.check(game) {
+            plan.excluded.push(ExcludedGame {
+                dat: found.dat,
+                game: found.game,
+                reason,
+            });
+            continue;
+        }
+        add_game(&mut plan, &mut taken, dats, scan, found);
+    }
+    for found in &matched.bios {
+        add_game(&mut plan, &mut taken, dats, scan, found);
+    }
+    plan
+}
+
+fn add_game(
+    plan: &mut Plan,
+    taken: &mut HashSet<String>,
+    dats: &[Dat],
+    scan: &ScanReport,
+    found: &FoundGame,
+) {
+    let dat = &dats[found.dat];
+    let game = dat.game(found.game);
+    for m in &found.roms {
+        let skip = |reason| SkippedRom {
+            dat: found.dat,
+            game: found.game,
+            rom: m.rom,
+            reason,
+        };
+        let Some(dest) = rom_path(dat, game, &game.roms[m.rom]) else {
+            plan.skipped.push(skip(SkipReason::UnsafeName));
+            continue;
+        };
+        if !taken.insert(dest.to_string_lossy().to_lowercase()) {
+            plan.skipped.push(skip(SkipReason::NameTaken(dest)));
+            continue;
+        }
+        let file = &scan.files[m.chosen.file.0];
+        plan.copies.push(PlannedCopy {
+            file: m.chosen.file,
+            source: file.source.clone(),
+            size: file.hashes.size,
+            crc32: file.hashes.crc32,
+            dest,
+            dat: found.dat,
+            game: found.game,
+            rom: m.rom,
+        });
+    }
+}
+
+/// Where a ROM goes, relative to the output folder:
+/// `<System>/<ROM name>` for a game with one ROM,
+/// `<System>/<Game name>/<ROM name>` for a game with several, and
+/// `<System>/BIOS/...` for BIOS entries. `None` if a name from the DAT is
+/// not a plain file name.
+pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom) -> Option<PathBuf> {
+    let mut path = PathBuf::from(system_folder(dat));
+    if game.is_bios {
+        path.push(BIOS_FOLDER);
+    }
+    let roms = game
+        .roms
+        .iter()
+        .filter(|r| r.status != DumpStatus::NoDump)
+        .count();
+    if roms > 1 {
+        path.push(safe_name(&game.name)?);
+    }
+    path.push(safe_name(&rom.name)?);
+    Some(path)
+}
+
+/// The folder for a system, named as Knulli (and Batocera) name their ROM
+/// folders, e.g. `snes` or `megadrive`.
+pub fn system_folder(dat: &Dat) -> &'static str {
+    match dat.system {
+        System::Nes => "nes",
+        System::Snes => "snes",
+        System::MegaDrive => "megadrive",
+        System::GameBoy => "gb",
+        System::GameBoyColor => "gbc",
+        System::GameBoyAdvance => "gba",
+    }
+}
+
+/// `name` if it is a single, plain file name that is valid on Windows,
+/// macOS and Linux.
+fn safe_name(name: &str) -> Option<&str> {
+    let bad_char = |c: char| c.is_control() || r#"/\<>:"|?*"#.contains(c);
+    let ok = !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(bad_char)
+        && !name.ends_with([' ', '.']);
+    ok.then_some(name)
+}
+
+/// Why a file could not be copied. The rest are still copied.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CopyError {
+    #[error("{0}")]
+    Read(ProblemReason),
+    #[error("the file has changed since it was checked")]
+    Changed,
+    #[error("a file with this name already exists in the output folder")]
+    Exists,
+    #[error("could not write the copy: {0}")]
+    Write(String),
+}
+
+/// A copy that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyFailure {
+    pub copy: PlannedCopy,
+    pub error: CopyError,
+}
+
+/// Reported to the callback while writing.
+#[derive(Debug, Clone, Copy)]
+pub enum WriteEvent<'a> {
+    /// A file was copied (or failed); this many of the plan's copies are done.
+    Progress {
+        copy: &'a PlannedCopy,
+        done: usize,
+        total: usize,
+    },
+}
+
+/// The result of [`write`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WriteReport {
+    /// Number of files copied.
+    pub copied: usize,
+    /// Bytes copied.
+    pub bytes: u64,
+    /// Copies that failed, in plan order.
+    pub failed: Vec<CopyFailure>,
+}
+
+/// Copy the files in `plan` into `output`, which is created if needed.
+///
+/// [`check_folders`] runs first, so this never writes into a folder that is
+/// not empty. Every copy is a new, plain file: an existing file is never
+/// replaced. The data is checked against the size and CRC32 from the scan
+/// before it is written, so the copy is byte-identical to what was verified.
+/// A copy that fails part-way is removed again; nothing else is ever deleted.
+/// Archives are opened once each, however many files come from them.
+pub fn write(
+    plan: &Plan,
+    input: &Path,
+    output: &Path,
+    mut on_event: impl FnMut(WriteEvent<'_>),
+) -> Result<WriteReport, FolderError> {
+    check_folders(input, output)?;
+    fs::create_dir_all(output).map_err(|source| FolderError::Io {
+        path: output.to_path_buf(),
+        source,
+    })?;
+
+    // Group copies by the file on disk, keeping the order of first use.
+    let mut groups: Vec<(&Path, Vec<&PlannedCopy>)> = Vec::new();
+    let mut by_path: BTreeMap<&Path, usize> = BTreeMap::new();
+    for copy in &plan.copies {
+        let path = copy.source.path();
+        let i = *by_path.entry(path).or_insert_with(|| {
+            groups.push((path, Vec::new()));
+            groups.len() - 1
+        });
+        groups[i].1.push(copy);
+    }
+
+    let total = plan.copies.len();
+    let mut done = 0;
+    let mut report = WriteReport::default();
+    for (path, copies) in groups {
+        let data = read_group(path, &copies);
+        for copy in copies {
+            let result = match &data {
+                Err(e) => Err(CopyError::Read(e.clone())),
+                Ok(data) => match data.get(entry_of(&copy.source)) {
+                    None => Err(CopyError::Changed),
+                    Some(bytes) => write_one(copy, bytes, output),
+                },
+            };
+            match result {
+                Ok(()) => {
+                    report.copied += 1;
+                    report.bytes += copy.size;
+                }
+                Err(error) => report.failed.push(CopyFailure {
+                    copy: copy.clone(),
+                    error,
+                }),
+            }
+            done += 1;
+            on_event(WriteEvent::Progress { copy, done, total });
+        }
+    }
+    Ok(report)
+}
+
+/// The key a source has in [`read_group`]'s result: the entry name inside
+/// an archive, or `""` for a loose file.
+fn entry_of(source: &Source) -> &str {
+    match source {
+        Source::Loose { .. } => "",
+        Source::Archived { entry, .. } => entry,
+    }
+}
+
+/// Read the data for all copies that come from one file on disk.
+fn read_group(
+    path: &Path,
+    copies: &[&PlannedCopy],
+) -> Result<BTreeMap<String, Vec<u8>>, ProblemReason> {
+    match &copies[0].source {
+        Source::Loose { .. } => {
+            let data = fs::read(path).map_err(|e| ProblemReason::Io(e.to_string()))?;
+            Ok(BTreeMap::from([(String::new(), data)]))
+        }
+        Source::Archived { format, .. } => {
+            let wanted: BTreeSet<&str> = copies.iter().map(|c| entry_of(&c.source)).collect();
+            scan::read_archive_entries(path, *format, &wanted)
+        }
+    }
+}
+
+/// Check `data` against the scan and write it as a new file.
+fn write_one(copy: &PlannedCopy, data: &[u8], output: &Path) -> Result<(), CopyError> {
+    if data.len() as u64 != copy.size || crc32fast::hash(data) != copy.crc32 {
+        return Err(CopyError::Changed);
+    }
+    let dest = output.join(&copy.dest);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| CopyError::Write(e.to_string()))?;
+    }
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(&dest) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(CopyError::Exists),
+        Err(e) => return Err(CopyError::Write(e.to_string())),
+    };
+    let written = file.write_all(data).and_then(|()| file.sync_all());
+    if let Err(e) = written {
+        drop(file);
+        // Only the file just created here is removed, never anything else.
+        let _ = fs::remove_file(&dest);
+        return Err(CopyError::Write(e.to_string()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

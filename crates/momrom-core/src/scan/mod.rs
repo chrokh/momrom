@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
+pub(crate) use archive::read_entries as read_archive_entries;
 pub use hash::{Hashes, HeaderKind};
 
 /// One file found in the input, loose or inside an archive.

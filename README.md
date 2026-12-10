@@ -2,7 +2,7 @@
 
 **Sort your ROMs and build a clean 1G1R collection from the files you actually have.**
 
-> ⚠️ Early development. Nothing works yet. This README describes where we're headed.
+> ⚠️ Early development. `momrom clean` works; `momrom 1g1r` is not done yet. This README describes where we're headed.
 
 ## The problem
 
