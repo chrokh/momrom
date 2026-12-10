@@ -45,6 +45,7 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
   - Folders are walked recursively in a stable (sorted) order. Linked folders are not followed. Archives inside archives are not opened.
   - OS clutter (`.DS_Store`, `Thumbs.db`, `desktop.ini`, macOS `._*` files) is skipped silently.
   - Files that cannot be read (damaged or password-protected archives, I/O errors) are reported and skipped; the scan goes on.
+  - The folder is walked first, then files on disk are read in parallel, one thread per CPU core. Results are always returned in walk order.
 - **Identification:** CRC32 and SHA1 computed in a single read. CRC32 from zip central directories can be used to find candidates quickly. A file is *verified* when SHA1 matches (or CRC32 + size if the DAT has no SHA1).
 - **Headers:** SNES copier headers (size % 1024 == 512) and NES iNES headers (`NES\x1A`) are detected, and such files are hashed both with and without the header, so matching can use either. The copy is unchanged.
 - **Mega Drive `.smd`** (interleaved): not supported. Report as unidentified with a hint (issue #2).
@@ -87,7 +88,7 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
 ### Output
 - Layout: `<out>/<System>/<DAT name>.<ext>`, uncompressed. BIOS files go in their own subfolder.
 - All naming lives in `momrom-core::output`, so export profiles (RomM, handhelds) can be added later. No profiles in v0.1.
-- Terminal output: each file is printed as it is identified, then a color summary and lists of yellow, orange and red games. No report files. The library returns structured data.
+- Terminal output: while scanning, one progress line that is redrawn in place (only on a terminal), and files that could not be read are listed. Files that were read fine are not listed one by one. Then a color summary and lists of yellow, orange and red games: results are reported as games, not files. No report files. The library returns structured data.
 
 ## Workspace
 

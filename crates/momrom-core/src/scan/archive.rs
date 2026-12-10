@@ -4,9 +4,9 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use super::{ArchiveFormat, ProblemReason, Scanner, Source, hash};
+use super::{ArchiveFormat, Collected, ProblemReason, Source, hash};
 
-pub(super) fn scan_zip(s: &mut Scanner<'_>, path: &Path) {
+pub(super) fn scan_zip(s: &mut Collected, path: &Path) {
     let bad = |e: zip::result::ZipError| match e {
         zip::result::ZipError::Io(e) => io_reason(e, ArchiveFormat::Zip),
         e => ProblemReason::BadArchive {
@@ -75,7 +75,7 @@ pub(super) fn scan_zip(s: &mut Scanner<'_>, path: &Path) {
     }
 }
 
-pub(super) fn scan_7z(s: &mut Scanner<'_>, path: &Path) {
+pub(super) fn scan_7z(s: &mut Collected, path: &Path) {
     use sevenz_rust2::{ArchiveReader, Error, Password};
 
     let reason = |e: Error| match e {

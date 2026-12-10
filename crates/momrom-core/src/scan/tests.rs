@@ -213,13 +213,14 @@ fn broken_archives_are_problems_and_scanning_goes_on() {
     fs::write(dir.join("c good.gb"), rom(100, 11)).unwrap();
 
     let mut events = Vec::new();
-    let report = scan(&dir, |e| {
-        events.push(match e {
-            ScanEvent::File(f) => format!("file {}", f.source.file_name()),
-            ScanEvent::Problem(p) => {
-                format!("problem {}", p.path.file_name().unwrap().to_string_lossy())
-            }
-        })
+    // One thread, so events arrive in walk order.
+    let report = scan_with_threads(&dir, 1, |e| match e {
+        ScanEvent::File(f) => events.push(format!("file {}", f.source.file_name())),
+        ScanEvent::Problem(p) => events.push(format!(
+            "problem {}",
+            p.path.file_name().unwrap().to_string_lossy()
+        )),
+        ScanEvent::Started { .. } | ScanEvent::Progress(_) => {}
     })
     .unwrap();
     assert_eq!(
@@ -334,4 +335,67 @@ fn damaged_zip_entry_is_a_problem() {
         report.problems[0].reason,
         ProblemReason::BadArchive { .. }
     ));
+}
+
+#[test]
+fn parallel_scan_gives_the_same_report_in_walk_order() {
+    let dir = temp_dir("parallel");
+    for i in 0..40u8 {
+        let sub = dir.join(format!("{}", i % 5));
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(
+            sub.join(format!("{i:02} game.gb")),
+            rom(1000 + i as usize, i),
+        )
+        .unwrap();
+    }
+    write_zip(
+        &dir.join("2").join("pack.zip"),
+        &[("a.gb", &rom(10, 1)), ("b.gb", &rom(20, 2))],
+    );
+    fs::write(dir.join("3").join("broken.7z"), b"nope").unwrap();
+
+    let one = scan_with_threads(&dir, 1, |_| {}).unwrap();
+    let many = scan_with_threads(&dir, 8, |_| {}).unwrap();
+    assert_eq!(one, many);
+    assert_eq!(many.files.len(), 42);
+    assert_eq!(many.problems.len(), 1);
+    let mut sorted = many.files.clone();
+    sorted.sort_by(|a, b| a.source.path().cmp(b.source.path()));
+    assert_eq!(sorted, many.files);
+}
+
+#[test]
+fn progress_counts_files_on_disk() {
+    let dir = temp_dir("progress");
+    fs::write(dir.join("a.gb"), rom(100, 1)).unwrap();
+    write_zip(
+        &dir.join("b.zip"),
+        &[("x.gb", &rom(10, 2)), ("y.gb", &rom(10, 3))],
+    );
+    fs::write(dir.join("c.zip"), b"not a zip").unwrap();
+    let total_bytes: u64 = ["a.gb", "b.zip", "c.zip"]
+        .iter()
+        .map(|n| fs::metadata(dir.join(n)).unwrap().len())
+        .sum();
+
+    let mut started = None;
+    let mut progress = Vec::new();
+    let mut files = 0;
+    scan_with_threads(&dir, 2, |e| match e {
+        ScanEvent::Started { files, bytes } => started = Some((files, bytes)),
+        ScanEvent::Progress(p) => {
+            progress.push((p.done_files, p.total_files, p.done_bytes, p.total_bytes))
+        }
+        ScanEvent::File(_) => files += 1,
+        ScanEvent::Problem(_) => {}
+    })
+    .unwrap();
+
+    assert_eq!(started, Some((3, total_bytes)));
+    assert_eq!(files, 3);
+    assert_eq!(progress.len(), 3);
+    assert_eq!(progress.iter().map(|p| p.0).collect::<Vec<_>>(), [1, 2, 3]);
+    assert!(progress.iter().all(|p| p.1 == 3 && p.3 == total_bytes));
+    assert_eq!(progress.last().unwrap().2, total_bytes);
 }

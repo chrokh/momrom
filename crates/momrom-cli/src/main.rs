@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::dat::{self, ExcludableType, Loaded};
-use momrom_core::scan::{self, ScanError, ScanEvent, ScanReport, Source};
+use momrom_core::scan::{self, ScanError, ScanEvent, ScanReport};
 use momrom_core::select::{self, Criterion};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
@@ -116,7 +116,9 @@ fn main() -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// Scan the input, printing each file as it is read, then a short summary.
+/// Scan the input. A terminal gets one progress line that is redrawn in
+/// place; files that cannot be read are listed as they are found. Then a
+/// short summary.
 fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
     println!(
         "{}  {}",
@@ -131,24 +133,30 @@ fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
             .display()
             .to_string()
     };
+    let mut progress = ui::ProgressLine::new();
     let report = scan::scan(input, |event| match event {
-        ScanEvent::File(f) => {
-            let name = match &f.source {
-                Source::Loose { path } => shown(path),
-                Source::Archived { archive, entry, .. } => {
-                    format!("{} › {entry}", shown(archive))
-                }
-            };
-            println!("  {} {}", paint(DIM, "·"), name);
-        }
         ScanEvent::Problem(p) => {
             let mut name = shown(&p.path);
             if let Some(entry) = &p.entry {
                 name = format!("{name} › {entry}");
             }
+            progress.clear();
             println!("  {} {name}  {}", paint(WARN, "⚠"), paint(DIM, &p.reason));
         }
+        ScanEvent::Progress(p) => {
+            let percent = (p.done_bytes * 100)
+                .checked_div(p.total_bytes)
+                .unwrap_or(100);
+            progress.show(&format!(
+                "  {} / {} files · {percent}% · {}",
+                ui::count(p.done_files),
+                ui::count(p.total_files),
+                shown(p.path)
+            ));
+        }
+        ScanEvent::Started { .. } | ScanEvent::File(_) => {}
     })?;
+    progress.clear();
 
     let archived = report
         .files
@@ -159,7 +167,9 @@ fn scan_input(input: &Path) -> Result<ScanReport, ScanError> {
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
-    println!();
+    if !report.problems.is_empty() {
+        println!();
+    }
     println!("  {} {summary} read", paint(OK, "✓"));
     if !report.problems.is_empty() {
         println!(

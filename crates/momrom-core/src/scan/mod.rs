@@ -9,6 +9,8 @@
 //! - Files that look like interleaved Mega Drive `.smd` are flagged so the
 //!   user gets a hint (issue #2).
 //!
+//! - Files on disk are read in parallel.
+//!
 //! Nothing is printed. Progress is reported through a callback, and the
 //! result is returned as data.
 
@@ -20,7 +22,10 @@ mod tests;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufReader};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 pub use hash::{Hashes, HeaderKind};
 
@@ -132,12 +137,32 @@ pub enum ProblemReason {
 }
 
 /// Reported to the callback while scanning.
+///
+/// Files on disk are read in parallel, so `File` and `Problem` events for
+/// different files arrive in no particular order. The returned
+/// [`ScanReport`] is always in walk order.
 #[derive(Debug, Clone, Copy)]
 pub enum ScanEvent<'a> {
+    /// The input was walked. This many files on disk (loose files and
+    /// archives) will be read, with this many bytes in total.
+    Started { files: usize, bytes: u64 },
     /// A file was hashed.
     File(&'a ScannedFile),
     /// Something could not be read. It is skipped.
     Problem(&'a ScanProblem),
+    /// A file on disk, loose or archive, has been read completely.
+    Progress(ScanProgress<'a>),
+}
+
+/// How far the scan has come. Counts files on disk, not archive entries.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanProgress<'a> {
+    /// The file on disk that was just finished.
+    pub path: &'a Path,
+    pub done_files: usize,
+    pub total_files: usize,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
 }
 
 /// Everything found by [`scan`], in the order it was found.
@@ -167,68 +192,174 @@ fn is_os_clutter(name: &str) -> bool {
 
 /// Scan a folder (recursively), a single file or a single archive.
 ///
-/// `on_event` is called for every hashed file and every problem, as they
-/// happen, so a front end can show progress. Files that cannot be read are
-/// reported as problems and skipped. Only a missing or unreadable `root` is
-/// an error. Input files are opened read-only and never changed.
-pub fn scan(root: &Path, mut on_event: impl FnMut(ScanEvent<'_>)) -> Result<ScanReport, ScanError> {
+/// The input is walked first, then files are read in parallel, one thread
+/// per CPU core. `on_event` is called on the calling thread for every hashed
+/// file, every problem and every finished file on disk, as they happen, so a
+/// front end can show progress. Files that cannot be read are reported as
+/// problems and skipped. Only a missing or unreadable `root` is an error.
+/// Input files are opened read-only and never changed.
+pub fn scan(root: &Path, on_event: impl FnMut(ScanEvent<'_>)) -> Result<ScanReport, ScanError> {
+    let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    scan_with_threads(root, threads, on_event)
+}
+
+/// Like [`scan`], with a fixed number of reading threads (at least one).
+pub fn scan_with_threads(
+    root: &Path,
+    threads: usize,
+    mut on_event: impl FnMut(ScanEvent<'_>),
+) -> Result<ScanReport, ScanError> {
     let meta = fs::metadata(root).map_err(|source| ScanError::Io {
         path: root.to_path_buf(),
         source,
     })?;
-    let mut scanner = Scanner {
-        report: ScanReport::default(),
-        on_event: &mut on_event,
-    };
+    let mut items = Vec::new();
     if meta.is_dir() {
         // An unreadable root folder is an error, not a problem.
         fs::read_dir(root).map_err(|source| ScanError::Io {
             path: root.to_path_buf(),
             source,
         })?;
-        scanner.walk(root);
+        walk(root, &mut items);
     } else {
-        scanner.file(root, meta.len());
+        items.push(Item::File {
+            path: root.to_path_buf(),
+            size: meta.len(),
+        });
     }
-    Ok(scanner.report)
-}
 
-struct Scanner<'a> {
-    report: ScanReport,
-    on_event: &'a mut dyn FnMut(ScanEvent<'_>),
-}
+    let (total_files, total_bytes) = items.iter().fold((0, 0), |(n, b), item| match item {
+        Item::File { size, .. } => (n + 1, b + size),
+        Item::Problem(_) => (n, b),
+    });
+    on_event(ScanEvent::Started {
+        files: total_files,
+        bytes: total_bytes,
+    });
 
-impl Scanner<'_> {
-    fn walk(&mut self, dir: &Path) {
-        let entries = match fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(e) => return self.problem(dir, None, ProblemReason::Io(e.to_string())),
-        };
-        let mut paths = Vec::new();
-        for entry in entries {
-            match entry {
-                Ok(entry) => paths.push(entry.path()),
-                Err(e) => self.problem(dir, None, ProblemReason::Io(e.to_string())),
+    // Walk problems are known already; report them first.
+    let mut results: Vec<Option<Collected>> = Vec::with_capacity(items.len());
+    for item in &items {
+        match item {
+            Item::Problem(p) => {
+                on_event(ScanEvent::Problem(p));
+                results.push(Some(Collected {
+                    files: Vec::new(),
+                    problems: vec![p.clone()],
+                }));
             }
-        }
-        paths.sort();
-
-        for path in paths {
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if is_os_clutter(name) {
-                continue;
-            }
-            let is_symlink = fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
-            match fs::metadata(&path) {
-                // Linked folders are not followed, to avoid loops.
-                Ok(meta) if meta.is_dir() && is_symlink => {}
-                Ok(meta) if meta.is_dir() => self.walk(&path),
-                Ok(meta) => self.file(&path, meta.len()),
-                Err(e) => self.problem(&path, None, ProblemReason::Io(e.to_string())),
-            }
+            Item::File { .. } => results.push(None),
         }
     }
 
+    let next = AtomicUsize::new(0);
+    let (tx, rx) = mpsc::channel::<(usize, Collected)>();
+    std::thread::scope(|s| {
+        for _ in 0..threads.max(1).min(total_files.max(1)) {
+            let tx = tx.clone();
+            let (items, next) = (&items, &next);
+            s.spawn(move || {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    if let Item::File { path, size } = item {
+                        let mut c = Collected::default();
+                        c.file(path, *size);
+                        if tx.send((i, c)).is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+        drop(tx);
+
+        let (mut done_files, mut done_bytes) = (0, 0);
+        for (i, c) in rx {
+            for f in &c.files {
+                on_event(ScanEvent::File(f));
+            }
+            for p in &c.problems {
+                on_event(ScanEvent::Problem(p));
+            }
+            let Item::File { path, size } = &items[i] else {
+                unreachable!("only files are sent")
+            };
+            done_files += 1;
+            done_bytes += size;
+            on_event(ScanEvent::Progress(ScanProgress {
+                path,
+                done_files,
+                total_files,
+                done_bytes,
+                total_bytes,
+            }));
+            results[i] = Some(c);
+        }
+    });
+
+    let mut report = ScanReport::default();
+    for c in results.into_iter().flatten() {
+        report.files.extend(c.files);
+        report.problems.extend(c.problems);
+    }
+    Ok(report)
+}
+
+/// Something found while walking: a file to read, or a problem.
+enum Item {
+    File { path: PathBuf, size: u64 },
+    Problem(ScanProblem),
+}
+
+fn walk(dir: &Path, items: &mut Vec<Item>) {
+    let problem = |path: &Path, e: io::Error| {
+        Item::Problem(ScanProblem {
+            path: path.to_path_buf(),
+            entry: None,
+            reason: ProblemReason::Io(e.to_string()),
+        })
+    };
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => return items.push(problem(dir, e)),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => paths.push(entry.path()),
+            Err(e) => items.push(problem(dir, e)),
+        }
+    }
+    paths.sort();
+
+    for path in paths {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if is_os_clutter(name) {
+            continue;
+        }
+        let is_symlink = fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+        match fs::metadata(&path) {
+            // Linked folders are not followed, to avoid loops.
+            Ok(meta) if meta.is_dir() && is_symlink => {}
+            Ok(meta) if meta.is_dir() => walk(&path, items),
+            Ok(meta) => items.push(Item::File {
+                path,
+                size: meta.len(),
+            }),
+            Err(e) => items.push(problem(&path, e)),
+        }
+    }
+}
+
+/// What was found in one file on disk.
+#[derive(Default)]
+struct Collected {
+    files: Vec<ScannedFile>,
+    problems: Vec<ScanProblem>,
+}
+
+impl Collected {
     fn file(&mut self, path: &Path, size: u64) {
         if let Some(format) = ArchiveFormat::from_path(path) {
             return match format {
@@ -249,23 +380,19 @@ impl Scanner<'_> {
     }
 
     fn found(&mut self, source: Source, h: hash::Hashed) {
-        self.report.files.push(ScannedFile {
+        self.files.push(ScannedFile {
             source,
             hashes: h.hashes,
             headerless: h.headerless,
             looks_like_smd: h.looks_like_smd,
         });
-        let file = self.report.files.last().expect("just pushed");
-        (self.on_event)(ScanEvent::File(file));
     }
 
     fn problem(&mut self, path: &Path, entry: Option<String>, reason: ProblemReason) {
-        self.report.problems.push(ScanProblem {
+        self.problems.push(ScanProblem {
             path: path.to_path_buf(),
             entry,
             reason,
         });
-        let problem = self.report.problems.last().expect("just pushed");
-        (self.on_event)(ScanEvent::Problem(problem));
     }
 }

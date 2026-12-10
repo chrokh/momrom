@@ -90,7 +90,7 @@ const DAT: &str = r#"<?xml version="1.0"?>
 "#;
 
 #[test]
-fn scanning_lists_each_file_and_never_changes_input() {
+fn scanning_reports_problems_and_never_changes_input() {
     let dir = std::env::temp_dir().join(format!("momrom-cli-scan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let input = dir.join("in");
@@ -109,7 +109,9 @@ fn scanning_lists_each_file_and_never_changes_input() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("Space Game (USA).sfc"), "{text}");
+    // Without a terminal there is no progress line, and files that were read
+    // fine are not listed one by one.
+    assert!(!text.contains("Space Game (USA).sfc"), "{text}");
     assert!(text.contains("broken.zip"), "{text}");
     assert!(text.contains("1 file read"), "{text}");
     assert!(text.contains("1 file could not be read"), "{text}");
