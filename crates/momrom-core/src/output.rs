@@ -2,7 +2,8 @@
 //!
 //! Layout, like Knulli's `userdata` folder: games in
 //! `<out>/roms/<system>/<DAT name>.<ext>` (e.g. `roms/snes/`), BIOS files in
-//! `<out>/bios/<system>/`, and (`clean` only) input files whose content is
+//! `<out>/bios/` under the names Knulli expects (others in
+//! `<out>/bios/<system>/`), and (`clean` only) input files whose content is
 //! not in the output in `<out>/leftovers/` (see [`plan_leftovers`]). All naming decisions
 //! live here, so export profiles can be added later without touching the
 //! rest of the engine.
@@ -39,8 +40,11 @@ use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{self, HeaderKind, ProblemReason, ScanReport, Source};
 use crate::select::{Exclusion, Filter, GroupChoice};
 
+mod bios;
 mod leftovers;
 mod report;
+
+pub use bios::knulli_name;
 
 pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_leftovers};
 
@@ -53,7 +57,8 @@ pub use report::{
 
 /// The root folder for games, with one folder per system.
 pub const ROMS_FOLDER: &str = "roms";
-/// The root folder for BIOS files, with one folder per system.
+/// The root folder for BIOS files: the ones Knulli uses directly in it,
+/// the others in one folder per system.
 pub const BIOS_FOLDER: &str = "bios";
 /// The root folder for input files whose content is not in the output.
 pub const LEFTOVERS_FOLDER: &str = "leftovers";
@@ -720,8 +725,10 @@ fn game_folder(dat: &Dat, game: &Game) -> Option<PathBuf> {
     Some(Path::new(ROMS_FOLDER).join(system_folder(dat)).join(name))
 }
 
-/// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`,
-/// or `bios/<system>/<ROM name>` for BIOS entries. The ROMs of a cartridge
+/// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`.
+/// A BIOS entry goes straight in `bios/`, under the name Knulli looks for
+/// (`bios/gba_bios.bin`, see [`knulli_name`]), or, if Knulli does not use it,
+/// in `bios/<system>/<ROM name>`. The ROMs of a cartridge
 /// game are alternatives, so they go side by side without a game folder.
 /// The files of a disc game are parts, so they go in a folder named after
 /// the game: `roms/<system>/<game name>/<ROM name>`.
@@ -734,6 +741,11 @@ fn game_folder(dat: &Dat, game: &Game) -> Option<PathBuf> {
 ///
 /// `None` if a name from the DAT is not a plain file name.
 pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
+    if game.is_bios
+        && let Some(name) = knulli_name(dat.system, &game.name)
+    {
+        return Some(Path::new(BIOS_FOLDER).join(name));
+    }
     let root = if game.is_bios {
         BIOS_FOLDER
     } else {

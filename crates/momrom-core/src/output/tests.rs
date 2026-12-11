@@ -1634,3 +1634,113 @@ fn a_full_disk_is_its_own_error() {
     let other = CopyError::write(io::Error::other("broken"));
     assert_eq!(other.kind(), "write error");
 }
+
+#[test]
+fn bios_files_knulli_uses_go_straight_in_bios_under_its_names() {
+    let known = rom(1024, 70);
+    let other = rom(1024, 71);
+    let d = Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Game Boy Advance (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+	{}
+	{}
+</datafile>"#,
+        game(
+            "1",
+            None,
+            "[BIOS] Game Boy Advance (World)",
+            r#" isbios="yes""#,
+            &[rom_xml("[BIOS] Game Boy Advance (World).gba", &known)],
+        ),
+        game(
+            "2",
+            None,
+            "[BIOS] Unknown Adapter (Japan)",
+            r#" isbios="yes""#,
+            &[rom_xml("[BIOS] Unknown Adapter (Japan).gba", &other)],
+        ),
+        game(
+            "3",
+            None,
+            "Filler (USA)",
+            "",
+            &[rom_xml("f.gba", &rom(3, 255))]
+        ),
+        game(
+            "4",
+            Some("3"),
+            "Filler (Europe)",
+            "",
+            &[rom_xml("f.gba", &rom(3, 255))]
+        ),
+    ))
+    .unwrap();
+    let path = |i: usize| {
+        let g = &d.games[i];
+        rom_path(&d, g, &g.roms[0], None).unwrap()
+    };
+    assert_eq!(path(0), Path::new("bios").join("gba_bios.bin"));
+    assert_eq!(
+        path(1),
+        Path::new("bios")
+            .join("gba")
+            .join("[BIOS] Unknown Adapter (Japan).gba")
+    );
+}
+
+#[test]
+fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
+    let dir = temp_dir("redump-bios");
+    let dats = dir.join("dats");
+    let input = dir.join("in");
+    fs::create_dir_all(&dats).unwrap();
+    fs::create_dir_all(&input).unwrap();
+    let bios = rom(4096, 80);
+    let (game, files) = disc("Quest (Europe)", 5);
+    let main_roms: Vec<String> = files.iter().map(|(n, d)| rom_xml(n, d)).collect();
+    fs::write(
+        dats.join("a.dat"),
+        format!(
+            r#"<?xml version="1.0"?><datafile><header><name>Sony - PlayStation - BIOS Images</name><homepage>redump.org</homepage></header><game name="PS-X BIOS (Europe) (v9.9)"><description>x</description>{}</game></datafile>"#,
+            rom_xml("PS-X BIOS (Europe) (v9.9).bin", &bios)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dats.join("b.dat"),
+        format!(
+            r#"<?xml version="1.0"?><datafile><header><name>Sony - PlayStation</name><homepage>redump.org</homepage></header><game name="{game}"><category>Games</category><description>x</description>{}</game></datafile>"#,
+            main_roms.join("")
+        ),
+    )
+    .unwrap();
+    let loaded = crate::dat::load(&dats).unwrap();
+    assert_eq!(loaded.dats.len(), 1);
+    let d = loaded.dats;
+    assert!(!d[0].bios_only);
+    assert_eq!(d[0].header_name, "Sony - PlayStation");
+    assert_eq!(d[0].games.len(), 2);
+    assert!(d[0].games[1].is_bios && !d[0].games[0].is_bios);
+
+    fs::write(input.join("bios.bin"), &bios).unwrap();
+    for (name, data) in &files {
+        fs::write(input.join(name), data).unwrap();
+    }
+    let (_, p) = plan(&d, &input, &Filter::default());
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(
+        dests,
+        [
+            Path::new("roms/psx/Quest (Europe)/Quest (Europe).cue").to_path_buf(),
+            Path::new("roms/psx/Quest (Europe)/Quest (Europe).bin").to_path_buf(),
+            Path::new("bios/psx/PS-X BIOS (Europe) (v9.9).bin").to_path_buf(),
+        ]
+    );
+    assert!(p.generated.is_empty(), "{:?}", p.generated);
+}

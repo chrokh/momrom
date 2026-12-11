@@ -48,6 +48,9 @@ pub struct Dat {
     pub groups: Vec<Group>,
     /// Problems that did not stop parsing.
     pub warnings: Vec<DatWarning>,
+    /// A DAT of BIOS files only, such as Redump's `Sony - PlayStation -
+    /// BIOS Images`. It goes with the system's main DAT (see [`load`]).
+    pub bios_only: bool,
 }
 
 /// Index of a game in [`Dat::games`].
@@ -207,6 +210,26 @@ pub enum DatError {
 }
 
 impl Dat {
+    /// Add the games of `bios`, a DAT of BIOS files for the same system, to
+    /// this one. Whichever of the two is the main DAT names the result.
+    fn add_bios(&mut self, mut other: Dat) {
+        if self.bios_only {
+            std::mem::swap(self, &mut other);
+        }
+        let offset = self.games.len();
+        let shift = |id: GameId| GameId(id.0 + offset);
+        for mut game in other.games {
+            game.parent = game.parent.map(shift);
+            self.games.push(game);
+        }
+        for mut group in other.groups {
+            group.parent = shift(group.parent);
+            group.members = group.members.into_iter().map(shift).collect();
+            self.groups.push(group);
+        }
+        self.warnings.extend(other.warnings);
+    }
+
     /// Parse and validate a DAT from XML text.
     pub fn parse_str(xml: &str) -> Result<Dat, DatError> {
         let raw = parse::parse_xml(xml)?;
@@ -363,7 +386,12 @@ pub fn load(path: &Path) -> Result<Loaded, DatError> {
             }
             Err(e) => return Err(e),
         };
-        if let Some(existing) = by_system.get(&dat.system) {
+        if let Some(existing) = by_system.get_mut(&dat.system) {
+            // A BIOS DAT goes with the system's main DAT, in either order.
+            if existing.bios_only != dat.bios_only {
+                existing.add_bios(dat);
+                continue;
+            }
             return Err(DatError::DuplicateSystem {
                 system: dat.system,
                 first: existing.source.clone().unwrap_or_default(),
@@ -411,8 +439,15 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         return Err(DatError::NotNoIntro);
     };
 
+    // Redump keeps the BIOS files of a system in a DAT of their own.
+    let bios_only = group == DatGroup::Redump && is_bios_images(&raw.name);
+    let system_name = if bios_only {
+        bios_images_system(&raw.name)
+    } else {
+        raw.name.as_str()
+    };
     let system =
-        System::from_header_name(&raw.name).ok_or_else(|| DatError::UnsupportedSystem {
+        System::from_header_name(system_name).ok_or_else(|| DatError::UnsupportedSystem {
             name: raw.name.clone(),
         })?;
     match (system.dat_group(), group) {
@@ -423,7 +458,14 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         _ => {}
     }
     if group == DatGroup::Redump {
-        return build_redump(raw, system);
+        let mut dat = build_redump(raw, system)?;
+        if bios_only {
+            dat.bios_only = true;
+            for game in &mut dat.games {
+                game.is_bios = true;
+            }
+        }
+        return Ok(dat);
     }
 
     if raw.name.contains("(Headered)") {
@@ -559,6 +601,7 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         games,
         groups,
         warnings,
+        bios_only: false,
     })
 }
 
@@ -661,7 +704,23 @@ fn build_redump(raw: parse::RawDat, system: System) -> Result<Dat, DatError> {
         games,
         groups,
         warnings: Vec::new(),
+        bios_only: false,
     })
+}
+
+/// Whether a DAT header names a DAT of BIOS files, like Redump's `Sony -
+/// PlayStation - BIOS Images (2024-01-01)`.
+fn is_bios_images(header: &str) -> bool {
+    bios_images_system(header) != header
+}
+
+/// `Sony - PlayStation - BIOS Images (...)` -> `Sony - PlayStation`; any
+/// other header as it is.
+fn bios_images_system(header: &str) -> &str {
+    match header.find(" - BIOS Images") {
+        Some(i) => &header[..i],
+        None => header,
+    }
 }
 
 /// The key that groups versions of the same game in a DAT without
