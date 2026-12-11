@@ -485,6 +485,39 @@ fn a_file_that_changed_since_the_scan_is_not_copied() {
 }
 
 #[test]
+fn a_file_that_grew_or_shrank_is_removed_again() {
+    let dir = temp_dir("write-grew");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let a = rom(4096, 17);
+    let b = rom(4096, 18);
+    let c = rom(4096, 19);
+    fs::write(input.join("a.sfc"), &a).unwrap();
+    fs::write(input.join("b.sfc"), &b).unwrap();
+    write_7z(&input.join("c.7z"), &[("c.sfc", &c)]);
+    let d = [dat(&[
+        game("1", None, "A (USA)", "", &[rom_xml("A (USA).sfc", &a)]),
+        game("2", None, "B (USA)", "", &[rom_xml("B (USA).sfc", &b)]),
+        game("3", None, "C (USA)", "", &[rom_xml("C (USA).sfc", &c)]),
+    ])];
+    let (_, p) = plan(&d, &input, &Filter::default());
+
+    // Streamed copies are checked when they are done, and removed if they
+    // do not match: one file grew, one shrank, and one archive entry
+    // changed.
+    fs::write(input.join("a.sfc"), [a.as_slice(), b"more"].concat()).unwrap();
+    fs::write(input.join("b.sfc"), &b[..100]).unwrap();
+    write_7z(&input.join("c.7z"), &[("c.sfc", &rom(4096, 98))]);
+
+    let out = dir.join("out");
+    let report = write(&p, &input, &out, |_| {}).unwrap();
+    assert_eq!(report.copied, 0);
+    let errors: Vec<_> = report.failed.iter().map(|f| f.error.clone()).collect();
+    assert_eq!(errors, vec![CopyError::Changed; 3]);
+    assert!(files_in(&out).is_empty(), "{:?}", files_in(&out));
+}
+
+#[test]
 fn one_rom_used_by_two_games_is_copied_twice() {
     let dir = temp_dir("write-shared");
     let input = dir.join("in");

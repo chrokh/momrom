@@ -34,9 +34,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
 
-pub(crate) use archive::{
-    extract_entries as extract_archive_entries, read_entries as read_archive_entries,
-};
+pub(crate) use archive::extract_entries as extract_archive_entries;
 pub use cache::{Cache, CacheSaving};
 pub use hash::{Hashes, HeaderKind};
 
@@ -49,17 +47,21 @@ pub(crate) fn ecm_builder() -> ecm::build::Builder {
     ecm::build::Builder::new()
 }
 
-/// The disc image an ECM file holds, or `None` if it is not a valid ECM
-/// file.
-pub(crate) fn decode_ecm(data: &[u8]) -> Option<Vec<u8>> {
-    let rest = data.strip_prefix(&ecm::MAGIC)?;
-    let mut image = Vec::new();
-    ecm::decode(&mut &rest[..], &mut |d| {
-        image.extend_from_slice(d);
-        Ok(())
-    })
-    .ok()?;
-    Some(image)
+/// Decode the ECM file in `r`, passing the disc image it holds to `out`
+/// piece by piece. An error if it is not a valid ECM file.
+pub(crate) fn decode_ecm(
+    r: &mut dyn std::io::Read,
+    out: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut magic = [0u8; 4];
+    r.read_exact(&mut magic)?;
+    if magic != ecm::MAGIC {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not an ECM file",
+        ));
+    }
+    ecm::decode(r, out)
 }
 
 use cache::{CachedEntry, CachedFile, Stamp};
