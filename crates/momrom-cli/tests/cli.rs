@@ -263,12 +263,18 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(!run.dir.join("out").join("leftovers").exists());
     let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     let lines: Vec<_> = report.lines().collect();
-    assert_eq!(lines[0], "system,game,status,variant missing,output,source");
+    assert_eq!(
+        lines[0],
+        "system,game,group,status,variant missing,output,source"
+    );
     assert!(
-        lines[1].starts_with("snes,Space Game (USA),copied,,"),
+        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),copied,,"),
         "{report}"
     );
-    assert_eq!(lines[2], "snes,Space Game (Europe),missing,,,");
+    assert_eq!(
+        lines[2],
+        "snes,Space Game (Europe),Space Game (USA),missing,,,"
+    );
     let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
     assert_eq!(std::fs::read(copy).unwrap(), b"abcd");
     // The input is untouched.
@@ -468,7 +474,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     let lines: Vec<_> = games.lines().collect();
     assert_eq!(lines.len(), 2, "{games}");
     assert!(
-        lines[1].starts_with("snes,Space Game (USA),best match copied,"),
+        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),best match copied,"),
         "{games}"
     );
 
@@ -482,7 +488,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     assert!(run.stdout.contains("🟡 1"), "{}", run.stdout);
     let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     assert!(
-        games.contains("snes,Space Game (USA),alternative match copied,"),
+        games.contains("snes,Space Game (USA),Space Game (USA),alternative match copied,"),
         "{games}"
     );
 
@@ -582,5 +588,54 @@ fn one_game_one_rom_needs_regions_and_languages() {
         !run.stderr.contains("Languages in your DATs"),
         "{}",
         run.stderr
+    );
+}
+
+/// A Redump DAT with one PlayStation game on one disc: a cue sheet and a
+/// track. The track is `abcd`; the cue sheet is the one momrom writes for
+/// it, so the input needs no cue sheet.
+const PS1_DAT: &str = r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Sony - PlayStation</name>
+		<homepage>redump.org</homepage>
+		<url>http://redump.org/</url>
+	</header>
+	<game name="Disc Game (USA)">
+		<rom name="Disc Game (USA).cue" size="81" crc="004baa99"/>
+		<rom name="Disc Game (USA).bin" size="4" crc="ed82cd11"/>
+	</game>
+</datafile>
+"#;
+
+#[test]
+fn discs_get_a_game_folder_and_a_cue_sheet_that_matches_the_dat() {
+    let dir = temp_dir("ps1");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(dir.join("ps1.dat"), PS1_DAT).unwrap();
+    std::fs::write(input.join("my disc.bin"), b"abcd").unwrap();
+    let out = momrom()
+        .args(["clean", "--no-cache", "--dat"])
+        .arg(dir.join("ps1.dat"))
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("1 file written by momrom (cue sheets that match the DAT, and playlists)"),
+        "{stdout}"
+    );
+    let folder = dir.join("out").join("roms/psx/Disc Game (USA)");
+    assert_eq!(
+        std::fs::read(folder.join("Disc Game (USA).bin")).unwrap(),
+        b"abcd"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("Disc Game (USA).cue")).unwrap(),
+        "FILE \"Disc Game (USA).bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n"
     );
 }

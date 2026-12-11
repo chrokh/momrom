@@ -1,11 +1,11 @@
-//! Check real No-Intro DATs on the developer's machine.
+//! Check real No-Intro and Redump DATs on the developer's machine.
 //!
 //! ```sh
 //! cargo run -p momrom-core --example check_dats -- ~/dats
 //! cargo run -p momrom-core --example check_dats -- --details ~/dats
 //! ```
 //!
-//! The argument is a No-Intro P/C XML DAT file, or a folder of them. Prints
+//! The argument is a No-Intro P/C XML DAT or a Redump DAT, or a folder of them. Prints
 //! one line per DAT, and with `--details` also the notes and the most common
 //! unrecognized name tags. Exits with an error if a DAT is rejected or its
 //! groups are inconsistent.
