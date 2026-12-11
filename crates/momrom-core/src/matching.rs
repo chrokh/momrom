@@ -10,7 +10,7 @@
 //! given to the scanner as [`crate::scan::ScanOptions::candidate`], so files
 //! that cannot match anything are not read at all.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::dat::{Dat, DumpStatus, GameId};
@@ -185,6 +185,11 @@ pub struct MatchReport {
     pub bios: Vec<FoundGame>,
     /// Files that match nothing, in scan order.
     pub unknown: Vec<Unknown>,
+    /// Files that verify only tracks of discs whose data track was not
+    /// found, in scan order. Audio tracks are often the same on many discs
+    /// (every version of a game, or a standard warning track), so such a
+    /// track alone does not make a disc found.
+    pub without_data_track: Vec<FileId>,
 }
 
 impl MatchReport {
@@ -267,8 +272,35 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
         unknown,
         ..MatchReport::default()
     };
-    for ((dat, game), roms) in by_game {
+    // Files whose matches were dropped because their disc's data track was
+    // not found.
+    let mut dropped: BTreeSet<FileId> = BTreeSet::new();
+    for ((dat, game), mut roms) in by_game {
         let g = dats[dat].game(game);
+        if dats[dat].system.is_disc() {
+            // A disc counts as found only if its data track was: the other
+            // tracks may be shared with other discs.
+            let found_discs: Vec<bool> = g
+                .discs
+                .iter()
+                .map(|d| data_track(g, d).is_none_or(|t| roms.iter().any(|m| m.rom == t)))
+                .collect();
+            roms.retain(|m| {
+                let keep = g
+                    .discs
+                    .iter()
+                    .position(|d| d.roms.contains(&m.rom))
+                    .is_none_or(|i| found_discs[i]);
+                if !keep {
+                    dropped.insert(m.chosen.file);
+                    dropped.extend(m.duplicates.iter().map(|d| d.file));
+                }
+                keep
+            });
+            if roms.is_empty() {
+                continue;
+            }
+        }
         let (generated, missing_variants): (Vec<usize>, Vec<usize>) = (0..g.roms.len())
             .filter(|&r| g.roms[r].status != DumpStatus::NoDump)
             .filter(|&r| roms.iter().all(|m| m.rom != r))
@@ -310,7 +342,23 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
             report.games.push(found);
         }
     }
+    let used: BTreeSet<FileId> = report
+        .all()
+        .flat_map(|g| &g.roms)
+        .flat_map(|r| std::iter::once(&r.chosen).chain(&r.duplicates))
+        .map(|f| f.file)
+        .collect();
+    report.without_data_track = dropped.difference(&used).copied().collect();
     report
+}
+
+/// The data track of a disc: its first file that is not a cue sheet, in
+/// DAT order, unless it was never dumped.
+fn data_track(game: &crate::dat::Game, disc: &crate::dat::Disc) -> Option<usize> {
+    disc.roms
+        .clone()
+        .find(|&r| !is_cue(&game.roms[r].name))
+        .filter(|&r| game.roms[r].status != DumpStatus::NoDump)
 }
 
 /// Whether a file name is a cue sheet's.

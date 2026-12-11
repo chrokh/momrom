@@ -40,6 +40,10 @@ pub const DUPLICATE: &str = "duplicate";
 /// Skipped: the file is not in any DAT. (Whether it was read at
 /// all shows in the CRC32 column.)
 pub const NOT_IN_DATS: &str = "not in DATs";
+/// Skipped: the file is a track of a disc, but the disc's data track was not
+/// found, so the disc does not count as found (see
+/// [`crate::matching::MatchReport::without_data_track`]).
+pub const DATA_TRACK_MISSING: &str = "data track missing";
 /// Taken: not in any DAT, but copied with a disc because it has the same
 /// name as one of its files (a `.sbi` file).
 pub const FOLLOWS_DISC: &str = "follows disc";
@@ -267,8 +271,8 @@ pub fn outcomes(
 ///   entry, in DAT order. For `1g1r`, one row per game group with its
 ///   traffic light, in DAT order: the game is the chosen version, or the
 ///   group's parent if none was chosen. Columns: system, game, group,
-///   status, output, source (`clean` adds variant missing, for cartridges,
-///   and part missing, for discs, after the status). A game
+///   status, output, source (`clean` adds part missing, for discs, after
+///   the status). A game
 ///   with several files gets one row per file.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
 ///   and game, sorted by path. Columns: file, size, crc32, status, reason,
@@ -412,7 +416,6 @@ pub fn write_reports(
             "game",
             "group",
             "status",
-            "variant missing",
             "part missing",
             "output",
             "source",
@@ -427,17 +430,13 @@ pub fn write_reports(
                 Status::Failed(_) => "failed",
                 Status::Missing => "missing",
             };
-            // Several ROMs of a cartridge game are alternatives (variants);
-            // the files of a disc game are all needed (parts).
-            let missing = if o.missing_variants.is_empty() {
-                ""
-            } else {
+            // The files of a disc game are all needed (parts). Several ROMs
+            // of a cartridge game are alternatives, and any one is the whole
+            // game, so a missing one says nothing.
+            let part_missing = if dat.system.is_disc() && !o.missing_variants.is_empty() {
                 "yes"
-            };
-            let (variant_missing, part_missing) = if dat.system.is_disc() {
-                ("", missing)
             } else {
-                (missing, "")
+                ""
             };
             for (output, source) in files_of(Some(o)) {
                 csv.row(&[
@@ -445,7 +444,6 @@ pub fn write_reports(
                     &dat.game(o.game).name,
                     group_name(o.dat, o.game),
                     status,
-                    variant_missing,
                     part_missing,
                     &output,
                     &source,
@@ -496,6 +494,18 @@ pub fn write_reports(
             status,
             reason,
             output,
+            ..FileRow::default()
+        });
+    }
+    for &f in &matched.without_data_track {
+        let file = &scan.files[f.0];
+        rows.push(FileRow {
+            file: source(&file.source),
+            size: file.hashes.size.to_string(),
+            crc32: format!("{:08x}", file.hashes.crc32),
+            status: SKIPPED,
+            reason: DATA_TRACK_MISSING.to_string(),
+            output: kept_dest(&file.source),
             ..FileRow::default()
         });
     }
