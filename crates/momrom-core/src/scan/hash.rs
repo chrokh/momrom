@@ -43,6 +43,11 @@ pub enum HeaderKind {
     /// Nintendo 64 in little-endian order (`.n64`): every 4 bytes are
     /// reversed. Hashed like [`HeaderKind::N64ByteSwapped`].
     N64LittleEndian,
+    /// An ECM file (`.bin.ecm`): a disc image with its error codes left out.
+    /// Its hashes are those of the decoded image, which is what the DAT
+    /// lists. Unlike the others, a copy is the decoded image, since
+    /// emulators cannot read ECM.
+    Ecm,
 }
 
 impl HeaderKind {
@@ -51,7 +56,7 @@ impl HeaderKind {
         match self {
             HeaderKind::Ines => 16,
             HeaderKind::SnesCopier | HeaderKind::Smd => 512,
-            HeaderKind::N64ByteSwapped | HeaderKind::N64LittleEndian => 0,
+            HeaderKind::N64ByteSwapped | HeaderKind::N64LittleEndian | HeaderKind::Ecm => 0,
         }
     }
 }
@@ -201,6 +206,9 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
     let mut head = [0u8; 512];
     let n = read_up_to(r, &mut head)?;
     let head = &head[..n];
+    if head.starts_with(&super::ecm::MAGIC) {
+        return hash_ecm(head, r);
+    }
 
     let header = if n >= 16 && head.starts_with(b"NES\x1a") {
         Some(HeaderKind::Ines)
@@ -289,9 +297,87 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
     Ok(Hashed { hashes, headerless })
 }
 
+/// Hash an ECM file, and the image it holds if it decodes. A file that
+/// starts like ECM but does not decode is hashed as it is.
+fn hash_ecm(head: &[u8], r: &mut dyn Read) -> io::Result<Hashed> {
+    /// Hashes the bytes it reads.
+    struct Tee<'a> {
+        inner: &'a mut dyn Read,
+        hasher: &'a mut Hasher,
+    }
+    impl Read for Tee<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.hasher.update(&buf[..n]);
+            Ok(n)
+        }
+    }
+
+    let mut full = Hasher::default();
+    let mut image = Hasher::default();
+    let decoded = {
+        let mut stream = head.chain(r);
+        let mut tee = Tee {
+            inner: &mut stream,
+            hasher: &mut full,
+        };
+        let mut magic = [0u8; 4];
+        tee.read_exact(&mut magic)?;
+        let decoded = super::ecm::decode(&mut tee, &mut |d| {
+            image.update(d);
+            Ok(())
+        });
+        // The rest of the file, after the end or after an error.
+        io::copy(&mut tee, &mut io::sink())?;
+        match decoded {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => false,
+            Err(e) => return Err(e),
+        }
+    };
+    let headerless = if decoded {
+        vec![super::Headerless {
+            header: HeaderKind::Ecm,
+            hashes: image.finish(),
+        }]
+    } else {
+        Vec::new()
+    };
+    Ok(Hashed {
+        hashes: full.finish(),
+        headerless,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ecm_files_are_hashed_as_the_image_they_hold() {
+        let mut b = super::super::ecm::build::Builder::new();
+        b.mode1([0, 2, 0], &[7u8; 2048]);
+        b.raw(&[1, 2, 3]);
+        let (ecm, image) = b.finish();
+        let h = hash_reader(&mut &ecm[..], ecm.len() as u64).unwrap();
+        let hashes = |d: &[u8]| {
+            let mut h = Hasher::default();
+            h.update(d);
+            h.finish()
+        };
+        assert_eq!(h.hashes, hashes(&ecm));
+        assert_eq!(h.headerless.len(), 1);
+        assert_eq!(h.headerless[0].header, HeaderKind::Ecm);
+        assert_eq!(h.headerless[0].hashes, hashes(&image));
+
+        // Damaged: hashed as it is, with no image.
+        let mut bad = ecm.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        let h = hash_reader(&mut &bad[..], bad.len() as u64).unwrap();
+        assert_eq!(h.hashes, hashes(&bad));
+        assert!(h.headerless.is_empty());
+    }
 
     #[test]
     fn n64_words_are_put_in_big_endian_order_across_chunks() {

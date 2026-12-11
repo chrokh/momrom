@@ -1459,3 +1459,45 @@ fn one_game_one_rom_takes_a_complete_version_before_an_incomplete_one() {
     assert_eq!(p.copies.len(), 2);
     assert_eq!(p.generated.len(), 3);
 }
+
+#[test]
+fn an_ecm_file_is_copied_as_the_image_it_holds() {
+    let mut b = crate::scan::ecm_builder();
+    b.mode2([0, 2, 0], [0, 0, 8, 0], &[3u8; 2048], false);
+    b.mode2([0, 2, 1], [0, 0, 0x20, 0], &[4u8; 2324], true);
+    let (ecm, image) = b.finish();
+    let d = [redump_dat(&[(
+        "Quest (Europe)".to_string(),
+        vec![
+            (
+                "Quest (Europe).cue".to_string(),
+                cue_for("Quest (Europe).bin"),
+            ),
+            ("Quest (Europe).bin".to_string(), image.clone()),
+        ],
+    )])];
+    let dir = temp_dir("ecm");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // Its size says nothing about the image, so it is read anyway.
+    fs::write(input.join("quest.bin.ecm"), &ecm).unwrap();
+    fs::write(input.join("quest.bin.sbi"), b"not this one").unwrap();
+    fs::write(input.join("quest.sbi"), b"sbi data").unwrap();
+
+    let (_, p) = plan(&d, &input, &Filter::default());
+    assert_eq!(p.copies.len(), 1);
+    assert_eq!(p.copies[0].kind, CopyKind::EcmImage);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    let folder = out.join("roms/psx/Quest (Europe)");
+    assert_eq!(fs::read(folder.join("Quest (Europe).bin")).unwrap(), image);
+    assert_eq!(
+        fs::read(folder.join("Quest (Europe).cue")).unwrap(),
+        cue_for("Quest (Europe).bin")
+    );
+    assert_eq!(
+        fs::read(folder.join("Quest (Europe).sbi")).unwrap(),
+        b"sbi data"
+    );
+}

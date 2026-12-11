@@ -19,6 +19,7 @@
 
 mod archive;
 mod cache;
+mod ecm;
 mod hash;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,25 @@ pub(crate) use archive::{
 };
 pub use cache::{Cache, CacheSaving};
 pub use hash::{Hashes, HeaderKind};
+
+/// Builds ECM files for tests.
+#[cfg(test)]
+pub(crate) fn ecm_builder() -> ecm::build::Builder {
+    ecm::build::Builder::new()
+}
+
+/// The disc image an ECM file holds, or `None` if it is not a valid ECM
+/// file.
+pub(crate) fn decode_ecm(data: &[u8]) -> Option<Vec<u8>> {
+    let rest = data.strip_prefix(&ecm::MAGIC)?;
+    let mut image = Vec::new();
+    ecm::decode(&mut &rest[..], &mut |d| {
+        image.extend_from_slice(d);
+        Ok(())
+    })
+    .ok()?;
+    Some(image)
+}
 
 use cache::{CachedEntry, CachedFile, Stamp};
 
@@ -572,10 +592,21 @@ impl Collected<'_> {
     fn replay(&mut self, path: &Path, archive: Option<ArchiveFormat>, cached: &CachedFile) -> bool {
         // Loose files are judged by size alone, as when they are read.
         let stored_crc = |e: &CachedEntry| if archive.is_some() { e.crc32 } else { None };
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let name = |e: &'_ CachedEntry| -> String {
+            if archive.is_some() {
+                e.name.clone()
+            } else {
+                file_name.to_string()
+            }
+        };
         if cached
             .entries
             .iter()
-            .any(|e| e.hashed.is_none() && self.is_candidate(e.size, stored_crc(e)))
+            .any(|e| e.hashed.is_none() && self.is_candidate(&name(e), e.size, stored_crc(e)))
         {
             return false;
         }
@@ -591,7 +622,7 @@ impl Collected<'_> {
                 },
             };
             match &e.hashed {
-                Some(h) if self.is_candidate(e.size, stored_crc(e)) => {
+                Some(h) if self.is_candidate(&name(e), e.size, stored_crc(e)) => {
                     self.from_cache += 1;
                     self.files.push(ScannedFile {
                         source,
@@ -619,7 +650,11 @@ impl Collected<'_> {
         let source = || Source::Loose {
             path: path.to_path_buf(),
         };
-        if !self.is_candidate(size, None) {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if !self.is_candidate(name, size, None) {
             return self.skip(UnreadFile {
                 source: source(),
                 size,
@@ -644,8 +679,11 @@ impl Collected<'_> {
         self.unread.push(file);
     }
 
-    fn is_candidate(&self, size: u64, crc32: Option<u32>) -> bool {
-        self.candidate.is_none_or(|c| c(size, crc32))
+    /// Whether a file named `name` (a loose file's name, or an archive
+    /// entry) is worth reading. ECM files always are, since their size says
+    /// nothing about the size of the image they hold.
+    fn is_candidate(&self, name: &str, size: u64, crc32: Option<u32>) -> bool {
+        ecm::is_ecm_name(name) || self.candidate.is_none_or(|c| c(size, crc32))
     }
 
     fn found(&mut self, source: Source, h: hash::Hashed) {

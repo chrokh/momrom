@@ -204,6 +204,19 @@ pub struct PlannedCopy {
     pub game: GameId,
     /// Index into [`crate::dat::Game::roms`].
     pub rom: usize,
+    /// What is written: the file as it is, or what it holds.
+    pub kind: CopyKind,
+}
+
+/// What a [`PlannedCopy`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKind {
+    /// The file, byte for byte.
+    AsIs,
+    /// The disc image an ECM file holds, decoded, since emulators cannot
+    /// read ECM. The size and hashes of the copy are those of the image,
+    /// which the DAT lists, so it is checked like any other copy.
+    EcmImage,
 }
 
 /// A found version that the filter left out.
@@ -426,8 +439,16 @@ impl Followers {
     }
 
     /// The follower next to `source` with the same name, if there is one.
+    /// `game.bin.ecm` counts as `game.bin`.
     fn of(&self, source: &Source) -> Option<&(Kept, u64)> {
-        self.by_stem.get(&stem_key(source).0)
+        let (mut stem, ext) = stem_key(source);
+        if ext.eq_ignore_ascii_case("ecm")
+            && let Some((inner, e)) = stem.rsplit_once('.')
+            && !e.contains(['/', '\\', '\0'])
+        {
+            stem = inner.to_string();
+        }
+        self.by_stem.get(&stem)
     }
 }
 
@@ -493,17 +514,27 @@ fn add_game(
             continue;
         }
         let file = &scan.files[m.chosen.file.0];
+        // An ECM file is copied as the image it holds.
+        let (kind, hashes) = match file
+            .headerless
+            .iter()
+            .find(|h| h.header == HeaderKind::Ecm && m.chosen.header == Some(HeaderKind::Ecm))
+        {
+            Some(h) => (CopyKind::EcmImage, h.hashes),
+            None => (CopyKind::AsIs, file.hashes),
+        };
         placed.insert(m.rom, dest.clone());
         plan.copies.push(PlannedCopy {
             file: m.chosen.file,
             source: file.source.clone(),
-            size: file.hashes.size,
-            crc32: file.hashes.crc32,
-            sha1: file.hashes.sha1,
+            size: hashes.size,
+            crc32: hashes.crc32,
+            sha1: hashes.sha1,
             dest,
             dat: found.dat,
             game: found.game,
             rom: m.rom,
+            kind,
         });
     }
     if !dat.system.is_disc() {
@@ -828,7 +859,13 @@ pub fn write(
                 Err(e) => Err(CopyError::Read(e.clone())),
                 Ok(data) => match data.get(entry_of(&copy.source)) {
                     None => Err(CopyError::Changed),
-                    Some(bytes) => write_one(copy, bytes, output),
+                    Some(bytes) => match copy.kind {
+                        CopyKind::AsIs => write_one(copy, bytes, output),
+                        CopyKind::EcmImage => match scan::decode_ecm(bytes) {
+                            Some(image) => write_one(copy, &image, output),
+                            None => Err(CopyError::Changed),
+                        },
+                    },
                 },
             };
             match result {
