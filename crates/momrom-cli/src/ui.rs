@@ -98,6 +98,35 @@ impl ProgressLine {
     }
 }
 
+/// Text from outside momrom (file and entry names, game names from the
+/// DATs, error messages), made safe to print: control characters, which
+/// could move the cursor, change colors or rewrite the terminal's title,
+/// and the characters that reverse the direction of text are shown escaped
+/// (`\u{1b}`, `\n`) instead.
+pub fn safe(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    if !text.chars().any(is_unsafe) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_unsafe(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn is_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
 /// Cut `text` to at most `max` characters, ending with `…` if cut.
 pub fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -134,6 +163,16 @@ mod tests {
         assert_eq!(bytes(1_234_567), "1.2 MB");
         assert_eq!(bytes(999_999), "1.0 MB");
         assert_eq!(bytes(4_700_000_000), "4.7 GB");
+    }
+
+    #[test]
+    fn control_characters_are_escaped() {
+        assert_eq!(safe("Game (USA).sfc"), "Game (USA).sfc");
+        assert_eq!(safe("Spiel (Europa) – Ü.sfc"), "Spiel (Europa) – Ü.sfc");
+        assert_eq!(safe("a\x1b[31mb"), "a\\u{1b}[31mb");
+        assert_eq!(safe("a\nb\rc\td"), "a\\nb\\rc\\td");
+        assert_eq!(safe("a\u{9b}b"), "a\\u{9b}b");
+        assert_eq!(safe("a\u{202e}b"), "a\\u{202e}b");
     }
 
     #[test]

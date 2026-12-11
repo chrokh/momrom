@@ -316,6 +316,39 @@ fn leftovers_copies_everything_else() {
     );
 }
 
+/// Names in the input can hold anything: control characters are escaped in
+/// the terminal, and a cell that would start a formula is defused in the
+/// reports. Windows does not allow control characters in names.
+#[cfg(unix)]
+#[test]
+fn hostile_names_are_escaped_in_the_terminal_and_the_reports() {
+    let dir = temp_dir("hostile-names");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(dir.join("snes.dat"), matching_dat()).unwrap();
+    std::fs::write(input.join("=HYPERLINK(1)\x1b]0;title\x07.sfc"), b"wxyz").unwrap();
+    let out = momrom()
+        .args(["clean", "--verbose", "--dat"])
+        .arg(dir.join("snes.dat"))
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(!stdout.contains(['\x1b', '\x07']), "{stdout:?}");
+    assert!(
+        stdout.contains(r"=HYPERLINK(1)\u{1b}]0;title\u{7}.sfc"),
+        "{stdout}"
+    );
+    let files = std::fs::read_to_string(dir.join("out").join("momrom-files.csv")).unwrap();
+    assert!(
+        files.contains("\n'=HYPERLINK(1)\x1b]0;title\x07.sfc,4,"),
+        "{files:?}"
+    );
+}
+
 #[test]
 fn dry_run_writes_nothing() {
     let run = clean_run("dry", &matching_dat(), &["--dry-run"]);

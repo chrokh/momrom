@@ -116,7 +116,7 @@ fn main() -> ExitCode {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
             Ok(order) => ("1g1r", &a.common, Some(order), false),
             Err(e) => {
-                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         },
@@ -128,14 +128,14 @@ fn main() -> ExitCode {
     // Before anything else, also with --dry-run, so the user learns early
     // that a real run would stop.
     if let Err(e) = output::check_folders(&args.input, &args.output) {
-        eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+        eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
         return ExitCode::FAILURE;
     }
 
     let loaded = match dat::load(&args.dat) {
         Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
             return ExitCode::FAILURE;
         }
     };
@@ -173,7 +173,7 @@ fn main() -> ExitCode {
             paint(ERROR, "✗ error:")
         );
         for (name, values) in known {
-            eprintln!("  {name} in your DATs: {values}");
+            eprintln!("  {name} in your DATs: {}", ui::safe(values));
         }
         return ExitCode::FAILURE;
     }
@@ -183,7 +183,7 @@ fn main() -> ExitCode {
         Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
             Ok(r) => Some(r),
             Err(e) => {
-                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         },
@@ -194,7 +194,7 @@ fn main() -> ExitCode {
         Some(given) => match select::resolve_languages(given, &loaded.dats) {
             Ok(l) => Some(l),
             Err(e) => {
-                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         },
@@ -204,7 +204,7 @@ fn main() -> ExitCode {
     let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
         Ok(report) => report,
         Err(e) => {
-            eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
             return ExitCode::FAILURE;
         }
     };
@@ -278,7 +278,7 @@ fn copy_files(
     println!(
         "{}  {}",
         paint(BOLD, title),
-        paint(DIM, args.output.display())
+        paint(DIM, ui::safe(args.output.display()))
     );
 
     let written = if args.dry_run {
@@ -294,14 +294,14 @@ fn copy_files(
                 "  {} / {} files · {}",
                 ui::count(done),
                 ui::count(total),
-                dest.display()
+                ui::safe(dest.display())
             ));
         });
         progress.clear();
         match result {
             Ok(report) => Some(report),
             Err(e) => {
-                eprintln!("{} {e}", paint(ERROR, "✗ error:"));
+                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         }
@@ -425,7 +425,7 @@ fn copy_files(
             ui::plural(failed.len(), "game", "games")
         );
         for (game, error) in &failed {
-            println!("    {game}  {}", paint(DIM, error));
+            println!("    {}  {}", ui::safe(game), paint(DIM, ui::safe(error)));
         }
     }
 
@@ -452,7 +452,7 @@ fn copy_files(
             ui::plural(followers_failed.len(), "file", "files")
         );
         for (name, error) in &followers_failed {
-            println!("    {name}  {}", paint(DIM, error));
+            println!("    {name}  {}", paint(DIM, ui::safe(error)));
         }
     }
     if !not_kept.is_empty() {
@@ -462,7 +462,7 @@ fn copy_files(
             ui::plural(not_kept.len(), "file", "files")
         );
         for (name, error) in &not_kept {
-            println!("    {name}  {}", paint(DIM, error));
+            println!("    {name}  {}", paint(DIM, ui::safe(error)));
         }
     }
 
@@ -504,13 +504,14 @@ fn copy_files(
     ) {
         Ok(paths) => {
             for path in paths {
-                println!("  📄 {}", path.display());
+                println!("  📄 {}", ui::safe(path.display()));
             }
         }
         Err(e) => {
             eprintln!(
-                "{} could not write the reports: {e}",
-                paint(ERROR, "✗ error:")
+                "{} could not write the reports: {}",
+                paint(ERROR, "✗ error:"),
+                ui::safe(e)
             );
             return ExitCode::FAILURE;
         }
@@ -524,19 +525,22 @@ fn copy_files(
 
 /// A path relative to the input folder, for display.
 fn shown(input: &Path, path: &Path) -> String {
-    path.strip_prefix(input)
-        .ok()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    ui::safe(
+        path.strip_prefix(input)
+            .ok()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(path)
+            .display(),
+    )
 }
 
 /// A loose file or archive entry, for display: `sub/a.zip › Game.sfc`.
 fn shown_source(input: &Path, source: &Source) -> String {
     match source {
         Source::Loose { path } => shown(input, path),
-        Source::Archived { archive, entry, .. } => format!("{} › {entry}", shown(input, archive)),
+        Source::Archived { archive, entry, .. } => {
+            format!("{} › {}", shown(input, archive), ui::safe(entry))
+        }
     }
 }
 
@@ -545,7 +549,7 @@ fn kept_name(input: &Path, from: &output::Kept) -> String {
     match from {
         output::Kept::File(path) => shown(input, path),
         output::Kept::Entry { archive, entry, .. } => {
-            format!("{} › {entry}", shown(input, archive))
+            format!("{} › {}", shown(input, archive), ui::safe(entry))
         }
     }
 }
@@ -591,7 +595,7 @@ fn print_matches(
         println!("{line}");
     }
 
-    let name = |dat: usize, game| &dats[dat].game(game).name;
+    let name = |dat: usize, game| ui::safe(&dats[dat].game(game).name);
     let file = |f: &FileMatch| {
         let mut text = shown_source(input, &scan.files[f.file.0].source);
         if f.header.is_some() {
@@ -674,7 +678,7 @@ fn scan_input(
     println!(
         "{}  {}",
         paint(BOLD, "🔍 Scanning"),
-        paint(DIM, input.display())
+        paint(DIM, ui::safe(input.display()))
     );
     let shown = |path: &Path| shown(input, path);
     let mut progress = ui::ProgressLine::new();
@@ -690,9 +694,10 @@ fn scan_input(
     let mut cache = cache_path.as_deref().map(|p| {
         Cache::load(p).unwrap_or_else(|e| {
             println!(
-                "  {} could not read the checksum cache {}: {e}",
+                "  {} could not read the checksum cache {}: {}",
                 paint(WARN, "⚠"),
-                p.display()
+                ui::safe(p.display()),
+                ui::safe(e)
             );
             Cache::default()
         })
@@ -727,9 +732,10 @@ fn scan_input(
     if let (Some(e), Some(path)) = (&report.cache_error, &cache_path) {
         progress.clear();
         println!(
-            "  {} could not save the checksum cache {}: {e}",
+            "  {} could not save the checksum cache {}: {}",
             paint(WARN, "⚠"),
-            path.display()
+            ui::safe(path.display()),
+            ui::safe(e)
         );
     }
     progress.clear();
@@ -765,7 +771,11 @@ fn scan_input(
         );
         if verbose {
             for p in &report.problems {
-                println!("    {}  {}", problem_name(input, p), paint(DIM, &p.reason));
+                println!(
+                    "    {}  {}",
+                    problem_name(input, p),
+                    paint(DIM, ui::safe(&p.reason))
+                );
             }
         }
     }
@@ -776,13 +786,17 @@ fn scan_input(
 fn problem_name(input: &Path, p: &ScanProblem) -> String {
     let path = shown(input, &p.path);
     match &p.entry {
-        Some(entry) => format!("{path} › {entry}"),
+        Some(entry) => format!("{path} › {}", ui::safe(entry)),
         None => path,
     }
 }
 
 fn print_dats(path: &std::path::Path, loaded: &Loaded) {
-    println!("{}  {}", paint(BOLD, "📚 DATs"), paint(DIM, path.display()));
+    println!(
+        "{}  {}",
+        paint(BOLD, "📚 DATs"),
+        paint(DIM, ui::safe(path.display()))
+    );
 
     let width = loaded
         .dats
@@ -795,7 +809,7 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
             .source
             .as_deref()
             .and_then(|p| p.file_name())
-            .map(|f| f.to_string_lossy().into_owned())
+            .map(|f| ui::safe(f.to_string_lossy()))
             .unwrap_or_default();
         let mut line = format!(
             "  {} {}  {:>13}  {:>14}  {}",
@@ -838,9 +852,9 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
             let file = s
                 .path
                 .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
+                .map(|f| ui::safe(f.to_string_lossy()))
                 .unwrap_or_default();
-            println!("    {}  {}", file, paint(DIM, s.short_reason()));
+            println!("    {}  {}", file, paint(DIM, ui::safe(s.short_reason())));
         }
     }
 }

@@ -662,12 +662,20 @@ impl Csv {
     }
 }
 
-/// A CSV cell, quoted when needed (RFC 4180).
+/// One CSV cell. A cell that a spreadsheet would read as a formula (it
+/// starts with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a `'` in
+/// front, so opening the report can never run a formula hidden in a file
+/// name or a DAT. Then quoted when needed (RFC 4180).
 fn csv_cell(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
     if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
-        s.to_string()
+        s
     }
 }
 
@@ -680,5 +688,21 @@ mod tests {
         assert_eq!(csv_cell("Game (USA)"), "Game (USA)");
         assert_eq!(csv_cell("Game (Japan, USA)"), "\"Game (Japan, USA)\"");
         assert_eq!(csv_cell("a \"b\""), "\"a \"\"b\"\"\"");
+    }
+
+    #[test]
+    fn csv_cells_never_start_a_formula() {
+        assert_eq!(csv_cell("=1+1"), "'=1+1");
+        assert_eq!(csv_cell("+1"), "'+1");
+        assert_eq!(csv_cell("-1.sfc"), "'-1.sfc");
+        assert_eq!(csv_cell("@SUM(A1)"), "'@SUM(A1)");
+        assert_eq!(csv_cell("\tx"), "'\tx");
+        assert_eq!(csv_cell("\rx"), "\"'\rx\"");
+        assert_eq!(
+            csv_cell("=HYPERLINK(\"x\",\"y\")"),
+            "\"'=HYPERLINK(\"\"x\"\",\"\"y\"\")\""
+        );
+        assert_eq!(csv_cell("a=b"), "a=b");
+        assert_eq!(csv_cell(""), "");
     }
 }
