@@ -667,34 +667,31 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         }
     );
 
-    let [games, files] =
+    let [games, files, _] =
         write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     assert_eq!(games, out.join(GAMES_REPORT));
     assert_eq!(files, out.join(FILES_REPORT));
 
     let csv = fs::read_to_string(&games).unwrap();
     let lines: Vec<_> = csv.lines().collect();
-    assert_eq!(
-        lines[0],
-        "system,game,group,status,part missing,output,source"
-    );
+    assert_eq!(lines[0], "system,game,group,status,output,source");
     assert_eq!(
         lines[1],
         format!(
-            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,,{},usa.sfc"#,
+            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,{},usa.sfc"#,
             csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
         )
     );
     assert_eq!(
         lines[2],
-        r#"snes,Game (Europe),"Game (Japan, USA)",missing,,,"#
+        r#"snes,Game (Europe),"Game (Japan, USA)",missing,,"#
     );
     assert_eq!(
         lines[3],
-        r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,,beta.sfc"#
+        r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,beta.sfc"#
     );
     assert!(
-        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,,roms"),
+        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,roms"),
         "{}",
         lines[4]
     );
@@ -1447,7 +1444,7 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(
         games.contains(&format!(
-            "psx,Quest (Europe),Quest,copied,,{},\n",
+            "psx,Quest (Europe),Quest,copied,{},\n",
             csv_path(&["roms", "psx", "Quest (Europe).m3u"])
         )),
         "{games}"
@@ -1463,11 +1460,30 @@ fn a_disc_with_a_part_missing_is_left_out_unless_included() {
     // Only disc 1 of the USA version.
     fs::write(input.join("usa 1.bin"), rom(2352 * 2, 3)).unwrap();
 
-    let (_, p) = plan(&d, &input, &Filter::default());
+    let (scan, p) = plan(&d, &input, &Filter::default());
     assert!(p.copies.is_empty() && p.generated.is_empty());
     assert_eq!(
         p.excluded[0].reason,
         Exclusion::Type(ExcludableType::Incomplete)
+    );
+    // The incomplete report says what is missing, file by file.
+    let out = dir.join("out");
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let disc2 = rom(2352 * 2, 4);
+    assert_eq!(
+        fs::read_to_string(out.join(INCOMPLETE_REPORT)).unwrap(),
+        format!(
+            "system,game,file,size,crc32\n\
+             psx,Quest (USA),Quest (USA) (Disc 2).cue,{},{:08x}\n\
+             psx,Quest (USA),Quest (USA) (Disc 2).bin,{},{:08x}\n",
+            cue_for("Quest (USA) (Disc 2).bin").len(),
+            crc32fast::hash(&cue_for("Quest (USA) (Disc 2).bin")),
+            disc2.len(),
+            crc32fast::hash(&disc2),
+        )
     );
 
     let filter = Filter {
@@ -2016,15 +2032,15 @@ fn a_shared_audio_track_does_not_make_another_disc_found() {
     write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(
-        games.contains("psx,Racer (USA),Racer,missing,,,\n"),
+        games.contains("psx,Racer (USA),Racer,missing,,\n"),
         "{games}"
     );
     assert!(
-        games.contains("psx,Other Racer (Japan),Other Racer,missing,,,\n"),
+        games.contains("psx,Other Racer (Japan),Other Racer,missing,,\n"),
         "{games}"
     );
     assert!(!games.contains("incomplete"), "{games}");
-    assert!(games.starts_with("system,game,group,status,part missing,output,source\n"));
+    assert!(games.starts_with("system,game,group,status,output,source\n"));
 }
 
 #[test]

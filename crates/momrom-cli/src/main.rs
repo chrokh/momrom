@@ -259,7 +259,7 @@ fn main() -> ExitCode {
 
 /// Copy (or, with --dry-run, only plan), then print totals per system.
 /// What happened to each DAT entry, and which files were not recognized, go
-/// to the two reports in the output folder; a dry run writes nothing, so it
+/// to the reports in the output folder; a dry run writes nothing, so it
 /// only prints the totals.
 fn copy_files(
     args: &CommonArgs,

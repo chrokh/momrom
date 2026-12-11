@@ -72,7 +72,8 @@ collection/
 ├── bios/gba_bios.bin, scph5501.bin, ...
 ├── leftovers/        clean --copy-leftovers only: everything else, with its original folders
 ├── momrom-games.csv
-└── momrom-files.csv
+├── momrom-files.csv
+└── momrom-incomplete.csv
 ```
 
 `roms/` and `bios/` match the folders of handhelds such as Knulli.
@@ -101,10 +102,11 @@ PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc,
 
 ## Reports
 
-The terminal only shows a summary. A real run also writes two spreadsheets (CSV files) into the output folder, so you can see exactly what happened:
+The terminal only shows a summary. A real run also writes three spreadsheets (CSV files) into the output folder, so you can see exactly what happened:
 
 - **`momrom-games.csv`** lists every game in your DATs: whether it was copied, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
 - **`momrom-files.csv`** lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
+- **`momrom-incomplete.csv`** lists, for every disc game you have only part of, each file that is missing, with its size and CRC32 from the DAT, so you know what to look for. Often it is just the cue sheet.
 
 Every cell holds one value, so the files sort and filter well in any spreadsheet program.
 
@@ -117,7 +119,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 - momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM images that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
 - **A run that stopped can be continued.** If the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The same works after you add files to the input. The reports then cover everything, as if the run had never stopped.
-- If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own two reports are the only files it replaces.
+- If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only files it replaces.
 - There is no sync mode. To get a different result, such as other regions first, run it into a new folder.
 - The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`), and `--no-cache` turns it off.
 - `--dry-run` shows what would happen without writing anything to the output folder.

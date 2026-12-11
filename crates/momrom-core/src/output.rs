@@ -12,7 +12,7 @@
 //! other way around), and it must be empty, not exist, or hold an earlier
 //! run of the same plan (see [`check_output`]). Files are always plain
 //! copies, nothing in the output is ever deleted or replaced (except
-//! momrom's own two reports), and `--dry-run` writes nothing.
+//! momrom's own reports), and `--dry-run` writes nothing.
 //!
 //! Use it in these steps:
 //!
@@ -58,7 +58,8 @@ pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_l
 /// data, which emulators need next to the disc, under the disc's name.
 pub const FOLLOWER_EXTENSION: &str = "sbi";
 pub use report::{
-    FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
+    FILES_REPORT, Failure, GAMES_REPORT, INCOMPLETE_REPORT, Outcome, REPORTS, Status, Totals,
+    outcomes, write_reports,
 };
 
 /// The root folder for games, with one folder per system.

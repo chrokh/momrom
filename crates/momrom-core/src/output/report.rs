@@ -82,6 +82,13 @@ pub const GAMES_REPORT: &str = "momrom-games.csv";
 /// The report on every input file, in the root of the output folder.
 pub const FILES_REPORT: &str = "momrom-files.csv";
 
+/// The report on what is missing from incomplete versions of disc games:
+/// one row per missing file, in the root of the output folder.
+pub const INCOMPLETE_REPORT: &str = "momrom-incomplete.csv";
+
+/// Every report, in the order [`write_reports`] writes them.
+pub const REPORTS: [&str; 3] = [GAMES_REPORT, FILES_REPORT, INCOMPLETE_REPORT];
+
 /// What happened to one DAT entry (one version of a game).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
@@ -264,21 +271,23 @@ pub fn outcomes(
     out
 }
 
-/// Write both reports into `output`, as new files, and return their paths
-/// (games first).
+/// Write the reports into `output`, replacing those of an earlier run of the
+/// same plan, and return their paths, in the order of [`REPORTS`].
 ///
 /// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
 ///   entry, in DAT order. For `1g1r`, one row per game group with its
 ///   traffic light, in DAT order: the game is the chosen version, or the
 ///   group's parent if none was chosen. Columns: system, game, group,
-///   status, output, source (`clean` adds part missing, for discs, after
-///   the status). A game
+///   status, output, source. A game
 ///   with several files gets one row per file.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
 ///   and game, sorted by path. Columns: file, size, crc32, status, reason,
 ///   system, game, output. The status is [`TAKEN`] (in the collection) or
 ///   [`SKIPPED`] (not in it; maybe in `leftovers/`), and the reason says why, e.g. `verified`, `duplicate`, `beta`, `worse region`,
 ///   `not in DATs` or `damaged archive`.
+/// - [`INCOMPLETE_REPORT`]: one row per file that an incomplete version of a
+///   disc game lacks, in DAT order. Columns: system, game, file, size,
+///   crc32, from the DAT. Written even when it has no rows.
 ///
 /// Every cell holds one value.
 ///
@@ -295,7 +304,7 @@ pub fn write_reports(
     choices: Option<&[GroupChoice]>,
     plan: &Plan,
     written: &WriteReport,
-) -> io::Result<[PathBuf; 2]> {
+) -> io::Result<[PathBuf; 3]> {
     // Where each file copied to leftovers/ went.
     let failed: BTreeSet<&Path> = written
         .leftovers_failed
@@ -411,15 +420,7 @@ pub fn write_reports(
             }
         }
     } else {
-        csv.row(&[
-            "system",
-            "game",
-            "group",
-            "status",
-            "part missing",
-            "output",
-            "source",
-        ])?;
+        csv.row(&["system", "game", "group", "status", "output", "source"])?;
         for o in outcomes {
             let dat = &dats[o.dat];
             let status = match &o.status {
@@ -430,21 +431,12 @@ pub fn write_reports(
                 Status::Failed(_) => "failed",
                 Status::Missing => "missing",
             };
-            // The files of a disc game are all needed (parts). Several ROMs
-            // of a cartridge game are alternatives, and any one is the whole
-            // game, so a missing one says nothing.
-            let part_missing = if dat.system.is_disc() && !o.missing_variants.is_empty() {
-                "yes"
-            } else {
-                ""
-            };
             for (output, source) in files_of(Some(o)) {
                 csv.row(&[
                     system_folder(dat),
                     &dat.game(o.game).name,
                     group_name(o.dat, o.game),
                     status,
-                    part_missing,
                     &output,
                     &source,
                 ])?;
@@ -538,7 +530,29 @@ pub fn write_reports(
         ])?;
     }
     csv.finish()?;
-    Ok([games, files])
+
+    // What each incomplete version of a disc game lacks, so the user knows
+    // which file to look for. Written even when empty, so a run into a
+    // folder with an earlier report never leaves an old list behind.
+    let incomplete = output.join(INCOMPLETE_REPORT);
+    let mut csv = Csv::create(&incomplete)?;
+    csv.row(&["system", "game", "file", "size", "crc32"])?;
+    for g in matched.games.iter().filter(|g| g.incomplete) {
+        let dat = &dats[g.dat];
+        let game = dat.game(g.game);
+        for &r in &g.missing_variants {
+            let rom = &game.roms[r];
+            csv.row(&[
+                system_folder(dat),
+                &game.name,
+                &rom.name,
+                &rom.size.to_string(),
+                &rom.crc32.map(|c| format!("{c:08x}")).unwrap_or_default(),
+            ])?;
+        }
+    }
+    csv.finish()?;
+    Ok([games, files, incomplete])
 }
 
 fn exclusion_reason(e: &Exclusion) -> &'static str {
