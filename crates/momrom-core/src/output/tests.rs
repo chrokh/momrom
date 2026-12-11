@@ -1654,9 +1654,12 @@ fn bios_files_knulli_uses_go_straight_in_bios_under_its_names() {
         game(
             "1",
             None,
-            "[BIOS] Game Boy Advance (World)",
+            "[BIOS] Nintendo Game Boy Advance Boot ROM (World)",
             r#" isbios="yes""#,
-            &[rom_xml("[BIOS] Game Boy Advance (World).gba", &known)],
+            &[rom_xml(
+                "[BIOS] Nintendo Game Boy Advance Boot ROM (World).gba",
+                &known
+            )],
         ),
         game(
             "2",
