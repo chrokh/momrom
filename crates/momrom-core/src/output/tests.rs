@@ -1636,7 +1636,7 @@ fn a_full_disk_is_its_own_error() {
 }
 
 #[test]
-fn bios_files_knulli_uses_go_straight_in_bios_under_its_names() {
+fn bios_files_with_a_standard_name_go_straight_in_bios() {
     let known = rom(1024, 70);
     let other = rom(1024, 71);
     let d = Dat::parse_str(&format!(
