@@ -35,7 +35,7 @@ enum Command {
     /// Copy every verified file into a clean folder. Every region and
     /// language is kept unless you filter with --regions or --languages;
     /// demos, betas and the like are left out unless you --include them.
-    /// With --leftovers, everything else goes to leftovers/, so you can
+    /// With --copy-leftovers, everything else goes to leftovers/, so you can
     /// delete the input after.
     Clean(CleanArgs),
 }
@@ -49,7 +49,7 @@ struct CleanArgs {
     /// (unknown files, betas, ...) to leftovers/ in the output folder, so
     /// the input can be deleted afterwards.
     #[arg(long)]
-    leftovers: bool,
+    copy_leftovers: bool,
 }
 
 #[derive(Debug, Args)]
@@ -120,7 +120,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        Command::Clean(a) => ("clean", &a.common, None, a.leftovers),
+        Command::Clean(a) => ("clean", &a.common, None, a.copy_leftovers),
     };
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -234,7 +234,7 @@ fn main() -> ExitCode {
             None,
         ),
     };
-    // clean --leftovers: what is not in the collection goes to leftovers/,
+    // clean --copy-leftovers: what is not in the collection goes to leftovers/,
     // so the input can be deleted. Without it, only count what is left behind.
     let mut left_behind = 0;
     if choices.is_none() {
@@ -433,7 +433,7 @@ fn copy_files(
             ui::plural(left_behind, "other file is", "other files are"),
         );
         println!(
-            "    To copy them too, run clean again with --leftovers into a new, empty folder."
+            "    To copy them too, run clean again with --copy-leftovers into a new, empty folder."
         );
     } else if choices.is_none() && failed.is_empty() && not_kept.is_empty() {
         let state = if args.dry_run { "would be" } else { "is now" };

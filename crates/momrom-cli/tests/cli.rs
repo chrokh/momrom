@@ -256,7 +256,7 @@ fn clean_copies_verified_files_with_dat_names() {
         run.stdout.contains("1 other file is not in the output.")
             && run
                 .stdout
-                .contains("run clean again with --leftovers into a new, empty folder"),
+                .contains("run clean again with --copy-leftovers into a new, empty folder"),
         "{}",
         run.stdout
     );
@@ -280,7 +280,7 @@ fn clean_copies_verified_files_with_dat_names() {
 
 #[test]
 fn leftovers_copies_everything_else() {
-    let run = clean_run("leftovers", &matching_dat(), &["--leftovers"]);
+    let run = clean_run("leftovers", &matching_dat(), &["--copy-leftovers"]);
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     // The damaged zip is copied whole to leftovers/, so nothing is left behind.
     let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
