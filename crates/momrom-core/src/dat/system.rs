@@ -22,6 +22,18 @@ pub enum System {
     NeoGeoPocketColor,
     WonderSwan,
     WonderSwanColor,
+    Sg1000,
+    Sega32x,
+    SuperGrafx,
+    VirtualBoy,
+    PokemonMini,
+    Atari2600,
+    Atari5200,
+    ColecoVision,
+    Intellivision,
+    Vectrex,
+    Odyssey2,
+    Supervision,
     PlayStation,
 }
 
@@ -37,7 +49,7 @@ pub enum DatGroup {
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 15] = [
+    pub const ALL: [System; 27] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
@@ -52,6 +64,18 @@ impl System {
         System::NeoGeoPocketColor,
         System::WonderSwan,
         System::WonderSwanColor,
+        System::Sg1000,
+        System::Sega32x,
+        System::SuperGrafx,
+        System::VirtualBoy,
+        System::PokemonMini,
+        System::Atari2600,
+        System::Atari5200,
+        System::ColecoVision,
+        System::Intellivision,
+        System::Vectrex,
+        System::Odyssey2,
+        System::Supervision,
         System::PlayStation,
     ];
 
@@ -73,7 +97,31 @@ impl System {
             System::NeoGeoPocketColor => "SNK - NeoGeo Pocket Color",
             System::WonderSwan => "Bandai - WonderSwan",
             System::WonderSwanColor => "Bandai - WonderSwan Color",
+            System::Sg1000 => "Sega - SG-1000",
+            System::Sega32x => "Sega - 32X",
+            System::SuperGrafx => "NEC - PC Engine SuperGrafx",
+            System::VirtualBoy => "Nintendo - Virtual Boy",
+            System::PokemonMini => "Nintendo - Pokemon Mini",
+            System::Atari2600 => "Atari - 2600",
+            System::Atari5200 => "Atari - 5200",
+            System::ColecoVision => "Coleco - ColecoVision",
+            System::Intellivision => "Mattel - Intellivision",
+            System::Vectrex => "GCE - Vectrex",
+            System::Odyssey2 => "Magnavox - Odyssey2",
+            System::Supervision => "Watara - Supervision",
             System::PlayStation => "Sony - PlayStation",
+        }
+    }
+
+    /// Other names the DAT header may use for this system: No-Intro has
+    /// renamed some systems over the years.
+    fn other_dat_names(self) -> &'static [&'static str] {
+        match self {
+            System::Atari2600 => &["Atari - Atari 2600"],
+            System::Atari5200 => &["Atari - Atari 5200"],
+            System::Odyssey2 => &["Magnavox - Odyssey 2", "Magnavox - Odyssey^2"],
+            System::PokemonMini => &["Nintendo - Pok\u{e9}mon Mini"],
+            _ => &[],
         }
     }
 
@@ -110,6 +158,18 @@ impl System {
             System::NeoGeoPocketColor => "Neo Geo Pocket Color",
             System::WonderSwan => "WonderSwan",
             System::WonderSwanColor => "WonderSwan Color",
+            System::Sg1000 => "SG-1000",
+            System::Sega32x => "32X",
+            System::SuperGrafx => "SuperGrafx",
+            System::VirtualBoy => "Virtual Boy",
+            System::PokemonMini => "Pokémon Mini",
+            System::Atari2600 => "Atari 2600",
+            System::Atari5200 => "Atari 5200",
+            System::ColecoVision => "ColecoVision",
+            System::Intellivision => "Intellivision",
+            System::Vectrex => "Vectrex",
+            System::Odyssey2 => "Odyssey²",
+            System::Supervision => "Supervision",
             System::PlayStation => "PlayStation",
         }
     }
@@ -119,9 +179,12 @@ impl System {
     /// (Headered) (Parent-Clone)` is NES.
     pub fn from_header_name(name: &str) -> Option<System> {
         let base = strip_paren_suffixes(name);
-        System::ALL
-            .into_iter()
-            .find(|s| s.dat_name().eq_ignore_ascii_case(base))
+        System::ALL.into_iter().find(|s| {
+            s.dat_name().eq_ignore_ascii_case(base)
+                || s.other_dat_names()
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(base))
+        })
     }
 }
 
@@ -201,11 +264,33 @@ mod tests {
                 "Bandai - WonderSwan Color (Parent-Clone)",
                 System::WonderSwanColor,
             ),
+            ("Sega - SG-1000 (Parent-Clone)", System::Sg1000),
+            ("Sega - 32X (Parent-Clone)", System::Sega32x),
+            (
+                "NEC - PC Engine SuperGrafx (Parent-Clone)",
+                System::SuperGrafx,
+            ),
+            ("Nintendo - Virtual Boy (Parent-Clone)", System::VirtualBoy),
+            (
+                "Nintendo - Pokemon Mini (Parent-Clone)",
+                System::PokemonMini,
+            ),
+            ("Atari - 2600 (Parent-Clone)", System::Atari2600),
+            ("Atari - 5200 (Parent-Clone)", System::Atari5200),
+            ("Coleco - ColecoVision (Parent-Clone)", System::ColecoVision),
+            (
+                "Mattel - Intellivision (Parent-Clone)",
+                System::Intellivision,
+            ),
+            ("GCE - Vectrex (Parent-Clone)", System::Vectrex),
+            ("Magnavox - Odyssey2 (Parent-Clone)", System::Odyssey2),
+            ("Watara - Supervision (Parent-Clone)", System::Supervision),
+            ("Atari - Atari 2600 (Parent-Clone)", System::Atari2600),
+            ("Magnavox - Odyssey 2 (Parent-Clone)", System::Odyssey2),
         ] {
             assert_eq!(System::from_header_name(name), Some(system), "{name}");
             assert_eq!(system.dat_group(), DatGroup::NoIntro);
         }
-        assert_eq!(System::from_header_name("NEC - PC Engine SuperGrafx"), None);
         assert_eq!(
             System::from_header_name("NEC - PC Engine CD & TurboGrafx CD"),
             None

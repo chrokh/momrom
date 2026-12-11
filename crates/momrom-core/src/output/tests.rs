@@ -931,6 +931,18 @@ fn the_newer_cartridge_systems_get_their_own_folders() {
         ("SNK - NeoGeo Pocket Color", "ngc", "ngpc"),
         ("Bandai - WonderSwan", "ws", "wswan"),
         ("Bandai - WonderSwan Color", "wsc", "wswanc"),
+        ("Sega - SG-1000", "bin", "sg1000"),
+        ("Sega - 32X", "bin", "sega32x"),
+        ("NEC - PC Engine SuperGrafx", "bin", "supergrafx"),
+        ("Nintendo - Virtual Boy", "bin", "virtualboy"),
+        ("Nintendo - Pokemon Mini", "bin", "pokemini"),
+        ("Atari - 2600", "bin", "atari2600"),
+        ("Atari - 5200", "bin", "atari5200"),
+        ("Coleco - ColecoVision", "bin", "colecovision"),
+        ("Mattel - Intellivision", "bin", "intellivision"),
+        ("GCE - Vectrex", "bin", "vectrex"),
+        ("Magnavox - Odyssey2", "bin", "odyssey2"),
+        ("Watara - Supervision", "bin", "supervision"),
     ];
     let mut dats = Vec::new();
     let mut expected = Vec::new();

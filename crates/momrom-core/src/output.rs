@@ -814,6 +814,18 @@ pub fn system_folder(dat: &Dat) -> &'static str {
         System::NeoGeoPocketColor => "ngpc",
         System::WonderSwan => "wswan",
         System::WonderSwanColor => "wswanc",
+        System::Sg1000 => "sg1000",
+        System::Sega32x => "sega32x",
+        System::SuperGrafx => "supergrafx",
+        System::VirtualBoy => "virtualboy",
+        System::PokemonMini => "pokemini",
+        System::Atari2600 => "atari2600",
+        System::Atari5200 => "atari5200",
+        System::ColecoVision => "colecovision",
+        System::Intellivision => "intellivision",
+        System::Vectrex => "vectrex",
+        System::Odyssey2 => "odyssey2",
+        System::Supervision => "supervision",
         System::PlayStation => "psx",
     }
 }

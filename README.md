@@ -43,7 +43,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
 - **`clean --copy-leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
-- **Supported systems:** NES, SNES, Mega Drive, Master System, Game Gear, PC Engine, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Neo Geo Pocket, Neo Geo Pocket Color, WonderSwan, WonderSwan Color and PlayStation.
+- **Supported systems:** NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Virtual Boy, Pokémon Mini, Neo Geo Pocket, Neo Geo Pocket Color, WonderSwan, WonderSwan Color, Atari 2600, Atari 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision and PlayStation.
 
 ## Getting started
 
