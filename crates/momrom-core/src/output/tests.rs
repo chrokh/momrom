@@ -806,7 +806,7 @@ fn smd_files_are_copied_unchanged_as_smd() {
     ))
     .unwrap();
     let (_, p) = plan(&[md], &input, &Filter::default());
-    let dest = PathBuf::from("megadrive").join("Space Game (USA).smd");
+    let dest = PathBuf::from("roms/megadrive").join("Space Game (USA).smd");
     assert_eq!(
         p.copies.iter().map(|c| c.dest.clone()).collect::<Vec<_>>(),
         std::slice::from_ref(&dest)
