@@ -38,7 +38,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
 - **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64.
 
-## Safety promises
+## How momrom treats your files
 
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
@@ -46,7 +46,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - momrom only writes copies, and only into an **empty or new** output folder.
 - `--dry-run` shows what would happen without writing anything to the output folder.
 
-## What momrom will never do
+## What momrom does not do
 
 momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs.
 
