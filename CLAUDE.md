@@ -166,7 +166,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M5: `1g1r`: selection and traffic lights
 - [x] M6: v0.1: README polish, first release (real DATs were checked by hand with `check_dats` and real ROMs)
 - [x] M7: disc-based systems (#19): PlayStation from Redump DATs, discs as parts, cue sheets, playlists, `.sbi` files.
-- [ ] M8: compressed disc images: CHD and ECM. More disc systems later.
+- [x] M8: compressed disc images: CHD and ECM. More disc systems later.
 
 ## README tone
 
