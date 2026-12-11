@@ -160,15 +160,34 @@ fn output_may_be_missing_empty_or_hold_only_os_clutter() {
 }
 
 #[test]
-fn output_with_files_is_refused() {
+fn output_with_files_not_in_the_plan_is_refused() {
     let dir = temp_dir("check-not-empty");
     let input = dir.join("in");
     let out = dir.join("out");
     fs::create_dir_all(&input).unwrap();
-    fs::create_dir_all(&out).unwrap();
+    fs::create_dir_all(out.join("sub")).unwrap();
+    // OS clutter, also deeper down, does not count.
     fs::write(out.join("._Game.sfc"), b"x").unwrap();
-    let err = check_folders(&input, &out).unwrap_err();
-    assert!(matches!(err, FolderError::NotEmpty { .. }), "{err}");
+    fs::write(out.join("sub").join(".DS_Store"), b"x").unwrap();
+    // Whether the files fit is checked against the plan, later.
+    check_folders(&input, &out).unwrap();
+    assert_eq!(
+        check_output(&Plan::default(), &out, |_, _| {}).unwrap(),
+        Existing::default()
+    );
+
+    fs::write(out.join("sub").join("Game.sfc"), b"x").unwrap();
+    let err = check_output(&Plan::default(), &out, |_, _| {}).unwrap_err();
+    let FolderError::DoesNotFit { files, .. } = &err else {
+        panic!("{err}");
+    };
+    assert_eq!(
+        files,
+        &[MisfitFile {
+            path: Path::new("sub").join("Game.sfc"),
+            misfit: Misfit::NotInPlan
+        }]
+    );
     assert!(err.to_string().contains("never overwrites or deletes"));
 
     fs::write(dir.join("file"), b"x").unwrap();
@@ -437,7 +456,7 @@ fn copies_loose_zip_and_7z_files_byte_for_byte() {
 
     let out = dir.join("out");
     let mut events = 0;
-    let report = write(&p, &input, &out, |event| {
+    let report = write(&p, &input, &out, &Existing::default(), |event| {
         let WriteEvent::Progress { done, total, .. } = event else {
             panic!("nothing should go to leftovers/");
         };
@@ -465,9 +484,10 @@ fn copies_loose_zip_and_7z_files_byte_for_byte() {
         loose
     );
 
-    // A second run into the same folder is refused before writing.
-    let err = write(&p, &input, &out, |_| {}).unwrap_err();
-    assert!(matches!(err, FolderError::NotEmpty { .. }), "{err}");
+    // A second run that was not checked against the folder is refused
+    // before writing.
+    let err = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap_err();
+    assert!(matches!(err, FolderError::DoesNotFit { .. }), "{err}");
 }
 
 #[test]
@@ -489,7 +509,7 @@ fn a_file_that_changed_since_the_scan_is_not_copied() {
     fs::remove_file(input.join("b.sfc")).unwrap();
 
     let out = dir.join("out");
-    let report = write(&p, &input, &out, |_| {}).unwrap();
+    let report = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert_eq!(report.copied, 0);
     assert_eq!(report.failed.len(), 2);
     assert_eq!(report.failed[0].error, CopyError::Changed);
@@ -523,7 +543,7 @@ fn a_file_that_grew_or_shrank_is_removed_again() {
     write_7z(&input.join("c.7z"), &[("c.sfc", &rom(4096, 98))]);
 
     let out = dir.join("out");
-    let report = write(&p, &input, &out, |_| {}).unwrap();
+    let report = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert_eq!(report.copied, 0);
     let errors: Vec<_> = report.failed.iter().map(|f| f.error.clone()).collect();
     assert_eq!(errors, vec![CopyError::Changed; 3]);
@@ -555,7 +575,7 @@ fn one_rom_used_by_two_games_is_copied_twice() {
     ])];
     let (_, p) = plan(&d, &input, &Filter::default());
     let out = dir.join("out");
-    let report = write(&p, &input, &out, |_| {}).unwrap();
+    let report = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert_eq!(report.copied, 2);
     let sys = out.join(SNES);
     assert_eq!(fs::read(sys.join("First (USA).sfc")).unwrap(), data);
@@ -618,7 +638,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     // A dry run has outcomes too.
     let dry = outcomes(&d, &scan, &matched, &p, None);
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
     assert_eq!(dry, all);
 
@@ -712,8 +732,13 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         ]
     );
 
-    // The reports are new files too: they never replace anything.
-    assert!(write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).is_err());
+    // The reports are the only files momrom replaces: writing them again
+    // gives the same files, and leaves no temporary file behind.
+    let before = files_in(&out);
+    let games = fs::read(out.join(GAMES_REPORT)).unwrap();
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    assert_eq!(files_in(&out), before);
+    assert_eq!(fs::read(out.join(GAMES_REPORT)).unwrap(), games);
 }
 
 /// A relative path as the report writes it, quoted if needed.
@@ -802,7 +827,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
 
     // The copy is the user's file, header and all.
     let out = dir.join("out");
-    write(&p, &input, &out, |_| {}).unwrap();
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert_eq!(
         fs::read(out.join("roms/nes").join("Ball Game (USA).nes")).unwrap(),
         headered
@@ -865,7 +890,7 @@ fn smd_files_are_copied_unchanged_as_smd() {
         std::slice::from_ref(&dest)
     );
     let out = dir.join("out");
-    write(&p, &input, &out, |_| {}).unwrap();
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert_eq!(fs::read(out.join(dest)).unwrap(), smd);
 }
 
@@ -942,7 +967,7 @@ fn nintendo_64_files_in_any_byte_order_are_copied_unchanged() {
         ]
     );
     let out = dir.join("out");
-    write(&p, &input, &out, |_| {}).unwrap();
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert_eq!(fs::read(out.join(&dests[0])).unwrap(), a);
     assert_eq!(fs::read(out.join(&dests[1])).unwrap(), swapped);
     assert_eq!(fs::read(out.join(&dests[2])).unwrap(), little);
@@ -1039,7 +1064,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     );
 
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
     assert_eq!(all[0].status, Status::NotChosen(GameId(1)));
     assert_eq!(Totals::of(&all).not_chosen, 2);
@@ -1109,7 +1134,7 @@ fn a_file_used_for_several_games_gets_a_row_for_each() {
     let matched = matching::match_files(&d, &index, &scan);
     let p = plan_clean(&d, &scan, &matched, &Filter::default());
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
     write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
@@ -1192,7 +1217,7 @@ fn clean_copies_everything_not_in_the_collection_to_leftovers() {
     let (scan, matched, p) = plan_with_leftovers(&d, &input);
     assert!(p.leftovers_skipped.is_empty(), "{:?}", p.leftovers_skipped);
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert!(
         written.leftovers_failed.is_empty(),
         "{:?}",
@@ -1289,7 +1314,7 @@ fn archive_folders_fall_back_to_the_full_name_and_unsafe_entries_are_skipped() {
     assert_eq!(p.leftovers_skipped[0].reason, SkipReason::UnsafeName);
 
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert!(
         written.leftovers_failed.is_empty(),
         "{:?}",
@@ -1372,7 +1397,7 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
     assert_eq!(p.copies.len(), 2);
     assert!(p.excluded.is_empty());
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert!(written.failed.is_empty() && written.generated_failed.is_empty());
     assert_eq!(written.generated, 3);
     assert_eq!(written.followers_copied, 1);
@@ -1527,7 +1552,7 @@ fn an_ecm_file_is_copied_as_the_image_it_holds() {
     assert_eq!(p.copies.len(), 1);
     assert_eq!(p.copies[0].kind, CopyKind::EcmImage);
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     let folder = out.join("roms/psx/Quest (Europe)");
     assert_eq!(fs::read(folder.join("Quest (Europe).bin")).unwrap(), image);
@@ -1560,7 +1585,7 @@ fn a_disc_in_a_chd_is_copied_whole_without_a_cue_sheet() {
     let matched = matching::match_files(&d, &Index::new(&d), &scan);
     leftovers::plan_leftovers(&mut p, &input, &scan, &matched);
     let out = dir.join("out");
-    let written = write(&p, &input, &out, |_| {}).unwrap();
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert!(written.failed.is_empty(), "{:?}", written.failed);
     assert_eq!(written.copied, 2);
 
@@ -1619,7 +1644,7 @@ fn space_counts_every_copy_once_and_works_before_the_output_exists() {
     )])];
     let (_, p) = plan(&d, &input, &Filter::default());
     // A folder that does not exist yet, two levels down.
-    let space = space(&p, &dir.join("out").join("deeper")).unwrap();
+    let space = space(&p, &dir.join("out").join("deeper"), &Existing::default()).unwrap();
     assert_eq!(space.needed, 4096);
     assert!(space.available > 0);
     assert!(space.fits());
@@ -1768,4 +1793,179 @@ fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
     assert_eq!(p.excluded[0].game, GameId(2));
     assert_eq!(p.excluded[0].reason, Exclusion::NoStandardName);
     assert!(p.generated.is_empty(), "{:?}", p.generated);
+}
+
+// --- running again into the same folder (#35) ------------------------------
+
+/// Every file under `dir` with its content, for comparing two folders.
+fn contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    files_in(dir)
+        .into_iter()
+        .map(|f| {
+            let data = fs::read(dir.join(&f)).unwrap();
+            (f, data)
+        })
+        .collect()
+}
+
+/// A whole `clean --copy-leftovers` run into `out`, checked first.
+fn run_clean(d: &[Dat], input: &Path, out: &Path) -> WriteReport {
+    let (scan, matched, p) = plan_with_leftovers(d, input);
+    let existing = check_output(&p, out, |_, _| {}).unwrap();
+    let written = write(&p, input, out, &existing, |_| {}).unwrap();
+    let all = outcomes(d, &scan, &matched, &p, Some(&written));
+    write_reports(out, input, d, &scan, &matched, &all, None, &p, &written).unwrap();
+    written
+}
+
+#[test]
+fn an_interrupted_run_continues_where_it_stopped() {
+    let (dir, input, d) = leftovers_input("resume");
+    let whole = dir.join("whole");
+    run_clean(&d, &input, &whole);
+
+    // A run that stopped early: no reports, a copy and a leftover missing.
+    let out = dir.join("out");
+    let (_, _, p) = plan_with_leftovers(&d, &input);
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    fs::remove_file(out.join("roms/snes/Game (USA).sfc")).unwrap();
+    fs::remove_file(out.join("leftovers/sub/mix/docs/readme.txt")).unwrap();
+
+    let existing = check_output(&p, &out, |_, _| {}).unwrap();
+    assert_eq!(existing.files(), 4);
+    let rel = |s: &str| PathBuf::from_iter(s.split('/'));
+    assert!(existing.contains(&rel("roms/snes/Game (Europe).sfc")));
+    assert!(!existing.contains(&rel("roms/snes/Game (USA).sfc")));
+    // Only what is missing needs room.
+    let space = space(&p, &out, &existing).unwrap();
+    assert_eq!(space.needed, 4096 + b"read me".len() as u64);
+
+    let written = run_clean(&d, &input, &out);
+    assert_eq!(written.copied, 1);
+    assert_eq!(written.leftovers_copied, 1);
+    assert_eq!(written.already, 4);
+    // The same files and the same reports as a run that was never stopped.
+    assert_eq!(contents(&out), contents(&whole));
+
+    // Running it again changes nothing.
+    let written = run_clean(&d, &input, &out);
+    assert_eq!((written.copied, written.leftovers_copied), (0, 0));
+    assert_eq!(written.already, 6);
+    assert_eq!(contents(&out), contents(&whole));
+}
+
+#[test]
+fn new_input_files_are_added_to_a_finished_run() {
+    let (dir, input, d) = leftovers_input("resume-add");
+    let out = dir.join("out");
+    let moved = dir.join("later.sfc");
+    // The first run did not have the beta yet.
+    fs::rename(input.join("beta.sfc"), &moved).unwrap();
+    run_clean(&d, &input, &out);
+    fs::rename(&moved, input.join("beta.sfc")).unwrap();
+
+    let written = run_clean(&d, &input, &out);
+    assert_eq!(written.leftovers_copied, 1);
+    let whole = dir.join("whole");
+    run_clean(&d, &input, &whole);
+    assert_eq!(contents(&out), contents(&whole));
+}
+
+#[test]
+fn a_folder_that_does_not_fit_the_plan_is_refused_before_writing() {
+    let (dir, input, d) = leftovers_input("resume-misfit");
+    let out = dir.join("out");
+    run_clean(&d, &input, &out);
+    let (_, _, p) = plan_with_leftovers(&d, &input);
+    let misfits = |out: &Path| match check_output(&p, out, |_, _| {}) {
+        Err(FolderError::DoesNotFit { files, .. }) => files,
+        other => panic!("{other:?}"),
+    };
+
+    // A copy cut short, a copy with other content, a leftover whose source
+    // entry differs, a file from somewhere else and a folder where a file
+    // belongs.
+    let usa = out.join("roms/snes/Game (USA).sfc");
+    fs::write(&usa, &fs::read(&usa).unwrap()[..100]).unwrap();
+    let europe = out.join("roms/snes/Game (Europe).sfc");
+    let mut data = fs::read(&europe).unwrap();
+    data[0] ^= 1;
+    fs::write(&europe, &data).unwrap();
+    fs::write(out.join("leftovers/sub/mix/docs/readme.txt"), b"READ ME").unwrap();
+    fs::write(out.join("roms/snes/Other (USA).sfc"), b"x").unwrap();
+    fs::remove_file(out.join("leftovers/notes.txt")).unwrap();
+    fs::create_dir(out.join("leftovers/notes.txt")).unwrap();
+    let before = contents(&out);
+
+    let p_ = |s: &str| PathBuf::from_iter(s.split('/'));
+    let misfit = |path: &str, misfit| MisfitFile {
+        path: p_(path),
+        misfit,
+    };
+    // All of them at once, sorted by path.
+    assert_eq!(
+        misfits(&out),
+        [
+            misfit("leftovers/notes.txt", Misfit::NotAFile),
+            misfit("leftovers/sub/mix/docs/readme.txt", Misfit::Differs),
+            misfit("roms/snes/Game (Europe).sfc", Misfit::Differs),
+            misfit("roms/snes/Game (USA).sfc", Misfit::Differs),
+            misfit("roms/snes/Other (USA).sfc", Misfit::NotInPlan),
+        ]
+    );
+    // Checking changes nothing.
+    assert_eq!(contents(&out), before);
+    assert_eq!(
+        fs::read(&europe).unwrap(),
+        data,
+        "a file that does not fit is left alone"
+    );
+}
+
+#[test]
+fn write_refuses_files_that_were_not_checked() {
+    let (dir, input, d) = leftovers_input("resume-race");
+    let out = dir.join("out");
+    let (_, _, p) = plan_with_leftovers(&d, &input);
+    let existing = check_output(&p, &out, |_, _| {}).unwrap();
+    // A file appears after the check.
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("stranger.txt"), b"x").unwrap();
+    let err = write(&p, &input, &out, &existing, |_| {}).unwrap_err();
+    assert!(matches!(err, FolderError::DoesNotFit { .. }), "{err}");
+    assert_eq!(files_in(&out), ["stranger.txt"]);
+}
+
+#[test]
+fn discs_continue_with_their_cue_sheets_playlists_and_sbi_files() {
+    let d = [redump_two_disc_game()];
+    let dir = temp_dir("resume-discs");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("quest 1.bin"), rom(2352 * 2, 1)).unwrap();
+    fs::write(input.join("quest 2.bin"), rom(2352 * 2, 2)).unwrap();
+    fs::write(input.join("quest 1.SBI"), b"sbi data").unwrap();
+    let (_, p) = plan(&d, &input, &Filter::default());
+
+    let whole = dir.join("whole");
+    write(&p, &input, &whole, &Existing::default(), |_| {}).unwrap();
+    let out = dir.join("out");
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    let folder = out.join("roms/psx/Quest (Europe)");
+    fs::remove_file(folder.join("Quest (Europe) (Disc 2).cue")).unwrap();
+    fs::remove_file(folder.join("Quest (Europe) (Disc 1).sbi")).unwrap();
+
+    let existing = check_output(&p, &out, |_, _| {}).unwrap();
+    assert_eq!(existing.files(), 4);
+    let written = write(&p, &input, &out, &existing, |_| {}).unwrap();
+    assert_eq!((written.copied, written.generated), (0, 1));
+    assert_eq!(written.followers_copied, 1);
+    assert_eq!(contents(&out), contents(&whole));
+
+    // A playlist someone edited does not fit.
+    fs::write(out.join("roms/psx/Quest (Europe).m3u"), b"edited\n").unwrap();
+    assert!(matches!(
+        check_output(&p, &out, |_, _| {}),
+        Err(FolderError::DoesNotFit { .. })
+    ));
 }

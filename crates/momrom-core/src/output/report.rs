@@ -644,22 +644,43 @@ fn file_rows(
     rows
 }
 
-/// A CSV file that is always created new.
-struct Csv(BufWriter<std::fs::File>);
+/// A report. It is written under a temporary name first, which then
+/// replaces the report of an earlier run of the same plan, if there is one
+/// (see [`super::check_output`]). These two files are the only ones momrom
+/// ever replaces.
+struct Csv {
+    out: BufWriter<std::fs::File>,
+    partial: PathBuf,
+    path: PathBuf,
+}
 
 impl Csv {
     fn create(path: &Path) -> io::Result<Csv> {
-        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
-        Ok(Csv(BufWriter::new(file)))
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let partial = path.with_file_name(super::resume::partial_name(&name));
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&partial)?;
+        Ok(Csv {
+            out: BufWriter::new(file),
+            partial,
+            path: path.to_path_buf(),
+        })
     }
 
     fn row(&mut self, cells: &[&str]) -> io::Result<()> {
         let line: Vec<String> = cells.iter().map(|c| csv_cell(c)).collect();
-        writeln!(self.0, "{}", line.join(","))
+        writeln!(self.out, "{}", line.join(","))
     }
 
     fn finish(self) -> io::Result<()> {
-        self.0.into_inner().map_err(|e| e.into_error())?.sync_all()
+        self.out
+            .into_inner()
+            .map_err(|e| e.into_error())?
+            .sync_all()?;
+        std::fs::rename(&self.partial, &self.path)
     }
 }
 

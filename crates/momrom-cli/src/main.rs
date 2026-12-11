@@ -281,8 +281,49 @@ fn copy_files(
         paint(DIM, ui::safe(args.output.display()))
     );
 
+    // Whether the output folder fits this run: empty, or an earlier run of
+    // the same plan that can be continued. Before anything is written, also
+    // for a dry run.
+    let mut progress = ui::ProgressLine::new();
+    let checked = output::check_output(plan, &args.output, |done, total| {
+        progress.show(&format!(
+            "  Checking the output folder: {} / {} files",
+            ui::count(done),
+            ui::count(total)
+        ));
+    });
+    progress.clear();
+    let existing = match checked {
+        Ok(existing) => existing,
+        Err(e) => {
+            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(&e));
+            if let output::FolderError::DoesNotFit { files, .. } = &e {
+                const SHOWN: usize = 20;
+                for f in files.iter().take(SHOWN) {
+                    eprintln!(
+                        "    {}  {}",
+                        ui::safe(f.path.display()),
+                        paint(DIM, f.misfit.kind())
+                    );
+                }
+                if files.len() > SHOWN {
+                    eprintln!("    … and {} more", ui::count(files.len() - SHOWN));
+                }
+            }
+            return ExitCode::FAILURE;
+        }
+    };
+    if existing.files() > 0 {
+        println!(
+            "  {} {} ({}) already in the output from an earlier run",
+            paint(OK, "✓"),
+            ui::plural(existing.files(), "file", "files"),
+            ui::bytes(existing.bytes()),
+        );
+    }
+
     // Room on the disk, before anything is written, also for a dry run.
-    match output::space(plan, &args.output) {
+    match output::space(plan, &args.output, &existing) {
         Ok(space) if !space.fits() => {
             let message = format!(
                 "the copies need {}, but the disk with the output folder has {} free. Free up space or choose a folder on another disk.",
@@ -309,7 +350,7 @@ fn copy_files(
         None
     } else {
         let mut progress = ui::ProgressLine::new();
-        let result = output::write(plan, &args.input, &args.output, |event| {
+        let result = output::write(plan, &args.input, &args.output, &existing, |event| {
             let (dest, done, total) = match event {
                 WriteEvent::Progress { copy, done, total } => (&copy.dest, done, total),
                 WriteEvent::Leftover { copy, done, total } => (&copy.dest, done, total),
@@ -380,7 +421,13 @@ fn copy_files(
 
     let (files, bytes) = match &written {
         Some(r) => (r.copied, r.bytes),
-        None => (plan.files(), plan.bytes()),
+        None => {
+            let mut dests = std::collections::HashSet::new();
+            plan.copies
+                .iter()
+                .filter(|c| !existing.contains(&c.dest) && dests.insert(&c.dest))
+                .fold((0, 0), |(n, b), c| (n + 1, b + c.size))
+        }
     };
     let verb = if args.dry_run {
         "would be copied"
@@ -394,9 +441,15 @@ fn copy_files(
         ui::bytes(bytes)
     );
 
-    let generated = written
-        .as_ref()
-        .map_or(plan.generated.len(), |r| r.generated);
+    let generated = written.as_ref().map_or_else(
+        || {
+            plan.generated
+                .iter()
+                .filter(|g| !existing.contains(&g.dest))
+                .count()
+        },
+        |r| r.generated,
+    );
     if generated > 0 {
         let verb = if args.dry_run {
             "would be written"
@@ -409,9 +462,15 @@ fn copy_files(
             ui::plural(generated, "file", "files"),
         );
     }
-    let followers = written
-        .as_ref()
-        .map_or(plan.followers.len(), |r| r.followers_copied);
+    let followers = written.as_ref().map_or_else(
+        || {
+            plan.followers
+                .iter()
+                .filter(|f| !existing.contains(&f.dest))
+                .count()
+        },
+        |r| r.followers_copied,
+    );
     if followers > 0 {
         println!(
             "  {} {} {verb} with their discs, under the disc's name",
@@ -423,7 +482,11 @@ fn copy_files(
     let leftovers_folder = format!("{}/", output::LEFTOVERS_FOLDER);
     let (kept, kept_bytes) = match &written {
         Some(r) => (r.leftovers_copied, r.leftovers_bytes),
-        None => (plan.leftovers.len(), plan.leftovers_bytes()),
+        None => plan
+            .leftovers
+            .iter()
+            .filter(|c| !existing.contains(&c.dest))
+            .fold((0, 0), |(n, b), c| (n + 1, b + c.size)),
     };
     if kept > 0 {
         println!(
@@ -497,9 +560,7 @@ fn copy_files(
             paint(WARN, "⚠"),
             ui::plural(left_behind, "other file is", "other files are"),
         );
-        println!(
-            "    To copy them too, run clean again with --copy-leftovers into a new, empty folder."
-        );
+        println!("    To copy them too, run the same command again with --copy-leftovers.");
     } else if choices.is_none()
         && failed.is_empty()
         && not_kept.is_empty()
