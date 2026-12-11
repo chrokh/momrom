@@ -127,7 +127,7 @@ crates/momrom-cli    binary `momrom` (clap). Thin: parse flags, call core, print
 - Edition 2024. MSRV 1.95 (latest stable minus two), checked in CI.
 - `unsafe_code` is forbidden.
 - CI (`.github/workflows/ci.yml`) runs on pull requests, pushes to `main` and manual runs, not on every branch push. One Linux job runs fmt, clippy (`-D warnings`), tests, cargo-deny and MSRV. macOS and Windows run the tests too. Do not widen the triggers without asking.
-- Release (`release.yml`): pushing a `v*` tag builds unsigned binaries for Linux x86_64, Windows x86_64 and macOS arm64 + x86_64.
+- Release (`release.yml`): when `main` gets a version in `Cargo.toml` that has no `v<version>` tag yet, it builds unsigned binaries for Linux x86_64, Windows x86_64 and macOS arm64 + x86_64, and creates the tag and a GitHub release. So a release is a PR that bumps the version; merging it releases. Pushing a `v*` tag by hand also works.
 
 ## Git workflow
 
