@@ -69,13 +69,21 @@ collection/
 ├── roms/gba/...
 ├── roms/psx/Quest (Europe).m3u
 ├── roms/psx/Quest (Europe)/Quest (Europe) (Disc 1).cue, .bin, ...
-├── bios/...
+├── bios/gba_bios.bin, scph5501.bin, ...
 ├── leftovers/        clean --copy-leftovers only: everything else, with its original folders
 ├── momrom-games.csv
 └── momrom-files.csv
 ```
 
 `roms/` and `bios/` match the folders of handhelds such as Knulli.
+
+## BIOS files
+
+Some systems need a BIOS file, and emulators look for it in one `bios/` folder under a fixed name, such as `gba_bios.bin` for the Game Boy Advance or `scph5501.bin` for the PlayStation. These are the names libretro's cores (RetroArch) use, and front ends such as Batocera, Knulli, Recalbox and ROCKNIX use them too.
+
+momrom recognizes BIOS files in your folder by their checksum, like games, whatever they are called. It then copies each one under the name emulators look for. The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those don't go in `bios/`: `momrom-files.csv` lists them as `no standard name`, and `clean --copy-leftovers` puts them in `leftovers/`.
+
+For PlayStation BIOS files, add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
 
 ## Disc games
 

@@ -287,22 +287,27 @@ fn plans_every_allowed_version_with_the_dat_names() {
             sys.join("Game (USA).sfc"),
             sys.join("Game (Europe).sfc"),
             sys.join("Two Parts (USA) (Part 1).bin"),
-            PathBuf::from(BIOS_FOLDER)
-                .join("snes")
-                .join("[BIOS] Boot (Japan).bin"),
         ]
     );
+    // The BIOS has no standard name, so no emulator looks for it.
     assert_eq!(
         p.excluded,
-        [ExcludedGame {
-            dat: 0,
-            game: GameId(2),
-            reason: Exclusion::Type(ExcludableType::Beta)
-        }]
+        [
+            ExcludedGame {
+                dat: 0,
+                game: GameId(2),
+                reason: Exclusion::Type(ExcludableType::Beta)
+            },
+            ExcludedGame {
+                dat: 0,
+                game: GameId(3),
+                reason: Exclusion::NoStandardName
+            }
+        ]
     );
     assert!(p.skipped.is_empty());
 
-    // Region filter; BIOS entries are never filtered.
+    // Region filter; BIOS entries are never filtered by it.
     let filter = Filter {
         regions: Some(vec!["Europe".to_string()]),
         include: vec![ExcludableType::Beta],
@@ -314,9 +319,17 @@ fn plans_every_allowed_version_with_the_dat_names() {
         .iter()
         .map(|c| c.dest.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names, ["Game (Europe).sfc", "[BIOS] Boot (Japan).bin"]);
-    assert_eq!(p.excluded.len(), 3);
-    assert!(p.excluded.iter().all(|e| e.reason == Exclusion::Region));
+    assert_eq!(names, ["Game (Europe).sfc"]);
+    let reasons: Vec<_> = p.excluded.iter().map(|e| e.reason.clone()).collect();
+    assert_eq!(
+        reasons,
+        [
+            Exclusion::Region,
+            Exclusion::Region,
+            Exclusion::Region,
+            Exclusion::NoStandardName
+        ]
+    );
 }
 
 #[test]
@@ -1008,15 +1021,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
 
     let p = plan_1g1r(&d, &scan, &matched, &choices);
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    assert_eq!(
-        dests,
-        [
-            PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),
-            PathBuf::from(BIOS_FOLDER)
-                .join("snes")
-                .join("[BIOS] Boot (USA).bin"),
-        ]
-    );
+    assert_eq!(dests, [PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),]);
     assert_eq!(
         p.not_chosen,
         [
@@ -1070,7 +1075,8 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
             && files.contains(",skipped,first ROM in DAT preferred,snes,Game (USA) (Rev 1),")
             && files.contains(
                 ",skipped,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
-            ),
+            )
+            && files.contains(",skipped,no standard name,snes,[BIOS] Boot (USA),"),
         "{files}"
     );
 }
@@ -1742,8 +1748,11 @@ fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
         [
             Path::new("roms/psx/Quest (Europe)/Quest (Europe).cue").to_path_buf(),
             Path::new("roms/psx/Quest (Europe)/Quest (Europe).bin").to_path_buf(),
-            Path::new("bios/psx/PS-X BIOS (Europe) (v9.9).bin").to_path_buf(),
         ]
     );
+    // An unknown BIOS entry: found, but no emulator looks for it.
+    assert_eq!(p.excluded.len(), 1);
+    assert_eq!(p.excluded[0].game, GameId(1));
+    assert_eq!(p.excluded[0].reason, Exclusion::NoStandardName);
     assert!(p.generated.is_empty(), "{:?}", p.generated);
 }
