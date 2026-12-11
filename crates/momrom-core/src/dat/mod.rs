@@ -181,7 +181,7 @@ pub enum DatError {
     )]
     NotFromNoIntro { system: System },
     #[error(
-        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64 and PlayStation"
+        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Master System, Game Gear, PC Engine, Neo Geo Pocket (Color), WonderSwan (Color) and PlayStation"
     )]
     UnsupportedSystem { name: String },
     #[error(

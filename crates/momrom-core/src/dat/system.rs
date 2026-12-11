@@ -15,6 +15,13 @@ pub enum System {
     GameBoyColor,
     GameBoyAdvance,
     Nintendo64,
+    MasterSystem,
+    GameGear,
+    PcEngine,
+    NeoGeoPocket,
+    NeoGeoPocketColor,
+    WonderSwan,
+    WonderSwanColor,
     PlayStation,
 }
 
@@ -30,7 +37,7 @@ pub enum DatGroup {
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 8] = [
+    pub const ALL: [System; 15] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
@@ -38,6 +45,13 @@ impl System {
         System::GameBoyColor,
         System::GameBoyAdvance,
         System::Nintendo64,
+        System::MasterSystem,
+        System::GameGear,
+        System::PcEngine,
+        System::NeoGeoPocket,
+        System::NeoGeoPocketColor,
+        System::WonderSwan,
+        System::WonderSwanColor,
         System::PlayStation,
     ];
 
@@ -52,6 +66,13 @@ impl System {
             System::GameBoyColor => "Nintendo - Game Boy Color",
             System::GameBoyAdvance => "Nintendo - Game Boy Advance",
             System::Nintendo64 => "Nintendo - Nintendo 64",
+            System::MasterSystem => "Sega - Master System - Mark III",
+            System::GameGear => "Sega - Game Gear",
+            System::PcEngine => "NEC - PC Engine - TurboGrafx-16",
+            System::NeoGeoPocket => "SNK - NeoGeo Pocket",
+            System::NeoGeoPocketColor => "SNK - NeoGeo Pocket Color",
+            System::WonderSwan => "Bandai - WonderSwan",
+            System::WonderSwanColor => "Bandai - WonderSwan Color",
             System::PlayStation => "Sony - PlayStation",
         }
     }
@@ -82,6 +103,13 @@ impl System {
             System::GameBoyColor => "Game Boy Color",
             System::GameBoyAdvance => "Game Boy Advance",
             System::Nintendo64 => "Nintendo 64",
+            System::MasterSystem => "Master System",
+            System::GameGear => "Game Gear",
+            System::PcEngine => "PC Engine",
+            System::NeoGeoPocket => "Neo Geo Pocket",
+            System::NeoGeoPocketColor => "Neo Geo Pocket Color",
+            System::WonderSwan => "WonderSwan",
+            System::WonderSwanColor => "WonderSwan Color",
             System::PlayStation => "PlayStation",
         }
     }
@@ -148,6 +176,39 @@ mod tests {
         assert_eq!(
             System::from_header_name("Nintendo - Game Boy Color"),
             Some(System::GameBoyColor)
+        );
+    }
+
+    #[test]
+    fn identifies_the_newer_cartridge_systems() {
+        for (name, system) in [
+            (
+                "Sega - Master System - Mark III (Parent-Clone)",
+                System::MasterSystem,
+            ),
+            ("Sega - Game Gear (Parent-Clone)", System::GameGear),
+            (
+                "NEC - PC Engine - TurboGrafx-16 (Parent-Clone)",
+                System::PcEngine,
+            ),
+            ("SNK - NeoGeo Pocket (Parent-Clone)", System::NeoGeoPocket),
+            (
+                "SNK - NeoGeo Pocket Color (Parent-Clone)",
+                System::NeoGeoPocketColor,
+            ),
+            ("Bandai - WonderSwan (Parent-Clone)", System::WonderSwan),
+            (
+                "Bandai - WonderSwan Color (Parent-Clone)",
+                System::WonderSwanColor,
+            ),
+        ] {
+            assert_eq!(System::from_header_name(name), Some(system), "{name}");
+            assert_eq!(system.dat_group(), DatGroup::NoIntro);
+        }
+        assert_eq!(System::from_header_name("NEC - PC Engine SuperGrafx"), None);
+        assert_eq!(
+            System::from_header_name("NEC - PC Engine CD & TurboGrafx CD"),
+            None
         );
     }
 

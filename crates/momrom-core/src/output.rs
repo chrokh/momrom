@@ -807,6 +807,13 @@ pub fn system_folder(dat: &Dat) -> &'static str {
         System::GameBoyColor => "gbc",
         System::GameBoyAdvance => "gba",
         System::Nintendo64 => "n64",
+        System::MasterSystem => "mastersystem",
+        System::GameGear => "gamegear",
+        System::PcEngine => "pcengine",
+        System::NeoGeoPocket => "ngp",
+        System::NeoGeoPocketColor => "ngpc",
+        System::WonderSwan => "wswan",
+        System::WonderSwanColor => "wswanc",
         System::PlayStation => "psx",
     }
 }
