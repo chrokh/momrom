@@ -262,12 +262,19 @@ pub(super) fn write_leftovers(
         progress(copy);
     };
 
+    // Once the disk is full, nothing more is written.
+    let mut full = false;
     let mut by_archive: BTreeMap<(&Path, ArchiveFormat), Vec<&LeftoverCopy>> = BTreeMap::new();
     for copy in list {
         match &copy.from {
             Kept::File(path) => {
-                let result = open_file(path)
-                    .and_then(|mut f| write_stream(&mut f, &output.join(&copy.dest), copy.size));
+                let result = if full {
+                    Err(CopyError::DiskFull)
+                } else {
+                    open_file(path)
+                        .and_then(|mut f| write_stream(&mut f, &output.join(&copy.dest), copy.size))
+                };
+                full |= matches!(result, Err(CopyError::DiskFull));
                 done(copy, result);
             }
             Kept::Entry {
@@ -287,13 +294,23 @@ pub(super) fn write_leftovers(
             copies.iter().map(|c| (entry_of(c), *c)).collect();
         let wanted: BTreeSet<&str> = by_entry.keys().map(String::as_str).collect();
         let mut results: BTreeMap<String, Result<u64, CopyError>> = BTreeMap::new();
-        let read = scan::extract_archive_entries(archive, format, &wanted, |name, data| {
-            let copy = by_entry[name];
-            results.insert(
-                name.to_string(),
-                write_stream(data, &output.join(&copy.dest), copy.size),
-            );
-        });
+        let read = if full {
+            for name in &wanted {
+                results.insert(name.to_string(), Err(CopyError::DiskFull));
+            }
+            Ok(())
+        } else {
+            scan::extract_archive_entries(archive, format, &wanted, |name, data| {
+                let copy = by_entry[name];
+                let result = if full {
+                    Err(CopyError::DiskFull)
+                } else {
+                    write_stream(data, &output.join(&copy.dest), copy.size)
+                };
+                full |= matches!(result, Err(CopyError::DiskFull));
+                results.insert(name.to_string(), result);
+            })
+        };
         for copy in copies {
             let result = match results.remove(&entry_of(copy)) {
                 Some(r) => r,
@@ -331,14 +348,12 @@ pub(super) fn open_file(path: &Path) -> Result<File, CopyError> {
 fn write_stream(data: &mut dyn Read, dest: &Path, size: u64) -> Result<u64, CopyError> {
     let mut file = super::create_new(dest)?;
     let result = io::copy(&mut data.take(size.saturating_add(1)), &mut file)
-        .map_err(|e| CopyError::Write(e.to_string()))
+        .map_err(CopyError::write)
         .and_then(|n| {
             if n > size {
                 Err(CopyError::TooLarge)
             } else {
-                file.sync_all()
-                    .map(|()| n)
-                    .map_err(|e| CopyError::Write(e.to_string()))
+                file.sync_all().map(|()| n).map_err(CopyError::write)
             }
         });
     if result.is_err() {

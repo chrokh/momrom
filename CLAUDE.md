@@ -24,6 +24,7 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
 - The output folder must **not be inside the input folder, and the input folder must not be inside the output folder**. Otherwise a later run would scan its own copies. Compare canonicalized paths and abort before doing any work.
 - **No sync or update mode.** momrom never deletes or replaces files in an existing output folder, even when a new priority order would pick a different file. To change the result, run again into a new or empty folder. This was decided because deleting files safely would need a manifest of what momrom wrote, and mistakes would destroy user data (compare `rsync --delete` accidents). See issue #4 for the parked idea.
 - `--dry-run` writes nothing in the output folder. (It may update the checksum cache, which lives outside it.)
+- **Disk space:** before copying, also with `--dry-run`, momrom compares the room the copies need with what is free on the output's disk (`output::space`, via `fs4`). A real run that would not fit stops before writing anything; a dry run says a real run would stop. On macOS the free space leaves out "purgeable" space, which Finder counts as available but the system may not free in time. If the disk still fills up while copying, `write` stops at the first copy that does not fit (`disk full`), removes that copy, and returns an error instead of trying every remaining file.
 
 ### Legal
 - momrom must **never download, link to, or bundle** ROMs, BIOS files or DATs.
@@ -125,7 +126,7 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
       - same content as a file that was copied: `duplicate`
       - not recognized: `not in DATs` (an empty `crc32` means it was not read, because no ROM in the DATs has its size)
       - could not be read: `read error`, `damaged archive`, `password protected`, `not a regular file`
-      - could not be copied: `unsafe name`, `name taken`, `read error`, `damaged archive`, `password protected`, `file changed`, `already exists`, `larger than expected`, `not a regular file`, `write error`
+      - could not be copied: `unsafe name`, `name taken`, `read error`, `damaged archive`, `password protected`, `file changed`, `already exists`, `larger than expected`, `not a regular file`, `write error`, `disk full`
   - Names come from the input and the DATs, so a cell that a spreadsheet would read as a formula (starting with `=`, `+`, `-`, `@`, a tab or a carriage return) gets a `'` in front (`csv_cell`).
   - Reasons are **fixed strings** (constants and `lost_on` in `output::report`, `kind()` on the error types), so they are easy to filter and count. They never contain game or file names or commas. The system's own error text is shown in the terminal (`--verbose` for files that could not be read), not in the reports.
 - The library returns structured data.

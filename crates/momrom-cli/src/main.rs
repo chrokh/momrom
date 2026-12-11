@@ -281,6 +281,30 @@ fn copy_files(
         paint(DIM, ui::safe(args.output.display()))
     );
 
+    // Room on the disk, before anything is written, also for a dry run.
+    match output::space(plan, &args.output) {
+        Ok(space) if !space.fits() => {
+            let message = format!(
+                "the copies need {}, but the disk with the output folder has {} free. Free up space or choose a folder on another disk.",
+                ui::bytes(space.needed),
+                ui::bytes(space.available)
+            );
+            if args.dry_run {
+                println!("  {} A real run would stop: {message}", paint(WARN, "⚠"));
+            } else {
+                eprintln!("{} {message}", paint(ERROR, "✗ error:"));
+                return ExitCode::FAILURE;
+            }
+        }
+        Ok(_) => {}
+        // Not knowing is no reason to stop; a full disk still stops the copying.
+        Err(e) => println!(
+            "  {} could not check the free space: {}",
+            paint(WARN, "⚠"),
+            ui::safe(e)
+        ),
+    }
+
     let written = if args.dry_run {
         None
     } else {
