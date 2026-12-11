@@ -2,8 +2,6 @@
 
 **Sort your ROMs and build a clean 1G1R collection from the files you actually have.**
 
-> ⚠️ Early development. `momrom 1g1r` and `momrom clean` work, but there is no release yet.
-
 ## The problem
 
 You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years. You want a tidy collection with *one good copy of each game* ("1G1R", One Game One ROM).
@@ -24,11 +22,11 @@ Games you would never want (only in regions you didn't pick, or only as betas an
 ## How it works
 
 ```sh
-# One copy per game, picked from what you have:
-momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
-
-# Or keep every verified file, just cleaned up and properly named:
+# Keep every verified file, just cleaned up and properly named:
 momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
+
+# Or one copy per game, picked from what you have:
+momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 ```
 
 - **Identifies files by checksum**, not by filename, inside zip and 7z archives too.
@@ -36,7 +34,32 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
-- **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64.
+- **Supported systems:** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64.
+
+## Getting started
+
+1. **Install momrom.** Download the archive for your computer from the [releases page](https://github.com/chrokh/momrom/releases), unpack it, and put `momrom` somewhere on your `PATH`. Or [build it from source](#building-from-source).
+   - On macOS the binary is not signed, so the first run is blocked. Run `xattr -d com.apple.quarantine momrom` once, or allow it under System Settings → Privacy & Security.
+2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES, pick the headerless DAT, and for Nintendo 64 the BigEndian one. If you pick the wrong one, momrom tells you which one it needs.
+3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
+
+   ```sh
+   momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages En --dry-run ~/messy-roms ~/collection
+   ```
+
+   If you leave out `--regions` or `--languages`, momrom lists every region and language in your DATs, so you can pick.
+
+   The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip or 7z, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
+4. **Run it for real** by dropping `--dry-run`. Run `momrom 1g1r --help` for every option.
+
+## Reports
+
+The terminal only shows a summary. A real run also writes two spreadsheets (CSV files) into the output folder, so you can see exactly what happened:
+
+- **`momrom-games.csv`** lists every game in your DATs: whether it was copied, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
+- **`momrom-files.csv`** lists every file you gave momrom and what happened to it: copied, a duplicate, filtered out, lost to a better version (and why), or not recognized.
+
+Every cell holds one value, so the files sort and filter well in any spreadsheet program.
 
 ## How momrom treats your files
 

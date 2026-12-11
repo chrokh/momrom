@@ -151,7 +151,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M3: matching: verified, duplicates, unknown, BIOS
 - [x] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
 - [x] M5: `1g1r`: selection and traffic lights
-- [ ] M6: v0.1: real-DAT tests, README polish, first release
+- [x] M6: v0.1: README polish, first release (real DATs were checked by hand with `check_dats` and real ROMs)
 
 ## README tone
 

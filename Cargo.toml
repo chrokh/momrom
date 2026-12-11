@@ -3,14 +3,14 @@ resolver = "3"
 members = ["crates/momrom-core", "crates/momrom-cli"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MPL-2.0"
 repository = "https://github.com/chrokh/momrom"
 
 [workspace.dependencies]
-momrom-core = { path = "crates/momrom-core", version = "0.0.0" }
+momrom-core = { path = "crates/momrom-core", version = "0.1.0" }
 clap = { version = "4", features = ["derive"] }
 
 [workspace.lints.rust]
