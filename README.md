@@ -4,9 +4,17 @@
 
 ## The problem
 
-You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years. You want a tidy collection with *one good copy of each game* ("1G1R", One Game One ROM).
+You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years, with names like `mario3 (fixed).nes` and `SMW_final.zip`. momrom helps with two things.
 
-Say you prefer European releases, then American ones. Most tools pick the "best" version by looking at the DAT file, the official list of known dumps. The DAT says the European release is best, but you only have the American one, so the game may end up missing from your collection.
+### Clean up everything you have
+
+You want to keep every game, just tidy: each file checked against the DAT file (the official list of known dumps), unpacked, named properly and sorted by system, without duplicates. `momrom clean` does that. With `--copy-leftovers`, everything it can't place goes to its own folder too, so you can delete the messy folder afterwards without losing anything.
+
+### One good copy of each game
+
+You want a smaller collection with *one good copy of each game* ("1G1R", One Game One ROM).
+
+Say you prefer European releases, then American ones. Most tools pick the "best" version by looking at the DAT file. The DAT says the European release is best, but you only have the American one, so the game may end up missing from your collection.
 
 momrom picks the best version **among the files you actually have**, and tells you clearly how each game turned out:
 
