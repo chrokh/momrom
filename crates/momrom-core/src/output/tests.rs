@@ -638,7 +638,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
                 crc(&beta)
             ),
             format!(
-                r#"copy of usa.sfc,4096,{},extra copy,other file used,snes,"Game (Japan, USA)","#,
+                r#"copy of usa.sfc,4096,{},duplicate,other file copied,snes,"Game (Japan, USA)","#,
                 crc(&usa)
             ),
             // This scan reads every file (no fast path), so it has a CRC32.

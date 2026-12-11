@@ -25,8 +25,8 @@ pub const TIE: &str = "same rank (DAT order decided)";
 /// 1g1r, other ROM copied: the ROMs of a game are variants (e.g. with and
 /// without a chip), and the first one in the DAT was copied.
 pub const FIRST_ROM_PREFERRED: &str = "first ROM in DAT preferred";
-/// An extra copy of a ROM; another file was copied.
-pub const OTHER_FILE_USED: &str = "other file used";
+/// A duplicate of a ROM; another file with the same content was copied.
+pub const OTHER_FILE_COPIED: &str = "other file copied";
 /// Not recognized: the file is not in any DAT. (Whether it was read at
 /// all shows in the CRC32 column.)
 pub const NOT_IN_DATS: &str = "not in DATs";
@@ -225,7 +225,7 @@ pub fn outcomes(
 ///   and game, sorted by path. Columns: file, size, crc32, status, system,
 ///   game, reason, detail, output. The status is `copied`, `failed`,
 ///   `filtered out`, `lost to better version`, `other ROM copied`,
-///   `extra copy`, `not recognized` or
+///   `duplicate`, `not recognized` or
 ///   `could not be read`.
 ///
 /// Every cell holds one value.
@@ -493,12 +493,12 @@ fn file_rows(
             }
         }
     }
-    // Extra copies after every real use, so a file that is used for a
-    // game is never listed as an extra copy of the same game.
+    // Duplicates after every real use, so a file that is used for a
+    // game is never listed as a duplicate of the same game.
     for g in matched.all() {
         for r in &g.roms {
             for d in &r.duplicates {
-                push(d.file, g.dat, g.game, "extra copy", OTHER_FILE_USED, None);
+                push(d.file, g.dat, g.game, "duplicate", OTHER_FILE_COPIED, None);
             }
         }
     }

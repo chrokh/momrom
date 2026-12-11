@@ -158,7 +158,9 @@ impl Filter {
         }
         if let Some(allowed) = &self.languages
             && let Some(languages) = languages_of(game)
-            && !languages.iter().any(|l| allowed.iter().any(|a| a == l))
+            && !languages
+                .iter()
+                .any(|l| allowed.iter().any(|a| language_matches(a, l)))
         {
             return Some(Exclusion::Language);
         }
@@ -235,8 +237,39 @@ pub struct UnknownLanguage {
     pub known: Vec<String>,
 }
 
-/// Every language in the DATs, tagged or implied by the region, sorted.
+/// Every language in the DATs, tagged or implied by the region, sorted,
+/// as base codes only: `En-GB` and `En-US` are listed as `En`, since `En`
+/// covers them (see [`language_matches`]).
 pub fn languages_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
+    all_languages_in(dats)
+        .iter()
+        .map(|l| base_language(l).to_string())
+        .collect()
+}
+
+/// The languages in the DATs for showing to the user: base codes, each
+/// with its variants in parentheses, e.g. `De`, `En (En-GB, En-US)`.
+pub fn language_list(dats: &[Dat]) -> Vec<String> {
+    let all = all_languages_in(dats);
+    languages_in(dats)
+        .into_iter()
+        .map(|base| {
+            let variants: Vec<&str> = all
+                .iter()
+                .filter(|l| l.as_str() != base && base_language(l) == base)
+                .map(String::as_str)
+                .collect();
+            if variants.is_empty() {
+                base
+            } else {
+                format!("{base} ({})", variants.join(", "))
+            }
+        })
+        .collect()
+}
+
+/// Every language code in the DATs, variants such as `En-GB` included.
+fn all_languages_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
     dats.iter()
         .flat_map(|d| &d.games)
         .filter_map(languages_of)
@@ -244,21 +277,35 @@ pub fn languages_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// `En` for `En-GB`; the code itself if it has no variant.
+fn base_language(code: &str) -> &str {
+    code.split_once('-').map_or(code, |(base, _)| base)
+}
+
+/// Whether a listed language covers a version's language: `En` covers
+/// `En`, `En-GB` and `En-US`; `En-GB` covers only `En-GB`.
+pub fn language_matches(listed: &str, language: &str) -> bool {
+    listed == language || (!listed.contains('-') && base_language(language) == listed)
+}
+
 /// Check user-given language codes against the languages in the DATs
 /// (tagged or implied), ignoring case, and return them spelled as No-Intro
-/// spells them (`en` -> `En`).
+/// spells them (`en` -> `En`). A base code such as `En` and a variant such
+/// as `En-GB` are both accepted.
 pub fn resolve_languages(given: &[String], dats: &[Dat]) -> Result<Vec<String>, UnknownLanguage> {
-    let known = languages_in(dats);
+    let all = all_languages_in(dats);
+    let bases = languages_in(dats);
     given
         .iter()
         .map(|g| {
-            known
+            bases
                 .iter()
+                .chain(&all)
                 .find(|k| k.eq_ignore_ascii_case(g.trim()))
                 .cloned()
                 .ok_or_else(|| UnknownLanguage {
                     given: g.clone(),
-                    known: known.iter().cloned().collect(),
+                    known: language_list(dats),
                 })
         })
         .collect()
@@ -272,10 +319,9 @@ pub struct Ranking {
     /// Regions, best first, spelled as the DATs spell them. A version with
     /// several regions ranks by its best one.
     pub regions: Vec<String>,
-    /// Languages, best first, as No-Intro codes. A version ranks by its
-    /// best listed language, then by how many listed languages it has.
-    /// Versions whose language is unknown come last. Empty: versions with
-    /// more languages rank higher.
+    /// Languages, best first, as No-Intro codes. A language counts at the
+    /// first entry that covers it (see [`language_matches`]). See
+    /// `language_key` for how versions compare.
     pub languages: Vec<String>,
 }
 
@@ -335,7 +381,7 @@ impl Ranking {
         let mut positions: Vec<usize> = languages_of(game)
             .unwrap_or_default()
             .iter()
-            .filter_map(|l| self.languages.iter().position(|x| x == l))
+            .filter_map(|l| self.languages.iter().position(|x| language_matches(x, l)))
             .collect();
         positions.sort_unstable();
         positions.dedup();
@@ -874,6 +920,64 @@ mod tests {
         );
         let err = resolve_languages(&["sv".to_string()], std::slice::from_ref(&d)).unwrap_err();
         assert_eq!(err.known, ["En", "Fr", "Ja"]);
+    }
+
+    #[test]
+    fn a_base_language_covers_its_variants() {
+        let d = pc_dat(&[
+            ("1", None, "Alpha (USA) (En-US)"),
+            ("2", Some("1"), "Alpha (Europe) (En-GB,Fr)"),
+            ("3", Some("1"), "Alpha (Spain) (Es-ES)"),
+        ]);
+        let dats = std::slice::from_ref(&d);
+        // The base code covers the variants.
+        assert_eq!(
+            languages_in(dats).into_iter().collect::<Vec<_>>(),
+            ["En", "Es", "Fr"]
+        );
+        // Both a base code and a variant are accepted.
+        assert_eq!(
+            resolve_languages(&["en".to_string(), "en-gb".to_string()], dats).unwrap(),
+            ["En", "En-GB"]
+        );
+        let err = resolve_languages(&["en-au".to_string()], dats).unwrap_err();
+        assert_eq!(err.known, ["En (En-GB, En-US)", "Es (Es-ES)", "Fr"]);
+
+        assert!(language_matches("En", "En-GB"));
+        assert!(language_matches("En", "En"));
+        assert!(language_matches("En-GB", "En-GB"));
+        assert!(!language_matches("En-GB", "En-US"));
+        assert!(!language_matches("En-GB", "En"));
+
+        // `En` allows and ranks every English variant the same.
+        let ranking = Ranking {
+            order: DEFAULT_PRIORITY.to_vec(),
+            regions: vec!["USA".to_string(), "Europe".to_string()],
+            languages: vec!["En".to_string()],
+        };
+        assert_eq!(
+            ranking.decided_by(&game("A (USA) (En-US)"), &game("A (USA) (En-GB)")),
+            None
+        );
+        // `En-GB,En`: British English first, then any other English.
+        let ranking = Ranking {
+            languages: vec!["En-GB".to_string(), "En".to_string()],
+            ..ranking
+        };
+        assert_eq!(
+            ranking.compare(&game("A (USA) (En-GB)"), &game("A (USA) (En-US)")),
+            Ordering::Less
+        );
+        let filter = Filter {
+            regions: None,
+            include: Vec::new(),
+            languages: Some(vec!["En".to_string()]),
+        };
+        assert_eq!(
+            filter.check(&game("A (Spain) (Es-ES)")),
+            Some(Exclusion::Language)
+        );
+        assert_eq!(filter.check(&game("A (Europe) (En-GB,Fr)")), None);
     }
 
     #[test]
