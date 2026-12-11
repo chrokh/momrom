@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Kept, Plan, WriteReport, system_folder};
 use crate::TrafficLight;
-use crate::dat::{Dat, GameId};
+use crate::dat::{Dat, ExcludableType, GameId};
 use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{ScanReport, Source};
 use crate::select::{Criterion, Exclusion, GroupChoice};
@@ -40,6 +40,9 @@ pub const DUPLICATE: &str = "duplicate";
 /// Skipped: the file is not in any DAT. (Whether it was read at
 /// all shows in the CRC32 column.)
 pub const NOT_IN_DATS: &str = "not in DATs";
+/// Taken: not in any DAT, but copied with a disc because it has the same
+/// name as one of its files (a `.sbi` file).
+pub const FOLLOWS_DISC: &str = "follows disc";
 
 /// 1g1r, lost to better version: why this version lost to the chosen one, by the
 /// criterion that decided.
@@ -51,7 +54,22 @@ pub fn lost_on(c: Criterion) -> &'static str {
         Criterion::Revision => "older revision",
         Criterion::GoodDump => "bad dump",
         Criterion::NoAlt => "alt dump",
+        Criterion::Complete => "incomplete",
     }
+}
+
+/// The name of the group of every game in `dats`: its parent's name, or
+/// for a Redump DAT the title its versions share.
+fn group_names(dats: &[Dat]) -> BTreeMap<(usize, GameId), &str> {
+    let mut names = BTreeMap::new();
+    for (d, dat) in dats.iter().enumerate() {
+        for group in &dat.groups {
+            for &m in &group.members {
+                names.insert((d, m), group.name.as_str());
+            }
+        }
+    }
+    names
 }
 
 /// The report on every DAT entry, in the root of the output folder.
@@ -107,8 +125,12 @@ pub struct Outcome {
     pub files: Vec<FileId>,
     /// For a found entry, its other ROMs that were not found (indexes into
     /// [`crate::dat::Game::roms`]). These are alternative variants, e.g.
-    /// without an extra chip, so the game is complete without them.
+    /// without an extra chip, so the game is complete without them. On a
+    /// disc-based system they are missing parts instead.
     pub missing_variants: Vec<usize>,
+    /// Files momrom wrote for the entry itself (cue sheets and the
+    /// playlist), relative to the output folder.
+    pub generated: Vec<PathBuf>,
 }
 
 /// Counts of [`Outcome`]s by status.
@@ -169,6 +191,21 @@ pub fn outcomes(
                 message: f.error.to_string(),
             });
     }
+    for f in written.iter().flat_map(|w| &w.generated_failed) {
+        problems
+            .entry((f.file.dat, f.file.game))
+            .or_insert_with(|| Failure {
+                kind: f.error.kind(),
+                message: f.error.to_string(),
+            });
+    }
+    let mut generated: BTreeMap<Key, Vec<PathBuf>> = BTreeMap::new();
+    for g in &plan.generated {
+        generated
+            .entry((g.dat, g.game))
+            .or_default()
+            .push(g.dest.clone());
+    }
     let left_out: BTreeMap<Key, &Exclusion> = plan
         .excluded
         .iter()
@@ -216,6 +253,7 @@ pub fn outcomes(
                 missing_variants: found
                     .get(&key)
                     .map_or_else(Vec::new, |f| f.missing_variants.clone()),
+                generated: generated.remove(&key).unwrap_or_default(),
             });
         }
     }
@@ -228,8 +266,9 @@ pub fn outcomes(
 /// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
 ///   entry, in DAT order. For `1g1r`, one row per game group with its
 ///   traffic light, in DAT order: the game is the chosen version, or the
-///   group's parent if none was chosen. Columns: system, game, status,
-///   tie, output, source (`clean`: variant missing instead of tie). A game
+///   group's parent if none was chosen. Columns: system, game, group,
+///   status, output, source (`clean` adds variant missing, for cartridges,
+///   and part missing, for discs, after the status). A game
 ///   with several files gets one row per file.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
 ///   and game, sorted by path. Columns: file, size, crc32, status, reason,
@@ -263,6 +302,17 @@ pub fn write_reports(
         .leftovers
         .iter()
         .filter(|c| !failed.contains(c.dest.as_path()))
+        .map(|c| (&c.from, c.dest.to_string_lossy().into_owned()))
+        .collect();
+    // Files that followed a disc, and the copies of them that failed.
+    let follower_failed: BTreeMap<&Kept, &'static str> = written
+        .followers_failed
+        .iter()
+        .map(|f| (&f.copy.from, f.error.kind()))
+        .collect();
+    let followers: BTreeMap<&Kept, String> = plan
+        .followers
+        .iter()
         .map(|c| (&c.from, c.dest.to_string_lossy().into_owned()))
         .collect();
     let kept_dest = |s: &Source| -> String {
@@ -299,6 +349,8 @@ pub fn write_reports(
 
     let games = output.join(GAMES_REPORT);
     let mut csv = Csv::create(&games)?;
+    let groups = group_names(dats);
+    let group_name = |d: usize, g: GameId| groups.get(&(d, g)).copied().unwrap_or("");
     let by_game: BTreeMap<(usize, GameId), &Outcome> =
         outcomes.iter().map(|o| ((o.dat, o.game), o)).collect();
     // One row per copied (or found) file, so every cell holds one value;
@@ -308,7 +360,7 @@ pub fn write_reports(
             return vec![Default::default()];
         };
         let copied = matches!(o.status, Status::Copied);
-        let rows: Vec<(String, String)> = o
+        let mut rows: Vec<(String, String)> = o
             .sources
             .iter()
             .enumerate()
@@ -321,6 +373,14 @@ pub fn write_reports(
                 )
             })
             .collect();
+        // Files momrom wrote itself have no source.
+        if copied {
+            rows.extend(
+                o.generated
+                    .iter()
+                    .map(|d| (d.to_string_lossy().into_owned(), String::new())),
+            );
+        }
         if rows.is_empty() {
             vec![Default::default()]
         } else {
@@ -328,7 +388,7 @@ pub fn write_reports(
         }
     };
     if let Some(choices) = choices {
-        csv.row(&["system", "game", "status", "output", "source"])?;
+        csv.row(&["system", "game", "group", "status", "output", "source"])?;
         for c in choices {
             let dat = &dats[c.dat];
             let outcome = c.chosen.and_then(|g| by_game.get(&(c.dat, g)).copied());
@@ -341,16 +401,19 @@ pub fn write_reports(
                 (_, TrafficLight::Red) => "not found",
             };
             let game = &dat.game(c.chosen.unwrap_or(c.parent)).name;
+            let group = group_name(c.dat, c.parent);
             for (output, source) in files_of(outcome) {
-                csv.row(&[system_folder(dat), game, status, &output, &source])?;
+                csv.row(&[system_folder(dat), game, group, status, &output, &source])?;
             }
         }
     } else {
         csv.row(&[
             "system",
             "game",
+            "group",
             "status",
             "variant missing",
+            "part missing",
             "output",
             "source",
         ])?;
@@ -358,22 +421,32 @@ pub fn write_reports(
             let dat = &dats[o.dat];
             let status = match &o.status {
                 Status::Copied => "copied",
+                Status::LeftOut(Exclusion::Type(ExcludableType::Incomplete)) => "incomplete",
                 Status::LeftOut(_) => "filtered out",
                 Status::NotChosen(_) => "lost to better version",
                 Status::Failed(_) => "failed",
                 Status::Missing => "missing",
             };
-            let variant_missing = if o.missing_variants.is_empty() {
+            // Several ROMs of a cartridge game are alternatives (variants);
+            // the files of a disc game are all needed (parts).
+            let missing = if o.missing_variants.is_empty() {
                 ""
             } else {
                 "yes"
+            };
+            let (variant_missing, part_missing) = if dat.system.is_disc() {
+                ("", missing)
+            } else {
+                (missing, "")
             };
             for (output, source) in files_of(Some(o)) {
                 csv.row(&[
                     system_folder(dat),
                     &dat.game(o.game).name,
+                    group_name(o.dat, o.game),
                     status,
                     variant_missing,
+                    part_missing,
                     &output,
                     &source,
                 ])?;
@@ -399,13 +472,30 @@ pub fn write_reports(
         })
         .collect();
     for u in &matched.unknown {
+        let own = match &u.source {
+            Source::Loose { path } => Kept::File(path.clone()),
+            Source::Archived {
+                archive,
+                format,
+                entry,
+            } => Kept::Entry {
+                archive: archive.clone(),
+                format: *format,
+                entry: entry.clone(),
+            },
+        };
+        let (status, reason, output) = match (followers.get(&own), follower_failed.get(&own)) {
+            (Some(_), Some(kind)) => (SKIPPED, kind.to_string(), String::new()),
+            (Some(dest), None) => (TAKEN, FOLLOWS_DISC.to_string(), dest.clone()),
+            (None, _) => (SKIPPED, NOT_IN_DATS.to_string(), kept_dest(&u.source)),
+        };
         rows.push(FileRow {
             file: source(&u.source),
             size: u.size.to_string(),
             crc32: u.crc32.map(|c| format!("{c:08x}")).unwrap_or_default(),
-            status: SKIPPED,
-            reason: NOT_IN_DATS.to_string(),
-            output: kept_dest(&u.source),
+            status,
+            reason,
+            output,
             ..FileRow::default()
         });
     }

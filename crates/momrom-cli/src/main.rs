@@ -66,7 +66,7 @@ struct OneGameOneRomArgs {
 
 #[derive(Debug, Args)]
 struct CommonArgs {
-    /// No-Intro Parent/Clone XML DAT file, or a folder of them.
+    /// A No-Intro Parent/Clone XML DAT (cartridges) or Redump DAT (discs), or a folder of them.
     #[arg(long, value_name = "FILE|DIR")]
     dat: PathBuf,
 
@@ -370,6 +370,32 @@ fn copy_files(
         ui::bytes(bytes)
     );
 
+    let generated = written
+        .as_ref()
+        .map_or(plan.generated.len(), |r| r.generated);
+    if generated > 0 {
+        let verb = if args.dry_run {
+            "would be written"
+        } else {
+            "written"
+        };
+        println!(
+            "  {} {} {verb} by momrom (cue sheets that match the DAT, and playlists)",
+            paint(OK, "✓"),
+            ui::plural(generated, "file", "files"),
+        );
+    }
+    let followers = written
+        .as_ref()
+        .map_or(plan.followers.len(), |r| r.followers_copied);
+    if followers > 0 {
+        println!(
+            "  {} {} {verb} with their discs, under the disc's name",
+            paint(OK, "✓"),
+            ui::plural(followers, ".sbi file", ".sbi files"),
+        );
+    }
+
     let leftovers_folder = format!("{}/", output::LEFTOVERS_FOLDER);
     let (kept, kept_bytes) = match &written {
         Some(r) => (r.leftovers_copied, r.leftovers_bytes),
@@ -414,6 +440,21 @@ fn copy_files(
             .flat_map(|w| &w.leftovers_failed)
             .map(|f| (kept_name(&args.input, &f.copy.from), f.error.to_string())),
     );
+    let followers_failed: Vec<(String, String)> = written
+        .iter()
+        .flat_map(|w| &w.followers_failed)
+        .map(|f| (kept_name(&args.input, &f.copy.from), f.error.to_string()))
+        .collect();
+    if !followers_failed.is_empty() {
+        println!(
+            "  {} {} could not be copied with their discs:",
+            paint(ERROR, "✗"),
+            ui::plural(followers_failed.len(), "file", "files")
+        );
+        for (name, error) in &followers_failed {
+            println!("    {name}  {}", paint(DIM, error));
+        }
+    }
     if !not_kept.is_empty() {
         println!(
             "  {} {} could not be copied to {leftovers_folder}:",
@@ -435,7 +476,11 @@ fn copy_files(
         println!(
             "    To copy them too, run clean again with --copy-leftovers into a new, empty folder."
         );
-    } else if choices.is_none() && failed.is_empty() && not_kept.is_empty() {
+    } else if choices.is_none()
+        && failed.is_empty()
+        && not_kept.is_empty()
+        && followers_failed.is_empty()
+    {
         let state = if args.dry_run { "would be" } else { "is now" };
         println!(
             "  {} Every input file {state} in the output.",
@@ -470,7 +515,7 @@ fn copy_files(
             return ExitCode::FAILURE;
         }
     }
-    if failed.is_empty() && not_kept.is_empty() {
+    if failed.is_empty() && not_kept.is_empty() && followers_failed.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

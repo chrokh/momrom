@@ -608,18 +608,27 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
 
     let csv = fs::read_to_string(&games).unwrap();
     let lines: Vec<_> = csv.lines().collect();
-    assert_eq!(lines[0], "system,game,status,variant missing,output,source");
+    assert_eq!(
+        lines[0],
+        "system,game,group,status,variant missing,part missing,output,source"
+    );
     assert_eq!(
         lines[1],
         format!(
-            r#"snes,"Game (Japan, USA)",copied,,{},usa.sfc"#,
+            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,,,{},usa.sfc"#,
             csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
         )
     );
-    assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
-    assert_eq!(lines[3], "snes,Game (USA) (Beta),filtered out,,,beta.sfc");
+    assert_eq!(
+        lines[2],
+        r#"snes,Game (Europe),"Game (Japan, USA)",missing,,,,"#
+    );
+    assert_eq!(
+        lines[3],
+        r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,,,beta.sfc"#
+    );
     assert!(
-        lines[4].starts_with("snes,Two Parts (USA),copied,yes,"),
+        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,yes,,"),
         "{}",
         lines[4]
     );
@@ -683,7 +692,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let mut headered = b"NES\x1a".to_vec();
     headered.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     headered.extend_from_slice(&plain);
-    fs::write(input.join("Bases Loaded (USA).nes"), &headered).unwrap();
+    fs::write(input.join("Ball Game (USA).nes"), &headered).unwrap();
     let other = rom(8192, 41);
     let loose = rom(4096, 42);
     fs::write(input.join("Other.unh"), &loose).unwrap();
@@ -701,11 +710,11 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
         game(
             "1",
             None,
-            "Bases Loaded (USA)",
+            "Ball Game (USA)",
             "",
             &[
-                rom_xml("Bases Loaded (USA).unh", &plain),
-                rom_xml("Bases Loaded (USA) (No EXP chip).unh", &other),
+                rom_xml("Ball Game (USA).unh", &plain),
+                rom_xml("Ball Game (USA) (No EXP chip).unh", &other),
             ],
         ),
         game(
@@ -732,7 +741,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
         dests,
         [
             // No game folder, and `.nes` because the copy has a header.
-            sys.join("Bases Loaded (USA).nes"),
+            sys.join("Ball Game (USA).nes"),
             // No header: the DAT's name is kept.
             sys.join("Other (USA).unh"),
         ]
@@ -749,7 +758,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let out = dir.join("out");
     write(&p, &input, &out, |_| {}).unwrap();
     assert_eq!(
-        fs::read(out.join("roms/nes").join("Bases Loaded (USA).nes")).unwrap(),
+        fs::read(out.join("roms/nes").join("Ball Game (USA).nes")).unwrap(),
         headered
     );
 }
@@ -1014,11 +1023,11 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     assert_eq!(
         lines[1],
         format!(
-            "snes,Game (USA) (Rev 1),best match copied,{},game rev1.sfc",
+            "snes,Game (USA) (Rev 1),Game (USA),best match copied,{},game rev1.sfc",
             csv_path(&["roms", "snes", "Game (USA) (Rev 1).sfc"])
         )
     );
-    assert_eq!(lines[2], "snes,Filler (USA),not found,,");
+    assert_eq!(lines[2], "snes,Filler (USA),Filler (USA),not found,,");
     assert_eq!(lines.len(), 3);
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
     assert!(
@@ -1257,4 +1266,196 @@ fn archive_folders_fall_back_to_the_full_name_and_unsafe_entries_are_skipped() {
     );
     assert!(!dir.join("evil.txt").exists());
     fs::remove_dir_all(dir).unwrap();
+}
+
+// ----- Disc-based systems (Redump DATs) -----
+
+/// A cue sheet for one track file, in the layout momrom can write.
+fn cue_for(track: &str) -> Vec<u8> {
+    crate::dat::cue::sample(&[track]).into_bytes()
+}
+
+/// A game in a Redump DAT: its name, and its files with their content.
+type RedumpGame = (String, Vec<(String, Vec<u8>)>);
+
+/// A PlayStation Redump DAT.
+fn redump_dat(games: &[RedumpGame]) -> Dat {
+    let body: Vec<String> = games
+        .iter()
+        .map(|(name, roms)| {
+            let roms: Vec<String> = roms.iter().map(|(n, d)| rom_xml(n, d)).collect();
+            format!(
+                r#"<game name="{name}"><category>Games</category><description>{name}</description>{}</game>"#,
+                roms.join("")
+            )
+        })
+        .collect();
+    Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?><datafile><header><name>Sony - PlayStation</name><homepage>redump.org</homepage><url>http://redump.org/</url></header>{}</datafile>"#,
+        body.join("")
+    ))
+    .unwrap()
+}
+
+/// One disc with a single track: its cue sheet and its `.bin`.
+fn disc(name: &str, seed: u8) -> RedumpGame {
+    let bin = format!("{name}.bin");
+    (
+        name.to_string(),
+        vec![
+            (format!("{name}.cue"), cue_for(&bin)),
+            (bin, rom(2352 * 2, seed)),
+        ],
+    )
+}
+
+fn redump_two_disc_game() -> Dat {
+    redump_dat(&[
+        disc("Quest (Europe) (Disc 1)", 1),
+        disc("Quest (Europe) (Disc 2)", 2),
+        disc("Quest (USA) (Disc 1)", 3),
+        disc("Quest (USA) (Disc 2)", 4),
+    ])
+}
+
+#[test]
+fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
+    let d = [redump_two_disc_game()];
+    let dir = temp_dir("discs");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // Renamed tracks, no cue sheets, and a LibCrypt file for disc 1.
+    fs::write(input.join("quest 1.bin"), rom(2352 * 2, 1)).unwrap();
+    fs::write(input.join("quest 2.bin"), rom(2352 * 2, 2)).unwrap();
+    fs::write(input.join("quest 1.SBI"), b"sbi data").unwrap();
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    assert_eq!(p.copies.len(), 2);
+    assert!(p.excluded.is_empty());
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    assert!(written.failed.is_empty() && written.generated_failed.is_empty());
+    assert_eq!(written.generated, 3);
+    assert_eq!(written.followers_copied, 1);
+
+    let folder = "roms/psx/Quest (Europe)";
+    assert_eq!(
+        files_in(&out),
+        [
+            format!("{folder}.m3u"),
+            format!("{folder}/Quest (Europe) (Disc 1).bin"),
+            format!("{folder}/Quest (Europe) (Disc 1).cue"),
+            format!("{folder}/Quest (Europe) (Disc 1).sbi"),
+            format!("{folder}/Quest (Europe) (Disc 2).bin"),
+            format!("{folder}/Quest (Europe) (Disc 2).cue"),
+        ]
+    );
+    // The cue sheets are exactly what the DAT lists.
+    assert_eq!(
+        fs::read(out.join(folder).join("Quest (Europe) (Disc 1).cue")).unwrap(),
+        cue_for("Quest (Europe) (Disc 1).bin")
+    );
+    assert_eq!(
+        fs::read_to_string(out.join(format!("{folder}.m3u"))).unwrap(),
+        "Quest (Europe)/Quest (Europe) (Disc 1).cue\nQuest (Europe)/Quest (Europe) (Disc 2).cue\n"
+    );
+    assert_eq!(
+        fs::read(out.join(folder).join("Quest (Europe) (Disc 1).sbi")).unwrap(),
+        b"sbi data"
+    );
+
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    assert!(
+        files.contains(&format!(
+            ",taken,follows disc,,,{}",
+            csv_path(&[
+                "roms",
+                "psx",
+                "Quest (Europe)",
+                "Quest (Europe) (Disc 1).sbi"
+            ])
+        )),
+        "{files}"
+    );
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    assert!(
+        games.contains(&format!(
+            "psx,Quest (Europe),Quest,copied,,,{},\n",
+            csv_path(&["roms", "psx", "Quest (Europe).m3u"])
+        )),
+        "{games}"
+    );
+}
+
+#[test]
+fn a_disc_with_a_part_missing_is_left_out_unless_included() {
+    let d = [redump_two_disc_game()];
+    let dir = temp_dir("incomplete");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // Only disc 1 of the USA version.
+    fs::write(input.join("usa 1.bin"), rom(2352 * 2, 3)).unwrap();
+
+    let (_, p) = plan(&d, &input, &Filter::default());
+    assert!(p.copies.is_empty() && p.generated.is_empty());
+    assert_eq!(
+        p.excluded[0].reason,
+        Exclusion::Type(ExcludableType::Incomplete)
+    );
+
+    let filter = Filter {
+        include: vec![ExcludableType::Incomplete],
+        ..Filter::default()
+    };
+    let (_, p) = plan(&d, &input, &filter);
+    assert_eq!(p.copies.len(), 1);
+    // The cue sheet of the disc that was found, but no playlist, since a
+    // disc is missing.
+    assert_eq!(p.generated.len(), 1);
+    assert_eq!(
+        p.generated[0].dest,
+        Path::new("roms/psx/Quest (USA)/Quest (USA) (Disc 1).cue")
+    );
+}
+
+#[test]
+fn one_game_one_rom_takes_a_complete_version_before_an_incomplete_one() {
+    use crate::TrafficLight;
+    use crate::select::{self, DEFAULT_PRIORITY, Ranking};
+
+    let d = [redump_two_disc_game()];
+    let dir = temp_dir("disc-1g1r");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // Both discs of Europe, one disc of the USA version.
+    for (name, seed) in [("e1.bin", 1), ("e2.bin", 2), ("u1.bin", 3)] {
+        fs::write(input.join(name), rom(2352 * 2, seed)).unwrap();
+    }
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions: vec!["USA".to_string(), "Europe".to_string()],
+        languages: Vec::new(),
+    };
+    let filter = Filter {
+        include: vec![ExcludableType::Incomplete],
+        ..Filter::default()
+    };
+    let choices = select::select(&d, &matched, &filter, &ranking);
+    assert_eq!(choices.len(), 1);
+    let c = &choices[0];
+    // USA ranks higher, but only Europe is complete.
+    assert_eq!(d[0].game(c.chosen.unwrap()).name, "Quest (Europe)");
+    assert_eq!(c.light, TrafficLight::Yellow);
+    assert_eq!(c.decided_by, [Some(select::Criterion::Complete)]);
+
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+    // Both discs of the chosen version are copied, not just one file.
+    assert_eq!(p.copies.len(), 2);
+    assert_eq!(p.generated.len(), 3);
 }

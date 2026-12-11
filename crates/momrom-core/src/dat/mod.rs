@@ -1,11 +1,19 @@
-//! Parsing and validation of No-Intro Parent/Clone XML DATs.
+//! Parsing and validation of No-Intro Parent/Clone XML DATs and Redump DATs.
 //!
-//! Only No-Intro P/C XML is accepted. A DAT without parent/clone information
-//! is rejected with a message telling the user exactly which file to download.
+//! Cartridge systems need a No-Intro P/C XML DAT. A DAT without
+//! parent/clone information is rejected with a message telling the user
+//! exactly which file to download. Disc-based systems need a Redump DAT.
 //! DATs are never bundled or downloaded by momrom.
 //!
-//! Grouping comes from the DAT alone: a [`Group`] is a parent and its clones.
+//! Grouping comes from the DAT alone: a [`Group`] is a parent and its
+//! clones. Redump DATs have no parent/clone information, so their groups
+//! are inferred from the names (see [`group_key`]).
+//!
+//! In a Redump DAT, each disc of a game is its own `<game>`, e.g. `Quest
+//! (USA) (Disc 1)`. momrom joins them into one [`Game`] (`Quest (USA)`),
+//! with one [`Disc`] each, since a version of a game is all its discs.
 
+pub(crate) mod cue;
 mod parse;
 mod system;
 mod tags;
@@ -14,12 +22,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use system::System;
+pub use system::{DatGroup, System};
 pub use tags::{ExcludableType, NameTags, Revision, UnknownType};
 
 /// Where users download No-Intro DATs. momrom only ever *tells* the user
 /// about this page; it never fetches anything from it.
 pub const NO_INTRO_DOWNLOAD_URL: &str = "https://datomatic.no-intro.org/index.php?page=download";
+
+/// Where users download Redump DATs, for disc-based systems. As with
+/// No-Intro, momrom only ever *tells* the user about this page.
+pub const REDUMP_DOWNLOAD_URL: &str = "http://redump.org/downloads/";
 
 /// A parsed and validated No-Intro Parent/Clone DAT.
 #[derive(Debug, Clone)]
@@ -56,6 +68,19 @@ pub struct Game {
     pub category: Option<String>,
     pub tags: NameTags,
     pub roms: Vec<Rom>,
+    /// The discs of a game on a disc-based system, in disc order: at least
+    /// one. Empty for cartridge systems.
+    pub discs: Vec<Disc>,
+}
+
+/// One disc of a game on a disc-based system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disc {
+    /// The disc's own name in the DAT, e.g. `Quest (USA) (Disc
+    /// 1)`, or the game's name for a game on one disc.
+    pub name: String,
+    /// Its files: indexes into [`Game::roms`], in DAT order.
+    pub roms: std::ops::Range<usize>,
 }
 
 impl Game {
@@ -73,6 +98,10 @@ pub struct Rom {
     pub crc32: Option<u32>,
     pub sha1: Option<[u8; 20]>,
     pub status: DumpStatus,
+    /// Content momrom can write itself when the user has no file for this
+    /// ROM: a cue sheet that was checked against the DAT (see the `cue`
+    /// module). `None` for every other ROM.
+    pub generated: Option<Vec<u8>>,
 }
 
 /// The `status` attribute of a `<rom>`.
@@ -92,6 +121,9 @@ pub enum DumpStatus {
 /// A parent and its clones: the unit 1G1R picks one version from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
+    /// What names the group: the parent's name in a parent/clone DAT, or
+    /// the title the versions share in a Redump DAT (see [`group_key`]).
+    pub name: String,
     pub parent: GameId,
     /// All games in the group, parent first, then clones in DAT order.
     pub members: Vec<GameId>,
@@ -133,11 +165,19 @@ pub enum DatError {
     )]
     NotLogiqx,
     #[error(
-        "not a No-Intro DAT. momrom only supports No-Intro \"P/C XML\" DATs: {NO_INTRO_DOWNLOAD_URL}"
+        "not a No-Intro or Redump DAT. momrom supports No-Intro \"P/C XML\" DATs for cartridge systems ({NO_INTRO_DOWNLOAD_URL}) and Redump DATs for disc-based systems ({REDUMP_DOWNLOAD_URL})"
     )]
     NotNoIntro,
     #[error(
-        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64"
+        "this {system} DAT is not from Redump. Disc-based systems need the Redump DAT: {REDUMP_DOWNLOAD_URL}"
+    )]
+    NotRedump { system: System },
+    #[error(
+        "this {system} DAT is not from No-Intro. Download the \"P/C XML\" DAT from No-Intro: {NO_INTRO_DOWNLOAD_URL}"
+    )]
+    NotFromNoIntro { system: System },
+    #[error(
+        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64 and PlayStation"
     )]
     UnsupportedSystem { name: String },
     #[error(
@@ -257,7 +297,7 @@ impl Skipped {
     pub fn short_reason(&self) -> String {
         match &self.reason {
             DatError::UnsupportedSystem { name } => format!("system not supported yet: {name}"),
-            DatError::NotNoIntro => "not a No-Intro DAT".to_string(),
+            DatError::NotNoIntro => "not a No-Intro or Redump DAT".to_string(),
             DatError::NotLogiqx => "not an XML DAT".to_string(),
             DatError::Xml(_) => "could not be read as XML".to_string(),
             other => other.to_string(),
@@ -357,18 +397,34 @@ fn is_not_for_momrom(e: &DatError) -> bool {
 
 /// Validate a raw parsed DAT and resolve parent/clone groups.
 fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
-    let is_no_intro = [&raw.homepage, &raw.url]
-        .into_iter()
-        .flatten()
-        .any(|s| s.to_ascii_lowercase().contains("no-intro"));
-    if !is_no_intro {
+    let from = |site: &str| {
+        [&raw.homepage, &raw.url]
+            .into_iter()
+            .flatten()
+            .any(|s| s.to_ascii_lowercase().contains(site))
+    };
+    let group = if from("no-intro") {
+        DatGroup::NoIntro
+    } else if from("redump") {
+        DatGroup::Redump
+    } else {
         return Err(DatError::NotNoIntro);
-    }
+    };
 
     let system =
         System::from_header_name(&raw.name).ok_or_else(|| DatError::UnsupportedSystem {
             name: raw.name.clone(),
         })?;
+    match (system.dat_group(), group) {
+        (DatGroup::Redump, DatGroup::NoIntro) => return Err(DatError::NotRedump { system }),
+        (DatGroup::NoIntro, DatGroup::Redump) => {
+            return Err(DatError::NotFromNoIntro { system });
+        }
+        _ => {}
+    }
+    if group == DatGroup::Redump {
+        return build_redump(raw, system);
+    }
 
     if raw.name.contains("(Headered)") {
         return Err(DatError::Headered { system });
@@ -474,14 +530,17 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
             category: g.category,
             tags,
             roms: g.roms,
+            discs: Vec::new(),
         });
     }
 
+    let names: Vec<String> = games.iter().map(|g: &Game| g.name.clone()).collect();
     let mut group_index: BTreeMap<usize, usize> = BTreeMap::new();
     let mut groups: Vec<Group> = Vec::new();
     for (i, &r) in root.iter().enumerate() {
         let gi = *group_index.entry(r).or_insert_with(|| {
             groups.push(Group {
+                name: names[r].clone(),
                 parent: GameId(r),
                 members: vec![GameId(r)],
             });
@@ -501,6 +560,133 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         groups,
         warnings,
     })
+}
+
+/// Build a [`Dat`] from a Redump DAT: join the discs of each game into one
+/// [`Game`], find the cue sheets momrom can write, and infer the groups from
+/// the names.
+fn build_redump(raw: parse::RawDat, system: System) -> Result<Dat, DatError> {
+    if raw.games.is_empty() {
+        return Err(DatError::Empty);
+    }
+
+    // Join discs: `Game (USA) (Disc 1)` and `(Disc 2)` become `Game (USA)`.
+    let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
+    // Each game: its name without the disc, the first disc's raw entry, and
+    // every disc's name and files.
+    type Joined = (String, parse::RawGame, Vec<(String, Vec<Rom>)>);
+    let mut joined: Vec<Joined> = Vec::new();
+    for g in raw.games {
+        let tags = NameTags::parse(&g.name);
+        let name = match &tags.disc {
+            Some(label) => without_group(&g.name, &format!("(Disc {label})")),
+            None => g.name.clone(),
+        };
+        let disc = (g.name.clone(), g.roms.clone());
+        match by_name.get(&name) {
+            Some(&i) => {
+                joined[i].1.isbios |= g.isbios;
+                joined[i].2.push(disc);
+            }
+            None => {
+                by_name.insert(name.clone(), joined.len());
+                joined.push((name, g, vec![disc]));
+            }
+        }
+    }
+
+    let mut games = Vec::with_capacity(joined.len());
+    for (name, g, mut discs) in joined {
+        // Disc order: `Disc 2` before `Disc 10`.
+        discs.sort_by_cached_key(|(disc_name, _)| {
+            let label = NameTags::parse(disc_name).disc.unwrap_or_default();
+            (label.parse::<u32>().ok(), label)
+        });
+        let mut roms = Vec::new();
+        let mut game_discs = Vec::new();
+        for (disc_name, mut disc_roms) in discs {
+            if let Some((i, content)) = cue::reconstruct(&disc_roms) {
+                disc_roms[i].generated = Some(content);
+            }
+            let start = roms.len();
+            roms.extend(disc_roms);
+            game_discs.push(Disc {
+                name: disc_name,
+                roms: start..roms.len(),
+            });
+        }
+        let tags = NameTags::parse(&name);
+        let is_bios = g.isbios || tags.bios_prefix;
+        games.push(Game {
+            name,
+            id: g.id,
+            parent: None,
+            is_bios,
+            category: g.category,
+            tags,
+            roms,
+            discs: game_discs,
+        });
+    }
+
+    // Groups: versions whose names are the same without regions, languages,
+    // revisions and the other tags momrom knows.
+    let mut groups: Vec<Group> = Vec::new();
+    let mut by_key: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, game) in games.iter().enumerate() {
+        let key = group_key(&game.tags);
+        match by_key.get(&key.to_lowercase()) {
+            Some(&gi) => groups[gi].members.push(GameId(i)),
+            None => {
+                by_key.insert(key.to_lowercase(), groups.len());
+                groups.push(Group {
+                    name: key,
+                    parent: GameId(i),
+                    members: vec![GameId(i)],
+                });
+            }
+        }
+    }
+    for group in &groups {
+        for &m in &group.members[1..] {
+            games[m.0].parent = Some(group.parent);
+        }
+    }
+
+    Ok(Dat {
+        system,
+        header_name: raw.name,
+        version: raw.version,
+        source: None,
+        games,
+        groups,
+        warnings: Vec::new(),
+    })
+}
+
+/// The key that groups versions of the same game in a DAT without
+/// parent/clone information: the title, plus every tag momrom does not
+/// recognize. Regions, languages, revisions, types, re-release markers and
+/// the like are left out, so `Game (Europe) (En,Fr)` and `Game (USA) (Rev
+/// 1)` are one game. A tag momrom does not know keeps versions apart, so a
+/// mistake copies one game too many rather than losing one.
+pub fn group_key(tags: &NameTags) -> String {
+    let mut key = tags.title.clone();
+    for other in &tags.other {
+        key.push_str(" (");
+        key.push_str(other);
+        key.push(')');
+    }
+    key
+}
+
+/// `name` without the group `(...)` given, e.g. `A (USA) (Disc 1)` without
+/// `(Disc 1)` is `A (USA)`.
+fn without_group(name: &str, group: &str) -> String {
+    name.replacen(group, "", 1)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

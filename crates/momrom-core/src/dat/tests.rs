@@ -469,3 +469,110 @@ fn regions_are_resolved_case_insensitively_against_the_dats() {
     assert_eq!(err.known, ["Europe", "Japan", "Korea", "USA"]);
     assert!(err.to_string().contains("Regions in your DATs"));
 }
+
+const HEADER_PS1: &str = r#"<header>
+		<name>Sony - PlayStation</name>
+		<description>Sony - PlayStation - Datfile (3) (2026-01-01 00-00-00)</description>
+		<version>2026-01-01 00-00-00</version>
+		<homepage>redump.org</homepage>
+		<url>http://redump.org/</url>
+	</header>"#;
+
+fn redump_game(name: &str, files: &[&str]) -> String {
+    let roms: String = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            format!(
+                r#"<rom name="{f}" size="{}" crc="0000000{i}" sha1="0123456789abcdef0123456789abcdef0123456{i}"/>"#,
+                100 + i
+            )
+        })
+        .collect();
+    format!(
+        r#"<game name="{name}"><category>Games</category><description>{name}</description>{roms}</game>"#
+    )
+}
+
+#[test]
+fn redump_discs_are_joined_into_one_game_in_disc_order() {
+    let games = [
+        redump_game("Saga (Europe) (Disc 10)", &["Saga (Europe) (Disc 10).iso"]),
+        redump_game("Saga (Europe) (Disc 2)", &["Saga (Europe) (Disc 2).iso"]),
+        redump_game(
+            "Saga (Europe) (Disc 1)",
+            &["Saga (Europe) (Disc 1).cue", "Saga (Europe) (Disc 1).bin"],
+        ),
+        redump_game("Other (USA)", &["Other (USA).cue", "Other (USA).bin"]),
+    ];
+    let dat = Dat::parse_str(&dat_xml(HEADER_PS1, &games.join("\n"))).unwrap();
+    assert_eq!(dat.system, System::PlayStation);
+    assert_eq!(dat.games.len(), 2);
+    let saga = &dat.games[0];
+    assert_eq!(saga.name, "Saga (Europe)");
+    let discs: Vec<&str> = saga.discs.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(
+        discs,
+        [
+            "Saga (Europe) (Disc 1)",
+            "Saga (Europe) (Disc 2)",
+            "Saga (Europe) (Disc 10)"
+        ]
+    );
+    assert_eq!(saga.roms.len(), 4);
+    assert_eq!(saga.discs[0].roms, 0..2);
+    assert_eq!(
+        saga.roms[saga.discs[2].roms.start].name,
+        "Saga (Europe) (Disc 10).iso"
+    );
+    // A game on one disc has one disc too.
+    assert_eq!(dat.games[1].discs.len(), 1);
+}
+
+#[test]
+fn redump_groups_are_inferred_from_the_names() {
+    let games = [
+        redump_game("Racer (USA)", &["a.bin"]),
+        redump_game("Racer (Europe) (En,Fr,De)", &["b.bin"]),
+        redump_game("Racer (Japan) (Rev 1)", &["c.bin"]),
+        redump_game("Racer (USA) (Greatest Hits)", &["d.bin"]),
+        redump_game("Racer (USA) (Demo)", &["e.bin"]),
+        // A tag momrom does not know keeps versions apart.
+        redump_game("Racer (USA) (Special Mode)", &["f.bin"]),
+        redump_game("Racer 2 (USA)", &["g.bin"]),
+    ];
+    let dat = Dat::parse_str(&dat_xml(HEADER_PS1, &games.join("\n"))).unwrap();
+    let groups: Vec<(&str, Vec<String>)> = dat
+        .groups
+        .iter()
+        .map(|g| (g.name.as_str(), names(&dat, g)))
+        .collect();
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0].0, "Racer");
+    assert_eq!(groups[0].1.len(), 5);
+    assert_eq!(groups[1].0, "Racer (Special Mode)");
+    assert_eq!(groups[2].0, "Racer 2");
+    // The first version in the DAT stands in as the parent.
+    assert_eq!(dat.games[1].parent, Some(GameId(0)));
+    assert_eq!(dat.games[0].parent, None);
+}
+
+#[test]
+fn each_system_needs_dats_from_its_own_group() {
+    let ps1_from_no_intro = HEADER_PS1
+        .replace("redump.org</homepage>", "No-Intro</homepage>")
+        .replace("http://redump.org/", "https://www.no-intro.org");
+    let err = Dat::parse_str(&dat_xml(
+        &ps1_from_no_intro,
+        &redump_game("A (USA)", &["a.bin"]),
+    ))
+    .unwrap_err();
+    assert!(matches!(err, DatError::NotRedump { .. }), "{err}");
+    assert!(err.to_string().contains(REDUMP_DOWNLOAD_URL));
+
+    let snes_from_redump = HEADER_SNES
+        .replace("No-Intro</homepage>", "redump.org</homepage>")
+        .replace("https://www.no-intro.org", "http://redump.org/");
+    let err = Dat::parse_str(&dat_xml(&snes_from_redump, &game("1", None, "A (USA)"))).unwrap_err();
+    assert!(matches!(err, DatError::NotFromNoIntro { .. }), "{err}");
+}

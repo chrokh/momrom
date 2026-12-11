@@ -123,6 +123,10 @@ pub fn plan_leftovers(plan: &mut Plan, input: &Path, scan: &ScanReport, matched:
         let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         wanted.insert(Kept::File(path.to_path_buf()), size);
     }
+    // Files that follow a disc are in the output already.
+    for f in &plan.followers {
+        wanted.remove(&f.from);
+    }
 
     // Archives that are unpacked, by folder and lower-case name without the
     // extension, to find two archives that would share a folder.
@@ -214,11 +218,11 @@ fn entry_path(entry: &str) -> Option<PathBuf> {
     (!path.as_os_str().is_empty()).then_some(path)
 }
 
-/// Copy everything in `plan.leftovers` into `output`, which [`super::write`]
-/// has already checked. Archives are opened once each. Calls `progress`
-/// after each file.
+/// Copy `list` (the plan's leftovers or followers) into `output`, which
+/// [`super::write`] has already checked. Archives are opened once each.
+/// Calls `progress` after each file.
 pub(super) fn write_leftovers(
-    plan: &Plan,
+    list: &[LeftoverCopy],
     output: &Path,
     mut progress: impl FnMut(&LeftoverCopy),
 ) -> (usize, u64, Vec<LeftoverFailure>) {
@@ -240,7 +244,7 @@ pub(super) fn write_leftovers(
     };
 
     let mut by_archive: BTreeMap<(&Path, ArchiveFormat), Vec<&LeftoverCopy>> = BTreeMap::new();
-    for copy in &plan.leftovers {
+    for copy in list {
         match &copy.from {
             Kept::File(path) => {
                 let result = open_file(path)

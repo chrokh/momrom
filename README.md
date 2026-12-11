@@ -4,9 +4,17 @@
 
 ## The problem
 
-You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years. You want a tidy collection with *one good copy of each game* ("1G1R", One Game One ROM).
+You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years, with names like `plumber3 (fixed).nes` and `space_game_final.zip`. momrom helps with two things.
 
-Say you prefer European releases, then American ones. Most tools pick the "best" version by looking at the DAT file, the official list of known dumps. The DAT says the European release is best, but you only have the American one, so the game may end up missing from your collection.
+### Clean up everything you have
+
+You want to keep every game, just tidy: each file checked against the DAT file (the official list of known dumps), unpacked, named properly and sorted by system, without duplicates. `momrom clean` does that. With `--copy-leftovers`, everything it can't place goes to its own folder too, so you can delete the messy folder afterwards without losing anything.
+
+### One good copy of each game
+
+You want a smaller collection with *one good copy of each game* ("1G1R", One Game One ROM).
+
+Say you prefer European releases, then American ones. Most tools pick the "best" version by looking at the DAT file. The DAT says the European release is best, but you only have the American one, so the game may end up missing from your collection.
 
 momrom picks the best version **among the files you actually have**, and tells you clearly how each game turned out:
 
@@ -30,18 +38,18 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 ```
 
 - **Identifies files by checksum**, not by filename, inside zip and 7z archives too.
-- **Uses No-Intro Parent/Clone DATs.** You download them yourself from No-Intro. momrom tells you which ones you need.
+- **Uses No-Intro Parent/Clone DATs for cartridges and Redump DATs for discs.** You download them yourself. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
 - **`clean --copy-leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
-- **Supported systems:** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64.
+- **Supported systems:** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64 and PlayStation.
 
 ## Getting started
 
 1. **Install momrom.** Download the archive for your computer from the [releases page](https://github.com/chrokh/momrom/releases), unpack it, and put `momrom` somewhere on your `PATH`. Or [build it from source](#building-from-source).
    - On macOS the binary is not signed, so the first run is blocked. Run `xattr -d com.apple.quarantine momrom` once, or allow it under System Settings → Privacy & Security.
-2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES, pick the headerless DAT, and for Nintendo 64 the BigEndian one. If you pick the wrong one, momrom tells you which one it needs.
+2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES, pick the headerless DAT, and for Nintendo 64 the BigEndian one. For PlayStation, get the DAT from [Redump's download page](http://redump.org/downloads/) instead. If you pick the wrong one, momrom tells you which one it needs.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
 
    ```sh
@@ -57,8 +65,10 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 ```
 collection/
-├── roms/snes/Super Metroid (Japan, USA).sfc
+├── roms/snes/Space Station (Japan, USA).sfc
 ├── roms/gba/...
+├── roms/psx/Quest (Europe).m3u
+├── roms/psx/Quest (Europe)/Quest (Europe) (Disc 1).cue, .bin, ...
 ├── bios/...
 ├── leftovers/        clean --copy-leftovers only: everything else, with its original folders
 ├── momrom-games.csv
@@ -66,6 +76,16 @@ collection/
 ```
 
 `roms/` and `bios/` match the folders of handhelds such as Knulli.
+
+## Disc games
+
+PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. momrom treats them a little differently from cartridges:
+
+- **Every file is needed.** A disc with a track missing can't be played, so it is left out (and listed as `incomplete`) unless you add `--include incomplete`. `1g1r` always prefers a complete version.
+- **Each game gets its own folder**, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in Knulli and can switch discs.
+- **Missing or renamed cue sheets are fine.** A cue sheet only lists the track files by name, so momrom writes Redump's cue sheet itself, but only if it matches the checksum in the DAT exactly.
+- **`.sbi` files come along.** Some European games need a small `.sbi` file next to the disc, with the same name. If yours has the same name as the disc's files, momrom copies it with the disc, under the new name.
+- **Groups come from the names.** Redump DATs don't say which releases are the same game, so momrom groups them by title, ignoring regions, languages, revisions and the like (`group` in the reports). A game sold under different titles in different regions counts as two games.
 
 `clean --copy-leftovers` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
 
@@ -84,7 +104,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 - File contents are never altered. Copies are byte-for-byte identical.
 - Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, and a byte-swapped Nintendo 64 file stays a `.v64`. momrom recognizes them by checksum anyway, but never converts them.
 - Files found in zip and 7z archives are unpacked, so each copy is the plain ROM.
-- momrom only writes copies, and only into an **empty or new** output folder.
+- momrom only writes copies, and only into an **empty or new** output folder. The only files it writes itself are the reports, playlists for games on several discs, and cue sheets that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
 - There is no sync or update mode. momrom never changes a folder that already has files in it. To get a different result, run it again into a new folder.
 - The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`), and `--no-cache` turns it off.

@@ -203,6 +203,7 @@ fn push_rom(game: &mut Option<RawGame>, e: &BytesStart<'_>) -> Result<(), DatErr
         crc32,
         sha1,
         status,
+        generated: None,
     };
     game.roms.push(rom);
     Ok(())

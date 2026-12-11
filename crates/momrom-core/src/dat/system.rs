@@ -1,8 +1,11 @@
 //! The systems momrom supports, identified from the DAT header.
+//!
+//! Cartridge systems use No-Intro DATs. Disc-based systems use Redump DATs,
+//! since No-Intro does not dump optical discs.
 
 use std::fmt;
 
-/// A supported system. Identified from the `<name>` in a No-Intro DAT header.
+/// A supported system. Identified from the `<name>` in a DAT header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum System {
     Nes,
@@ -12,11 +15,22 @@ pub enum System {
     GameBoyColor,
     GameBoyAdvance,
     Nintendo64,
+    PlayStation,
+}
+
+/// Who makes the DATs momrom accepts for a system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DatGroup {
+    /// No-Intro, for cartridge systems: Parent/Clone XML DATs.
+    NoIntro,
+    /// Redump, for disc-based systems. Their DATs have no parent/clone
+    /// information, so momrom infers the groups from the names.
+    Redump,
 }
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 7] = [
+    pub const ALL: [System; 8] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
@@ -24,11 +38,12 @@ impl System {
         System::GameBoyColor,
         System::GameBoyAdvance,
         System::Nintendo64,
+        System::PlayStation,
     ];
 
-    /// The system's name as No-Intro writes it, without suffixes such as
-    /// `(Parent-Clone)` or `(Headered)`.
-    pub fn no_intro_name(self) -> &'static str {
+    /// The system's name as its DAT header writes it, without suffixes such
+    /// as `(Parent-Clone)` or `(Headered)`.
+    pub fn dat_name(self) -> &'static str {
         match self {
             System::Nes => "Nintendo - Nintendo Entertainment System",
             System::Snes => "Nintendo - Super Nintendo Entertainment System",
@@ -37,7 +52,24 @@ impl System {
             System::GameBoyColor => "Nintendo - Game Boy Color",
             System::GameBoyAdvance => "Nintendo - Game Boy Advance",
             System::Nintendo64 => "Nintendo - Nintendo 64",
+            System::PlayStation => "Sony - PlayStation",
         }
+    }
+
+    /// Who makes the DATs momrom accepts for this system.
+    pub fn dat_group(self) -> DatGroup {
+        if self.is_disc() {
+            DatGroup::Redump
+        } else {
+            DatGroup::NoIntro
+        }
+    }
+
+    /// Whether the system's games come on discs. The files of a disc (a
+    /// `.cue` and its `.bin` tracks) are parts, and every one is needed,
+    /// while the ROMs of a cartridge game are alternatives.
+    pub fn is_disc(self) -> bool {
+        matches!(self, System::PlayStation)
     }
 
     /// A short, human-friendly name, e.g. `SNES`.
@@ -50,6 +82,7 @@ impl System {
             System::GameBoyColor => "Game Boy Color",
             System::GameBoyAdvance => "Game Boy Advance",
             System::Nintendo64 => "Nintendo 64",
+            System::PlayStation => "PlayStation",
         }
     }
 
@@ -60,13 +93,13 @@ impl System {
         let base = strip_paren_suffixes(name);
         System::ALL
             .into_iter()
-            .find(|s| s.no_intro_name().eq_ignore_ascii_case(base))
+            .find(|s| s.dat_name().eq_ignore_ascii_case(base))
     }
 }
 
 impl fmt::Display for System {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.no_intro_name())
+        f.write_str(self.dat_name())
     }
 }
 
@@ -125,6 +158,10 @@ mod tests {
             Some(System::Nintendo64)
         );
         assert_eq!(System::from_header_name("Nintendo - Nintendo 64DD"), None);
-        assert_eq!(System::from_header_name("Sony - PlayStation"), None);
+        assert_eq!(
+            System::from_header_name("Sony - PlayStation"),
+            Some(System::PlayStation)
+        );
+        assert_eq!(System::from_header_name("Sony - PlayStation 2"), None);
     }
 }

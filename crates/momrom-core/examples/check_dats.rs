@@ -1,13 +1,14 @@
-//! Check real No-Intro DATs on the developer's machine.
+//! Check real No-Intro and Redump DATs on the developer's machine.
 //!
 //! ```sh
 //! cargo run -p momrom-core --example check_dats -- ~/dats
 //! cargo run -p momrom-core --example check_dats -- --details ~/dats
+//! cargo run -p momrom-core --example check_dats -- --details --all ~/dats
 //! ```
 //!
-//! The argument is a No-Intro P/C XML DAT file, or a folder of them. Prints
+//! The argument is a No-Intro P/C XML DAT or a Redump DAT, or a folder of them. Prints
 //! one line per DAT, and with `--details` also the notes and the most common
-//! unrecognized name tags. Exits with an error if a DAT is rejected or its
+//! unrecognized name tags (`--all`: every one). Exits with an error if a DAT is rejected or its
 //! groups are inconsistent.
 //! No ROMs are needed. DATs are never committed to the repo.
 
@@ -48,10 +49,14 @@ fn count(n: usize) -> String {
 
 fn main() -> ExitCode {
     let mut details = false;
+    let mut all = false;
     let mut path = None;
     for arg in std::env::args_os().skip(1) {
         if arg == "--details" {
             details = true;
+        } else if arg == "--all" {
+            details = true;
+            all = true;
         } else if path.is_none() {
             path = Some(PathBuf::from(arg));
         } else {
@@ -60,7 +65,7 @@ fn main() -> ExitCode {
         }
     }
     let Some(path) = path else {
-        eprintln!("usage: check_dats [--details] <DAT file or folder>");
+        eprintln!("usage: check_dats [--details] [--all] <DAT file or folder>");
         return ExitCode::FAILURE;
     };
 
@@ -119,6 +124,26 @@ fn main() -> ExitCode {
                 paint(WARN, format!("⚠ {}", plural(d.warnings.len(), "note")))
             ));
         }
+        if d.system.is_disc() {
+            // How many cue sheets momrom can write itself, so the user's own
+            // cue sheets are not needed.
+            let is_cue = |r: &&dat::Rom| r.name.to_ascii_lowercase().ends_with(".cue");
+            let cues = d.games.iter().flat_map(|g| &g.roms).filter(is_cue);
+            let (total, written) = cues.fold((0, 0), |(t, w), r| {
+                (t + 1, w + usize::from(r.generated.is_some()))
+            });
+            line.push_str(&format!(
+                "  {}",
+                paint(
+                    DIM,
+                    format!(
+                        "{} of {} cue sheets can be written",
+                        count(written),
+                        count(total)
+                    )
+                )
+            ));
+        }
         println!("{line}");
         for p in check_groups(d) {
             problems.push(format!("{}: {p}", d.system.short_name()));
@@ -137,7 +162,7 @@ fn main() -> ExitCode {
 
     if details {
         for d in &dats {
-            print_details(d);
+            print_details(d, all);
         }
     }
 
@@ -190,7 +215,7 @@ fn plural(n: usize, word: &str) -> String {
     }
 }
 
-fn print_details(d: &Dat) {
+fn print_details(d: &Dat, all: bool) {
     println!(
         "{}  {}",
         paint(BOLD, d.system.short_name()),
@@ -256,19 +281,27 @@ fn print_details(d: &Dat) {
         "    {}",
         paint(
             DIM,
-            "Text in parentheses that momrom does not use, with how many versions have it. It does not affect which version is picked."
+            if d.system.is_disc() {
+                "Text in parentheses that momrom does not know, with how many versions have it. Versions with such a tag are kept apart as games of their own."
+            } else {
+                "Text in parentheses that momrom does not use, with how many versions have it. It does not affect which version is picked."
+            }
         )
     );
     println!();
-    for (tag, n) in &other[..other.len().min(TAG_LIMIT)] {
+    let limit = if all { other.len() } else { TAG_LIMIT };
+    for (tag, n) in &other[..other.len().min(limit)] {
         println!("    {tag} {}", paint(DIM, format!("({})", count(*n))));
     }
-    if other.len() > TAG_LIMIT {
+    if other.len() > limit {
         println!(
             "    {}",
             paint(
                 DIM,
-                format!("… and {} more", count(other.len() - TAG_LIMIT))
+                format!(
+                    "… and {} more (--all lists them)",
+                    count(other.len() - limit)
+                )
             )
         );
     }
