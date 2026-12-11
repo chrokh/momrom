@@ -10,7 +10,7 @@
 //!   the planned content (size, CRC32 and SHA1 for copies, the bytes for
 //!   files momrom writes itself, the source's content for leftovers);
 //! - nothing else is in the folder, apart from OS clutter and momrom's own
-//!   two reports, which are the one thing momrom replaces.
+//!   reports, which are the one thing momrom replaces.
 //!
 //! If anything does not fit, the run stops before it writes anything, and
 //! lists what does not fit. Files that are already there count as copied,
@@ -26,9 +26,7 @@ use std::sync::mpsc;
 
 use sha1::Digest as _;
 
-use super::{
-    FILES_REPORT, FolderError, GAMES_REPORT, GeneratedFile, Kept, LeftoverCopy, Plan, PlannedCopy,
-};
+use super::{FolderError, GeneratedFile, Kept, LeftoverCopy, Plan, PlannedCopy, REPORTS};
 use crate::scan::{self, ArchiveFormat};
 
 /// What the output folder already holds of a plan, from an earlier run.
@@ -106,7 +104,7 @@ fn is_report(rel: &Path) -> bool {
         return false;
     };
     let name = only.as_os_str();
-    [GAMES_REPORT, FILES_REPORT]
+    REPORTS
         .iter()
         .any(|r| name == *r || name == partial_name(r).as_str())
 }

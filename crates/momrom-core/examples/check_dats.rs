@@ -334,7 +334,9 @@ fn check_groups(d: &Dat) -> Vec<String> {
     if d.groups.len() == d.games.len() {
         problems.push("no clones at all; is this really a P/C DAT?".to_string());
     }
-    for game in &d.games {
+    // BIOS entries skip selection, so they need no region; Redump's BIOS
+    // entries have short names with none (`ps-30a`).
+    for game in d.games.iter().filter(|g| !g.is_bios) {
         if game.tags.regions.is_empty() {
             problems.push(format!("no region: {}", game.name));
         }

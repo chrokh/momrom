@@ -263,17 +263,20 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(!run.dir.join("out").join("leftovers").exists());
     let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     let lines: Vec<_> = report.lines().collect();
-    assert_eq!(
-        lines[0],
-        "system,game,group,status,variant missing,part missing,output,source"
-    );
+    assert_eq!(lines[0], "system,game,group,status,output,source");
     assert!(
-        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),copied,,"),
+        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),copied,roms"),
         "{report}"
     );
     assert_eq!(
         lines[2],
-        "snes,Space Game (Europe),Space Game (USA),missing,,,,"
+        "snes,Space Game (Europe),Space Game (USA),missing,,"
+    );
+    // Nothing is incomplete, but the report is there, so no earlier one is
+    // ever left behind.
+    assert_eq!(
+        std::fs::read_to_string(run.dir.join("out").join("momrom-incomplete.csv")).unwrap(),
+        "system,game,file,size,crc32,reason\n"
     );
     let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
     assert_eq!(std::fs::read(copy).unwrap(), b"abcd");

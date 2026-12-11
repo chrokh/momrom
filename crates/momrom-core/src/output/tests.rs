@@ -667,34 +667,31 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         }
     );
 
-    let [games, files] =
+    let [games, files, _] =
         write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     assert_eq!(games, out.join(GAMES_REPORT));
     assert_eq!(files, out.join(FILES_REPORT));
 
     let csv = fs::read_to_string(&games).unwrap();
     let lines: Vec<_> = csv.lines().collect();
-    assert_eq!(
-        lines[0],
-        "system,game,group,status,variant missing,part missing,output,source"
-    );
+    assert_eq!(lines[0], "system,game,group,status,output,source");
     assert_eq!(
         lines[1],
         format!(
-            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,,,{},usa.sfc"#,
+            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,{},usa.sfc"#,
             csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
         )
     );
     assert_eq!(
         lines[2],
-        r#"snes,Game (Europe),"Game (Japan, USA)",missing,,,,"#
+        r#"snes,Game (Europe),"Game (Japan, USA)",missing,,"#
     );
     assert_eq!(
         lines[3],
-        r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,,,beta.sfc"#
+        r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,beta.sfc"#
     );
     assert!(
-        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,yes,,"),
+        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,roms"),
         "{}",
         lines[4]
     );
@@ -1447,10 +1444,51 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(
         games.contains(&format!(
-            "psx,Quest (Europe),Quest,copied,,,{},\n",
+            "psx,Quest (Europe),Quest,copied,{},\n",
             csv_path(&["roms", "psx", "Quest (Europe).m3u"])
         )),
         "{games}"
+    );
+}
+
+#[test]
+fn the_incomplete_report_says_why_each_part_is_missing() {
+    // Disc 1's cue sheet holds a line momrom does not write, so only
+    // Redump's own copy can match it.
+    let odd_cue = b"CATALOG 0000000000000\r\nFILE \"Quest (USA) (Disc 1).bin\" BINARY\r\n".to_vec();
+    let mut disc1 = disc("Quest (USA) (Disc 1)", 3);
+    disc1.1[0].1 = odd_cue;
+    let d = [redump_dat(&[disc1, disc("Quest (USA) (Disc 2)", 4)])];
+    let dir = temp_dir("incomplete-why");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("usa 1.bin"), rom(2352 * 2, 3)).unwrap();
+    // Disc 2's track under its own name, but another dump.
+    fs::write(input.join("Quest (USA) (Disc 2).bin"), rom(2352 * 2, 9)).unwrap();
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    let out = dir.join("out");
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let report = fs::read_to_string(out.join(INCOMPLETE_REPORT)).unwrap();
+    let reasons: Vec<(&str, &str)> = report
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let cells: Vec<&str> = l.split(',').collect();
+            (cells[2], cells[5])
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("Quest (USA) (Disc 1).cue", "cue sheet not written"),
+            ("Quest (USA) (Disc 2).cue", "not found"),
+            ("Quest (USA) (Disc 2).bin", "differs"),
+        ],
+        "{report}"
     );
 }
 
@@ -1463,11 +1501,30 @@ fn a_disc_with_a_part_missing_is_left_out_unless_included() {
     // Only disc 1 of the USA version.
     fs::write(input.join("usa 1.bin"), rom(2352 * 2, 3)).unwrap();
 
-    let (_, p) = plan(&d, &input, &Filter::default());
+    let (scan, p) = plan(&d, &input, &Filter::default());
     assert!(p.copies.is_empty() && p.generated.is_empty());
     assert_eq!(
         p.excluded[0].reason,
         Exclusion::Type(ExcludableType::Incomplete)
+    );
+    // The incomplete report says what is missing, file by file.
+    let out = dir.join("out");
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let disc2 = rom(2352 * 2, 4);
+    assert_eq!(
+        fs::read_to_string(out.join(INCOMPLETE_REPORT)).unwrap(),
+        format!(
+            "system,game,file,size,crc32,reason\n\
+             psx,Quest (USA),Quest (USA) (Disc 2).cue,{},{:08x},not found\n\
+             psx,Quest (USA),Quest (USA) (Disc 2).bin,{},{:08x},not found\n",
+            cue_for("Quest (USA) (Disc 2).bin").len(),
+            crc32fast::hash(&cue_for("Quest (USA) (Disc 2).bin")),
+            disc2.len(),
+            crc32fast::hash(&disc2),
+        )
     );
 
     let filter = Filter {
@@ -1968,4 +2025,95 @@ fn discs_continue_with_their_cue_sheets_playlists_and_sbi_files() {
         check_output(&p, &out, |_, _| {}),
         Err(FolderError::DoesNotFit { .. })
     ));
+}
+
+// --- tracks shared between discs --------------------------------------------
+
+/// A disc with a data track and an audio track, which another disc may
+/// share.
+fn two_track_disc(name: &str, data: u8, audio: &[u8]) -> RedumpGame {
+    let tracks = [
+        format!("{name} (Track 1).bin"),
+        format!("{name} (Track 2).bin"),
+    ];
+    let cue = crate::dat::cue::sample(&[&tracks[0], &tracks[1]]).into_bytes();
+    (
+        name.to_string(),
+        vec![
+            (format!("{name}.cue"), cue),
+            (tracks[0].clone(), rom(2352 * 2, data)),
+            (tracks[1].clone(), audio.to_vec()),
+        ],
+    )
+}
+
+#[test]
+fn a_shared_audio_track_does_not_make_another_disc_found() {
+    let audio = rom(2352, 200);
+    let d = [redump_dat(&[
+        two_track_disc("Racer (Europe)", 1, &audio),
+        two_track_disc("Racer (USA)", 2, &audio),
+        two_track_disc("Other Racer (Japan)", 3, &audio),
+    ])];
+    let dir = temp_dir("shared-track");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("racer 1.bin"), rom(2352 * 2, 1)).unwrap();
+    fs::write(input.join("racer 2.bin"), &audio).unwrap();
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    // Only the version whose data track was found counts as found.
+    assert_eq!(matched.games.len(), 1);
+    assert!(!matched.games[0].incomplete);
+    assert!(matched.without_data_track.is_empty());
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    assert!(
+        games.contains("psx,Racer (USA),Racer,missing,,\n"),
+        "{games}"
+    );
+    assert!(
+        games.contains("psx,Other Racer (Japan),Other Racer,missing,,\n"),
+        "{games}"
+    );
+    assert!(!games.contains("incomplete"), "{games}");
+    assert!(games.starts_with("system,game,group,status,output,source\n"));
+}
+
+#[test]
+fn a_track_without_its_data_track_is_reported_and_kept_as_a_leftover() {
+    let audio = rom(2352, 201);
+    let d = [redump_dat(&[
+        two_track_disc("Racer (Europe)", 1, &audio),
+        two_track_disc("Racer (USA)", 2, &audio),
+    ])];
+    let dir = temp_dir("stray-track");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("track 2.bin"), &audio).unwrap();
+
+    let (scan, matched, p) = plan_with_leftovers(&d, &input);
+    assert!(matched.games.is_empty());
+    assert_eq!(matched.without_data_track, [crate::matching::FileId(0)]);
+    assert!(p.copies.is_empty() && p.excluded.is_empty());
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert_eq!(files_in(&out), ["leftovers/track 2.bin"]);
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    assert!(
+        files.contains(&format!(
+            "track 2.bin,2352,{:08x},skipped,data track missing,,,{}\n",
+            crc32fast::hash(&audio),
+            csv_path(&["leftovers", "track 2.bin"])
+        )),
+        "{files}"
+    );
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    assert!(!games.contains("incomplete"), "{games}");
 }

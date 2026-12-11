@@ -259,7 +259,7 @@ fn main() -> ExitCode {
 
 /// Copy (or, with --dry-run, only plan), then print totals per system.
 /// What happened to each DAT entry, and which files were not recognized, go
-/// to the two reports in the output folder; a dry run writes nothing, so it
+/// to the reports in the output folder; a dry run writes nothing, so it
 /// only prints the totals.
 fn copy_files(
     args: &CommonArgs,
@@ -725,6 +725,27 @@ fn print_matches(
                         println!("      {} {}", paint(DIM, "·"), paint(DIM, file(d)));
                     }
                 }
+            }
+        }
+    }
+
+    // Tracks of discs whose data track was not found: such a track is
+    // often the same on many discs, so it alone does not make a disc found.
+    let strays = &matched.without_data_track;
+    if !strays.is_empty() {
+        println!(
+            "  {} {} of discs whose data track was not found",
+            paint(DIM, "?"),
+            ui::plural(strays.len(), "track", "tracks"),
+        );
+        if verbose {
+            let mut names: Vec<_> = strays
+                .iter()
+                .map(|f| shown_source(input, &scan.files[f.0].source))
+                .collect();
+            names.sort();
+            for name in names {
+                println!("    {}", paint(DIM, name));
             }
         }
     }
