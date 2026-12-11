@@ -166,7 +166,12 @@ pub(super) fn hash_tracks<F: Read + Seek>(
             let offset = (at % per_hunk) as usize * FRAME;
             let data = &hunk[offset..offset + track.data];
             if track.audio {
-                for (to, from) in swapped.chunks_exact_mut(2).zip(data.chunks_exact(2)) {
+                for (to, from) in swapped
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(data.as_chunks::<2>().0)
+                {
                     to[0] = from[1];
                     to[1] = from[0];
                 }
@@ -280,11 +285,11 @@ pub(crate) fn write_test_chd(path: &Path, tracks: &[(bool, &[u8])]) {
     }
     for (audio, data) in tracks {
         let frames = data.len() / SECTOR;
-        for sector in data.chunks_exact(SECTOR) {
+        for sector in data.as_chunks::<SECTOR>().0 {
             let mut frame = [0u8; FRAME];
             frame[..SECTOR].copy_from_slice(sector);
             if *audio {
-                for pair in frame[..SECTOR].chunks_exact_mut(2) {
+                for pair in frame[..SECTOR].as_chunks_mut::<2>().0 {
                     pair.swap(0, 1);
                 }
             }
