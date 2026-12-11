@@ -4,7 +4,7 @@
 
 ## The problem
 
-You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years, with names like `plumber3 (fixed).nes` and `space_game_final.zip`. momrom helps with two things.
+You have a messy folder of ROMs: loose files, zips, 7z and rar archives and duplicates collected over the years, with names like `plumber3 (fixed).nes` and `space_game_final.zip`. momrom helps with two things.
 
 ### Clean up everything you have
 
@@ -37,7 +37,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 ```
 
-- **Identifies files by checksum**, not by filename, inside zip and 7z archives and compressed disc images (CHD, ECM) too.
+- **Identifies files by checksum**, not by filename, inside zip, 7z and rar archives and compressed disc images (CHD, ECM) too.
 - **Uses No-Intro Parent/Clone DATs for cartridges and Redump DATs for discs.** You download them yourself. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
@@ -58,7 +58,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
    If you leave out `--regions` or `--languages`, momrom lists every region and language in your DATs, so you can pick.
 
-   The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip or 7z, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
+   The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip, 7z or rar, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
 4. **Run it for real** by dropping `--dry-run`. Run `momrom 1g1r --help` for every option.
 
 ## What you get
@@ -115,7 +115,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
 - Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD stays a CHD. momrom recognizes them by checksum anyway, but never converts them. The one exception is ECM, which no emulator reads: momrom writes the decoded `.bin`, and only if it matches the DAT.
-- Files found in zip and 7z archives are unpacked, so each copy is the plain ROM.
+- Files found in zip, 7z and rar archives are unpacked, so each copy is the plain ROM.
 - momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM images that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
 - **A run that stopped can be continued.** If the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The same works after you add files to the input. The reports then cover everything, as if the run had never stopped.

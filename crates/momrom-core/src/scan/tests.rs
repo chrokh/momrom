@@ -695,3 +695,170 @@ fn ecm_files_are_read_whatever_their_size() {
         assert_eq!(report.unread.len(), 1);
     }
 }
+
+fn write_rar(path: &Path, format: rars::ArchiveVersion, solid: bool, entries: &[(&str, &[u8])]) {
+    let mut rar = rars::Builder::new(format).solid(solid);
+    for (name, data) in entries {
+        rar.add_bytes(name.as_bytes().to_vec(), data.to_vec(), None, None)
+            .unwrap();
+    }
+    rar.write_to_path(path, None).unwrap();
+}
+
+#[test]
+fn reads_rar_entries_of_every_version_also_solid() {
+    use rars::ArchiveVersion::*;
+    let body = rom(2048, 9);
+    let mut headered = vec![0u8; 512];
+    headered.extend_from_slice(&body);
+    let plain = rom(70_000, 10);
+    let small = rom(3000, 11);
+    for format in [Rar15, Rar20, Rar29, Rar50, Rar70] {
+        for solid in [false, true] {
+            let dir = temp_dir(&format!("rar-{format:?}-{solid}"));
+            let path = dir.join("Games.RAR");
+            write_rar(
+                &path,
+                format,
+                solid,
+                &[
+                    ("Space Game (USA).smc", &headered),
+                    ("sub/Other (Japan).gba", &plain),
+                    ("Third (Europe).gb", &small),
+                ],
+            );
+
+            let report = scan_all(&dir);
+            assert!(
+                report.problems.is_empty(),
+                "{format:?} {solid}: {:?}",
+                report.problems
+            );
+            assert_eq!(report.files.len(), 3, "{format:?} {solid}");
+            let smc = &report.files[0];
+            assert_eq!(smc.source.file_name(), "Space Game (USA).smc");
+            expect_hashes(&smc.hashes, &headered);
+            expect_hashes(&smc.headerless[0].hashes, &body);
+            assert_eq!(
+                report.files[1].source,
+                Source::Archived {
+                    archive: path.clone(),
+                    format: ArchiveFormat::Rar,
+                    entry: "sub/Other (Japan).gba".to_string(),
+                }
+            );
+            expect_hashes(&report.files[1].hashes, &plain);
+            expect_hashes(&report.files[2].hashes, &small);
+        }
+    }
+}
+
+#[test]
+fn only_rar_entries_that_could_match_are_hashed_also_in_a_solid_archive() {
+    let dir = temp_dir("rar-candidates");
+    let a = rom(1000, 1);
+    let b = rom(4096, 2);
+    let c = rom(2000, 3);
+    for (name, solid) in [("plain.rar", false), ("solid.rar", true)] {
+        write_rar(
+            &dir.join(name),
+            rars::ArchiveVersion::Rar50,
+            solid,
+            &[("a.gb", &a), ("b.gb", &b), ("c.gb", &c)],
+        );
+    }
+    let only_4096 = |size: u64, _: Option<u32>| size == 4096;
+    let mut cache = Cache::default();
+    let r = scan_with_cache(&dir, &mut cache, Some(&only_4096));
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    assert_eq!(r.files.len(), 2);
+    for f in &r.files {
+        assert_eq!(f.source.file_name(), "b.gb");
+        expect_hashes(&f.hashes, &b);
+    }
+    // The others are judged by the size and CRC32 in the headers.
+    assert_eq!(r.unread.len(), 4);
+    assert!(r.unread.iter().all(|u| u.crc32.is_some()));
+
+    // Nothing can match: nothing is decompressed, and all are unread.
+    let none = |_: u64, _: Option<u32>| false;
+    let r = scan_with(
+        &dir,
+        &ScanOptions {
+            threads: 1,
+            candidate: Some(&none),
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert!(r.files.is_empty());
+    assert_eq!(r.unread.len(), 6);
+
+    // Cached like zip entries.
+    let r = scan_with_cache(&dir, &mut cache, Some(&only_4096));
+    assert_eq!(r.from_cache, 2);
+}
+
+#[test]
+fn damaged_rar_entry_is_a_problem_and_the_others_are_read() {
+    let dir = temp_dir("rar-damaged");
+    let a = rom(1000, 1);
+    let b = rom(1000, 2);
+    let path = dir.join("damaged.rar");
+    let mut rar = rars::Builder::new(rars::ArchiveVersion::Rar50).store(true);
+    rar.add_bytes(b"a.gb".to_vec(), a.clone(), None, None)
+        .unwrap();
+    rar.add_bytes(b"b.gb".to_vec(), b.clone(), None, None)
+        .unwrap();
+    rar.write_to_path(&path, None).unwrap();
+    // Flip one byte of a's stored data, so its CRC no longer matches.
+    let mut bytes = fs::read(&path).unwrap();
+    let pos = bytes.windows(8).position(|w| w == &a[100..108]).unwrap();
+    bytes[pos] ^= 0xFF;
+    fs::write(&path, bytes).unwrap();
+
+    let report = scan_all(&dir);
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert_eq!(report.problems[0].entry.as_deref(), Some("a.gb"));
+    assert!(matches!(
+        report.problems[0].reason,
+        ProblemReason::BadArchive {
+            format: ArchiveFormat::Rar,
+            ..
+        }
+    ));
+    assert_eq!(report.files.len(), 1);
+    expect_hashes(&report.files[0].hashes, &b);
+}
+
+#[test]
+fn a_file_that_is_not_really_rar_is_a_problem() {
+    let dir = temp_dir("rar-broken");
+    fs::write(dir.join("broken.rar"), b"not an archive").unwrap();
+    let mut whole = Vec::new();
+    write_rar(
+        &dir.join("a.rar"),
+        rars::ArchiveVersion::Rar50,
+        false,
+        &[("x.gb", &rom(5000, 1))],
+    );
+    whole.extend(fs::read(dir.join("a.rar")).unwrap());
+    fs::write(dir.join("short.rar"), &whole[..whole.len() / 2]).unwrap();
+    fs::remove_file(dir.join("a.rar")).unwrap();
+
+    let report = scan_all(&dir);
+    assert!(report.files.is_empty());
+    assert_eq!(report.problems.len(), 2, "{:?}", report.problems);
+    for p in &report.problems {
+        assert!(
+            matches!(
+                p.reason,
+                ProblemReason::BadArchive {
+                    format: ArchiveFormat::Rar,
+                    ..
+                }
+            ),
+            "{p:?}"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 //! Walking the input folder and hashing every file.
 //!
-//! - Loose files, zip and 7z archives. Folders are walked recursively, in a
+//! - Loose files, zip, 7z and RAR archives. Folders are walked recursively, in a
 //!   stable order. Archives inside archives are not opened.
 //! - CRC32 and SHA1 are computed in a single read.
 //! - Known copier headers (SNES 512 bytes, NES iNES 16 bytes) are detected,
@@ -22,6 +22,7 @@ mod cache;
 mod chd;
 mod ecm;
 mod hash;
+mod rar;
 #[cfg(test)]
 mod tests;
 
@@ -141,6 +142,9 @@ impl Source {
 pub enum ArchiveFormat {
     Zip,
     SevenZip,
+    /// Any RAR version, RAR 1.3 to RAR 7. Multi-volume archives are not
+    /// read yet.
+    Rar,
     /// A CD image in a CHD file. Its entries are its tracks, named
     /// `Track 01.bin` and so on. It is never unpacked: it is copied whole.
     Chd,
@@ -152,6 +156,7 @@ impl ArchiveFormat {
         match ext.as_str() {
             "zip" => Some(ArchiveFormat::Zip),
             "7z" => Some(ArchiveFormat::SevenZip),
+            "rar" => Some(ArchiveFormat::Rar),
             "chd" => Some(ArchiveFormat::Chd),
             _ => None,
         }
@@ -163,6 +168,7 @@ impl fmt::Display for ArchiveFormat {
         f.write_str(match self {
             ArchiveFormat::Zip => "zip",
             ArchiveFormat::SevenZip => "7z",
+            ArchiveFormat::Rar => "rar",
             ArchiveFormat::Chd => "CHD",
         })
     }
@@ -671,6 +677,7 @@ impl Collected<'_> {
             return match format {
                 ArchiveFormat::Zip => archive::scan_zip(self, path),
                 ArchiveFormat::SevenZip => archive::scan_7z(self, path),
+                ArchiveFormat::Rar => rar::scan_rar(self, path),
                 ArchiveFormat::Chd => chd::scan_chd(self, path),
             };
         }
