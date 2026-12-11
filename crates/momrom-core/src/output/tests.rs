@@ -610,25 +610,25 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     let lines: Vec<_> = csv.lines().collect();
     assert_eq!(
         lines[0],
-        "system,game,group,status,variant missing,output,source"
+        "system,game,group,status,variant missing,part missing,output,source"
     );
     assert_eq!(
         lines[1],
         format!(
-            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,,{},usa.sfc"#,
+            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,,,{},usa.sfc"#,
             csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
         )
     );
     assert_eq!(
         lines[2],
-        r#"snes,Game (Europe),"Game (Japan, USA)",missing,,,"#
+        r#"snes,Game (Europe),"Game (Japan, USA)",missing,,,,"#
     );
     assert_eq!(
         lines[3],
-        r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,,beta.sfc"#
+        r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,,,beta.sfc"#
     );
     assert!(
-        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,yes,"),
+        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,yes,,"),
         "{}",
         lines[4]
     );
@@ -1383,7 +1383,7 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(
         games.contains(&format!(
-            "psx,Quest (Europe),Quest,copied,,{},\n",
+            "psx,Quest (Europe),Quest,copied,,,{},\n",
             csv_path(&["roms", "psx", "Quest (Europe).m3u"])
         )),
         "{games}"

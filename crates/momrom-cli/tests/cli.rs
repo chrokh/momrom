@@ -265,7 +265,7 @@ fn clean_copies_verified_files_with_dat_names() {
     let lines: Vec<_> = report.lines().collect();
     assert_eq!(
         lines[0],
-        "system,game,group,status,variant missing,output,source"
+        "system,game,group,status,variant missing,part missing,output,source"
     );
     assert!(
         lines[1].starts_with("snes,Space Game (USA),Space Game (USA),copied,,"),
@@ -273,7 +273,7 @@ fn clean_copies_verified_files_with_dat_names() {
     );
     assert_eq!(
         lines[2],
-        "snes,Space Game (Europe),Space Game (USA),missing,,,"
+        "snes,Space Game (Europe),Space Game (USA),missing,,,,"
     );
     let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
     assert_eq!(std::fs::read(copy).unwrap(), b"abcd");

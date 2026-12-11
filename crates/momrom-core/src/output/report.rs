@@ -266,8 +266,9 @@ pub fn outcomes(
 /// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
 ///   entry, in DAT order. For `1g1r`, one row per game group with its
 ///   traffic light, in DAT order: the game is the chosen version, or the
-///   group's parent if none was chosen. Columns: system, game, status,
-///   tie, output, source (`clean`: variant missing instead of tie). A game
+///   group's parent if none was chosen. Columns: system, game, group,
+///   status, output, source (`clean` adds variant missing, for cartridges,
+///   and part missing, for discs, after the status). A game
 ///   with several files gets one row per file.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
 ///   and game, sorted by path. Columns: file, size, crc32, status, reason,
@@ -412,6 +413,7 @@ pub fn write_reports(
             "group",
             "status",
             "variant missing",
+            "part missing",
             "output",
             "source",
         ])?;
@@ -425,10 +427,17 @@ pub fn write_reports(
                 Status::Failed(_) => "failed",
                 Status::Missing => "missing",
             };
-            let variant_missing = if o.missing_variants.is_empty() {
+            // Several ROMs of a cartridge game are alternatives (variants);
+            // the files of a disc game are all needed (parts).
+            let missing = if o.missing_variants.is_empty() {
                 ""
             } else {
                 "yes"
+            };
+            let (variant_missing, part_missing) = if dat.system.is_disc() {
+                ("", missing)
+            } else {
+                (missing, "")
             };
             for (output, source) in files_of(Some(o)) {
                 csv.row(&[
@@ -437,6 +446,7 @@ pub fn write_reports(
                     group_name(o.dat, o.game),
                     status,
                     variant_missing,
+                    part_missing,
                     &output,
                     &source,
                 ])?;
