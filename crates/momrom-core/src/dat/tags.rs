@@ -498,6 +498,12 @@ const RERELEASES: &[&str] = &[
     "GameVillage The Best",
     "Culture Publishers",
     "Fukkokuban",
+    "BPS the Choice",
+    "DigiCube Best Selection",
+    "Cyclone's Best",
+    "Spike Library",
+    "Service Price-ban",
+    "Renkaban",
 ];
 
 /// `Virtual Console`, `Switch Online, Classic Mini`, `3DS Virtual Console`,
@@ -516,6 +522,8 @@ fn is_rerelease(s: &str) -> bool {
             || part.ends_with(" Collector's Series")
             // Budget lines of disc games, often with the price: `Best Wing 2800`,
             // `Honkakuha de 1300`, `Fukyuuban 1500`.
+            || part.to_ascii_lowercase().ends_with(" the best")
+            || part.starts_with("Value ")
             || part.starts_with("Best Wing")
             || part.starts_with("Honkakuha de ")
             || part == "Fukyuuban"
@@ -553,17 +561,25 @@ fn parse_revision(s: &str) -> Option<Revision> {
 /// `Beta`, `Beta 2`, `Proto 1`, `Test Program`, `Enhancement Chip`,
 /// `Beta, Proto`, `Auto Demo`, `Tech Demo`, `Trade Demo`, `Possible Proto`,
 /// `Debug`, and the Japanese `Taikenban` (trial version: a demo) and
-/// `Shotenban` (shop version: a kiosk demo).
+/// `Shotenban` (shop version: a kiosk demo), `Trial Version`, `Trial Edition`,
+/// `Otameshi-ban` and `Otameshi Disc` (trial), `Yokokuban` (preview),
+/// `Tentou Jitsuenban` (in-store demo: kiosk).
 ///
 /// Every word of each comma-separated part is checked, so `Kiosk Demo` is
 /// both Kiosk and Demo. A part containing any other word (apart from a
 /// number or a qualifier such as `Possible`) is ignored, so a collection name
 /// that happens to contain `Demo` is not mistaken for a demo.
 fn parse_types(s: &str) -> Vec<ExcludableType> {
-    const QUALIFIERS: [&str; 5] = ["Possible", "Auto", "Tech", "Trade", "Version"];
+    const QUALIFIERS: [&str; 7] = [
+        "Possible", "Auto", "Tech", "Trade", "Version", "Edition", "Disc",
+    ];
     let mut found = Vec::new();
     for part in s.split(',') {
         let part = part.trim();
+        if part == "Tentou Jitsuenban" {
+            found.push(ExcludableType::Kiosk);
+            continue;
+        }
         if part.starts_with("Enhancement Chip") {
             found.push(ExcludableType::EnhancementChip);
             continue;
@@ -572,7 +588,9 @@ fn parse_types(s: &str) -> Vec<ExcludableType> {
         let mut only_types = true;
         for word in part.split_whitespace() {
             let ty = match word {
-                "Demo" | "Taikenban" => ExcludableType::Demo,
+                "Demo" | "Taikenban" | "Trial" | "Otameshi" | "Otameshi-ban" | "Yokokuban" => {
+                    ExcludableType::Demo
+                }
                 "Shotenban" => ExcludableType::Kiosk,
                 "Sample" => ExcludableType::Sample,
                 "Kiosk" => ExcludableType::Kiosk,
@@ -804,6 +822,11 @@ mod tests {
             ("Game (Japan) (Taikenban)", ExcludableType::Demo),
             ("Game (USA) (Trade Demo)", ExcludableType::Demo),
             ("Game (Japan) (Shotenban)", ExcludableType::Kiosk),
+            ("Game (Japan) (Tentou Jitsuenban)", ExcludableType::Kiosk),
+            ("Game (USA) (Trial Edition)", ExcludableType::Demo),
+            ("Game (Japan) (Otameshi Disc)", ExcludableType::Demo),
+            ("Game (Japan) (Otameshi-ban)", ExcludableType::Demo),
+            ("Game (Japan) (Yokokuban)", ExcludableType::Demo),
         ] {
             let t = NameTags::parse(name);
             assert_eq!(t.types, [ty], "{name}");
@@ -816,6 +839,9 @@ mod tests {
             "Game (Japan) (Fukyuuban)",
             "Game (Japan) (Fukyuuban 1500)",
             "Game (Japan) (Rerelease)",
+            "Game (Japan) (Koei the Best)",
+            "Game (Japan) (Value 1500)",
+            "Game (Japan) (Spike Library)",
         ] {
             let t = NameTags::parse(name);
             assert!(t.rerelease, "{name}");
