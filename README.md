@@ -106,7 +106,7 @@ The terminal only shows a summary. A real run also writes three spreadsheets (CS
 
 - **`momrom-games.csv`** lists every game in your DATs: whether it was copied, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
 - **`momrom-files.csv`** lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
-- **`momrom-incomplete.csv`** lists, for every disc game you have only part of, each file that is missing, with its size and CRC32 from the DAT, so you know what to look for. Often it is just the cue sheet.
+- **`momrom-incomplete.csv`** lists, for every disc game you have only part of, each file that is missing, with its size and CRC32 from the DAT, so you know what to look for, and why: `not found` (nothing with that name or content), `differs` (you have a file with that name, but it is another dump) or `cue sheet not written` (all you lack is Redump's own cue sheet, which momrom cannot write for this disc).
 
 Every cell holds one value, so the files sort and filter well in any spreadsheet program.
 

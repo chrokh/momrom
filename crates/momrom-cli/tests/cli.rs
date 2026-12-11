@@ -276,7 +276,7 @@ fn clean_copies_verified_files_with_dat_names() {
     // ever left behind.
     assert_eq!(
         std::fs::read_to_string(run.dir.join("out").join("momrom-incomplete.csv")).unwrap(),
-        "system,game,file,size,crc32\n"
+        "system,game,file,size,crc32,reason\n"
     );
     let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
     assert_eq!(std::fs::read(copy).unwrap(), b"abcd");

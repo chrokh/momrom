@@ -82,6 +82,20 @@ pub const GAMES_REPORT: &str = "momrom-games.csv";
 /// The report on every input file, in the root of the output folder.
 pub const FILES_REPORT: &str = "momrom-files.csv";
 
+/// Why a part of an incomplete version is missing, in [`INCOMPLETE_REPORT`]:
+/// an input file has the part's name, but other content (another dump, or
+/// a cue sheet edited by hand or for other track names).
+pub const DIFFERS: &str = "differs";
+/// Why a part of an incomplete version is missing: it is a cue sheet that
+/// momrom cannot write itself, because the DAT's holds something momrom
+/// does not reproduce (see [`crate::dat::Rom::generated`]), and no input file
+/// has its name. The user needs Redump's own cue sheet.
+pub const CUE_NOT_WRITTEN: &str = "cue sheet not written";
+/// Why a part of an incomplete version is missing: no input file has its
+/// name or its content. Also a cue sheet momrom could write, once a file of
+/// its disc is found.
+pub const NOT_FOUND: &str = "not found";
+
 /// The report on what is missing from incomplete versions of disc games:
 /// one row per missing file, in the root of the output folder.
 pub const INCOMPLETE_REPORT: &str = "momrom-incomplete.csv";
@@ -287,7 +301,8 @@ pub fn outcomes(
 ///   `not in DATs` or `damaged archive`.
 /// - [`INCOMPLETE_REPORT`]: one row per file that an incomplete version of a
 ///   disc game lacks, in DAT order. Columns: system, game, file, size,
-///   crc32, from the DAT. Written even when it has no rows.
+///   crc32 (from the DAT) and reason: [`DIFFERS`], [`CUE_NOT_WRITTEN`] or
+///   [`NOT_FOUND`]. Written even when it has no rows.
 ///
 /// Every cell holds one value.
 ///
@@ -536,18 +551,36 @@ pub fn write_reports(
     // folder with an earlier report never leaves an old list behind.
     let incomplete = output.join(INCOMPLETE_REPORT);
     let mut csv = Csv::create(&incomplete)?;
-    csv.row(&["system", "game", "file", "size", "crc32"])?;
+    csv.row(&["system", "game", "file", "size", "crc32", "reason"])?;
+    // Names of every input file, to tell a part with the wrong content
+    // from one that is not there at all.
+    let names: BTreeSet<String> = scan
+        .files
+        .iter()
+        .map(|f| &f.source)
+        .chain(scan.unread.iter().map(|u| &u.source))
+        .map(|s| s.file_name().to_lowercase())
+        .collect();
     for g in matched.games.iter().filter(|g| g.incomplete) {
         let dat = &dats[g.dat];
         let game = dat.game(g.game);
         for &r in &g.missing_variants {
             let rom = &game.roms[r];
+            let name = rom.name.rsplit(['/', '\\']).next().unwrap_or(&rom.name);
+            let reason = if names.contains(&name.to_lowercase()) {
+                DIFFERS
+            } else if rom.generated.is_none() && name.to_ascii_lowercase().ends_with(".cue") {
+                CUE_NOT_WRITTEN
+            } else {
+                NOT_FOUND
+            };
             csv.row(&[
                 system_folder(dat),
                 &game.name,
                 &rom.name,
                 &rom.size.to_string(),
                 &rom.crc32.map(|c| format!("{c:08x}")).unwrap_or_default(),
+                reason,
             ])?;
         }
     }

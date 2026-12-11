@@ -1452,6 +1452,47 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
 }
 
 #[test]
+fn the_incomplete_report_says_why_each_part_is_missing() {
+    // Disc 1's cue sheet holds a line momrom does not write, so only
+    // Redump's own copy can match it.
+    let odd_cue = b"CATALOG 0000000000000\r\nFILE \"Quest (USA) (Disc 1).bin\" BINARY\r\n".to_vec();
+    let mut disc1 = disc("Quest (USA) (Disc 1)", 3);
+    disc1.1[0].1 = odd_cue;
+    let d = [redump_dat(&[disc1, disc("Quest (USA) (Disc 2)", 4)])];
+    let dir = temp_dir("incomplete-why");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("usa 1.bin"), rom(2352 * 2, 3)).unwrap();
+    // Disc 2's track under its own name, but another dump.
+    fs::write(input.join("Quest (USA) (Disc 2).bin"), rom(2352 * 2, 9)).unwrap();
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    let out = dir.join("out");
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let report = fs::read_to_string(out.join(INCOMPLETE_REPORT)).unwrap();
+    let reasons: Vec<(&str, &str)> = report
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let cells: Vec<&str> = l.split(',').collect();
+            (cells[2], cells[5])
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("Quest (USA) (Disc 1).cue", "cue sheet not written"),
+            ("Quest (USA) (Disc 2).cue", "not found"),
+            ("Quest (USA) (Disc 2).bin", "differs"),
+        ],
+        "{report}"
+    );
+}
+
+#[test]
 fn a_disc_with_a_part_missing_is_left_out_unless_included() {
     let d = [redump_two_disc_game()];
     let dir = temp_dir("incomplete");
@@ -1476,9 +1517,9 @@ fn a_disc_with_a_part_missing_is_left_out_unless_included() {
     assert_eq!(
         fs::read_to_string(out.join(INCOMPLETE_REPORT)).unwrap(),
         format!(
-            "system,game,file,size,crc32\n\
-             psx,Quest (USA),Quest (USA) (Disc 2).cue,{},{:08x}\n\
-             psx,Quest (USA),Quest (USA) (Disc 2).bin,{},{:08x}\n",
+            "system,game,file,size,crc32,reason\n\
+             psx,Quest (USA),Quest (USA) (Disc 2).cue,{},{:08x},not found\n\
+             psx,Quest (USA),Quest (USA) (Disc 2).bin,{},{:08x},not found\n",
             cue_for("Quest (USA) (Disc 2).bin").len(),
             crc32fast::hash(&cue_for("Quest (USA) (Disc 2).bin")),
             disc2.len(),

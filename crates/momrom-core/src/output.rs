@@ -58,8 +58,8 @@ pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_l
 /// data, which emulators need next to the disc, under the disc's name.
 pub const FOLLOWER_EXTENSION: &str = "sbi";
 pub use report::{
-    FILES_REPORT, Failure, GAMES_REPORT, INCOMPLETE_REPORT, Outcome, REPORTS, Status, Totals,
-    outcomes, write_reports,
+    CUE_NOT_WRITTEN, DIFFERS, FILES_REPORT, Failure, GAMES_REPORT, INCOMPLETE_REPORT, NOT_FOUND,
+    Outcome, REPORTS, Status, Totals, outcomes, write_reports,
 };
 
 /// The root folder for games, with one folder per system.
