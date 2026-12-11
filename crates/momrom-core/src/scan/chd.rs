@@ -76,6 +76,10 @@ fn chd_error(e: chd::Error) -> ProblemReason {
 /// The tracks of the CD image in `chd`, in order.
 pub(super) fn tracks<F: Read + Seek>(chd: &mut Chd<F>) -> Result<Vec<Track>, ProblemReason> {
     let header = chd.header();
+    // `chdman createdvd` stores 2048-byte sectors, e.g. a PSP disc.
+    if header.unit_bytes() == 2048 {
+        return Err(bad("a DVD image, which momrom does not read yet"));
+    }
     if header.unit_bytes() != FRAME as u32
         || header.hunk_size() == 0
         || header.hunk_size() > MAX_HUNK

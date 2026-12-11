@@ -16,6 +16,7 @@ pub enum System {
     GameBoyAdvance,
     Nintendo64,
     PlayStation,
+    Psp,
 }
 
 /// Who makes the DATs momrom accepts for a system.
@@ -30,7 +31,7 @@ pub enum DatGroup {
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 8] = [
+    pub const ALL: [System; 9] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
@@ -39,6 +40,7 @@ impl System {
         System::GameBoyAdvance,
         System::Nintendo64,
         System::PlayStation,
+        System::Psp,
     ];
 
     /// The system's name as its DAT header writes it, without suffixes such
@@ -53,6 +55,7 @@ impl System {
             System::GameBoyAdvance => "Nintendo - Game Boy Advance",
             System::Nintendo64 => "Nintendo - Nintendo 64",
             System::PlayStation => "Sony - PlayStation",
+            System::Psp => "Sony - PlayStation Portable",
         }
     }
 
@@ -69,6 +72,14 @@ impl System {
     /// `.cue` and its `.bin` tracks) are parts, and every one is needed,
     /// while the ROMs of a cartridge game are alternatives.
     pub fn is_disc(self) -> bool {
+        matches!(self, System::PlayStation | System::Psp)
+    }
+
+    /// Whether each game of this disc-based system gets a folder of its
+    /// own. A PlayStation disc is a cue sheet and several tracks, so its
+    /// files go in a folder named after the game. A PSP disc is one `.iso`,
+    /// so it goes straight in the system folder, as emulators expect.
+    pub fn has_game_folders(self) -> bool {
         matches!(self, System::PlayStation)
     }
 
@@ -83,6 +94,7 @@ impl System {
             System::GameBoyAdvance => "Game Boy Advance",
             System::Nintendo64 => "Nintendo 64",
             System::PlayStation => "PlayStation",
+            System::Psp => "PSP",
         }
     }
 
@@ -163,5 +175,9 @@ mod tests {
             Some(System::PlayStation)
         );
         assert_eq!(System::from_header_name("Sony - PlayStation 2"), None);
+        assert_eq!(
+            System::from_header_name("Sony - PlayStation Portable"),
+            Some(System::Psp)
+        );
     }
 }

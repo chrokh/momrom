@@ -1394,6 +1394,11 @@ type RedumpGame = (String, Vec<(String, Vec<u8>)>);
 
 /// A PlayStation Redump DAT.
 fn redump_dat(games: &[RedumpGame]) -> Dat {
+    redump_dat_for("Sony - PlayStation", games)
+}
+
+/// A Redump DAT for the system named `system` in its header.
+fn redump_dat_for(system: &str, games: &[RedumpGame]) -> Dat {
     let body: Vec<String> = games
         .iter()
         .map(|(name, roms)| {
@@ -1405,7 +1410,7 @@ fn redump_dat(games: &[RedumpGame]) -> Dat {
         })
         .collect();
     Dat::parse_str(&format!(
-        r#"<?xml version="1.0"?><datafile><header><name>Sony - PlayStation</name><homepage>redump.org</homepage><url>http://redump.org/</url></header>{}</datafile>"#,
+        r#"<?xml version="1.0"?><datafile><header><name>{system}</name><homepage>redump.org</homepage><url>http://redump.org/</url></header>{}</datafile>"#,
         body.join("")
     ))
     .unwrap()
@@ -2212,5 +2217,120 @@ fn copies_rom_entries_from_a_solid_rar_and_unpacks_its_leftovers() {
         fs::read(out.join("leftovers/Pack/notes.txt")).unwrap(),
         b"hello"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// ----- PSP (Redump DATs, one `.iso` per disc) -----
+
+/// A PSP disc: one `.iso`.
+fn umd(name: &str, seed: u8) -> RedumpGame {
+    (
+        name.to_string(),
+        vec![(format!("{name}.iso"), rom(2048 * 3, seed))],
+    )
+}
+
+fn psp_dat() -> Dat {
+    redump_dat_for(
+        "Sony - PlayStation Portable",
+        &[
+            umd("Quest (Europe)", 1),
+            umd("Quest (USA)", 2),
+            umd("Quest (Europe) (Essentials)", 5),
+            umd("Duo (USA) (Disc 1)", 3),
+            umd("Duo (USA) (Disc 2)", 4),
+        ],
+    )
+}
+
+#[test]
+fn psp_discs_go_straight_in_the_system_folder() {
+    let d = [psp_dat()];
+    assert_eq!(d[0].system, crate::dat::System::Psp);
+    // A budget re-release is a version of the same game.
+    assert_eq!(d[0].groups.len(), 2);
+    let dir = temp_dir("psp");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // Renamed, one in a zip, and a `.sbi` that is no PSP file.
+    fs::write(input.join("quest eu.iso"), rom(2048 * 3, 1)).unwrap();
+    fs::write(input.join("quest eu.sbi"), b"sbi data").unwrap();
+    write_zip(
+        &input.join("duo.zip"),
+        &[
+            ("duo 1.iso", &rom(2048 * 3, 3)),
+            ("duo 2.iso", &rom(2048 * 3, 4)),
+        ],
+    );
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    assert_eq!(p.copies.len(), 3);
+    assert!(p.generated.is_empty() && p.followers.is_empty());
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    // No game folders and no playlist: PPSSPP reads the `.iso` itself.
+    assert_eq!(
+        files_in(&out),
+        [
+            "roms/psp/Duo (USA) (Disc 1).iso",
+            "roms/psp/Duo (USA) (Disc 2).iso",
+            "roms/psp/Quest (Europe).iso",
+        ]
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Quest (Europe).iso")).unwrap(),
+        rom(2048 * 3, 1)
+    );
+
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    assert!(
+        games.contains(&format!(
+            "psp,Quest (Europe),Quest,copied,{},",
+            csv_path(&["roms", "psp", "Quest (Europe).iso"])
+        )),
+        "{games}"
+    );
+    assert!(games.contains("psp,Quest (USA),Quest,missing,,"), "{games}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn psp_1g1r_prefers_the_original_over_a_budget_release() {
+    use crate::TrafficLight;
+    use crate::select::{self, DEFAULT_PRIORITY, Ranking};
+
+    let d = [psp_dat()];
+    let dir = temp_dir("psp-1g1r");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("budget.iso"), rom(2048 * 3, 5)).unwrap();
+    fs::write(input.join("usa.iso"), rom(2048 * 3, 2)).unwrap();
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions: vec!["Europe".to_string(), "USA".to_string()],
+        languages: Vec::new(),
+    };
+    let choices = select::select(&d, &matched, &Filter::default(), &ranking);
+    let quest = choices
+        .iter()
+        .find(|c| {
+            c.chosen
+                .is_some_and(|g| d[0].game(g).name.starts_with("Quest"))
+        })
+        .unwrap();
+    // The original from the USA beats the European re-release, and the
+    // European original is missing.
+    assert_eq!(d[0].game(quest.chosen.unwrap()).name, "Quest (USA)");
+    assert_eq!(quest.light, TrafficLight::Yellow);
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+    assert_eq!(p.copies.len(), 1);
+    assert_eq!(p.copies[0].dest, Path::new("roms/psp/Quest (USA).iso"));
     fs::remove_dir_all(dir).unwrap();
 }

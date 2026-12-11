@@ -199,7 +199,7 @@ pub enum DatError {
     )]
     NotFromNoIntro { system: System },
     #[error(
-        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64 and PlayStation"
+        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, PlayStation and PSP"
     )]
     UnsupportedSystem { name: String },
     #[error(
