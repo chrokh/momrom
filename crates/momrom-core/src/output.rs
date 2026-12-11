@@ -3,7 +3,7 @@
 //! Layout, like Knulli's `userdata` folder: games in
 //! `<out>/roms/<system>/<DAT name>.<ext>` (e.g. `roms/snes/`), BIOS files in
 //! `<out>/bios/<system>/`, and (`clean` only) input files whose content is
-//! not in the output in `<out>/unknown/` (see [`plan_unknown`]). All naming decisions
+//! not in the output in `<out>/leftovers/` (see [`plan_leftovers`]). All naming decisions
 //! live here, so export profiles can be added later without touching the
 //! rest of the engine.
 //!
@@ -17,8 +17,8 @@
 //! 1. [`check_folders`], before any other work, also for a dry run.
 //! 2. [`plan_clean`]: what would be copied where, and which versions were
 //!    filtered out. Nothing is written; a dry run stops here.
-//! 3. For `clean`, optionally [`plan_unknown`]: add the input files that
-//!    go to `unknown/`.
+//! 3. For `clean`, optionally [`plan_leftovers`]: add the input files that
+//!    go to `leftovers/`.
 //! 4. [`write`]: perform the plan. It checks the folders again first.
 //! 5. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
 //!    and to every input file, written as two CSV files in the root of the
@@ -36,20 +36,20 @@ use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{self, HeaderKind, ProblemReason, ScanReport, Source};
 use crate::select::{Exclusion, Filter, GroupChoice};
 
+mod leftovers;
 mod report;
-mod unknown;
 
+pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_leftovers};
 pub use report::{
     FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
 };
-pub use unknown::{Kept, SkippedUnknown, UnknownCopy, UnknownFailure, plan_unknown};
 
 /// The root folder for games, with one folder per system.
 pub const ROMS_FOLDER: &str = "roms";
 /// The root folder for BIOS files, with one folder per system.
 pub const BIOS_FOLDER: &str = "bios";
 /// The root folder for input files whose content is not in the output.
-pub const UNKNOWN_FOLDER: &str = "unknown";
+pub const LEFTOVERS_FOLDER: &str = "leftovers";
 
 /// Files that operating systems put in folders on their own. An output
 /// folder that holds only these counts as empty, and they are left alone.
@@ -262,11 +262,11 @@ pub struct Plan {
     pub not_chosen: Vec<NotChosen>,
     /// ROMs that were found but cannot be placed.
     pub skipped: Vec<SkippedRom>,
-    /// Input files to copy to [`UNKNOWN_FOLDER`], sorted by destination.
-    /// Empty unless [`plan_unknown`] added them.
-    pub unknown: Vec<UnknownCopy>,
-    /// Input files that should go to [`UNKNOWN_FOLDER`] but cannot.
-    pub unknown_skipped: Vec<SkippedUnknown>,
+    /// Input files to copy to [`LEFTOVERS_FOLDER`], sorted by destination.
+    /// Empty unless [`plan_leftovers`] added them.
+    pub leftovers: Vec<LeftoverCopy>,
+    /// Input files that should go to [`LEFTOVERS_FOLDER`] but cannot.
+    pub leftovers_skipped: Vec<SkippedLeftover>,
 }
 
 impl Plan {
@@ -275,9 +275,9 @@ impl Plan {
         self.copies.iter().map(|c| c.size).sum()
     }
 
-    /// Total bytes to copy to [`UNKNOWN_FOLDER`].
-    pub fn unknown_bytes(&self) -> u64 {
-        self.unknown.iter().map(|c| c.size).sum()
+    /// Total bytes to copy to [`LEFTOVERS_FOLDER`].
+    pub fn leftovers_bytes(&self) -> u64 {
+        self.leftovers.iter().map(|c| c.size).sum()
     }
 }
 
@@ -512,10 +512,10 @@ pub enum WriteEvent<'a> {
         done: usize,
         total: usize,
     },
-    /// A file was copied to [`UNKNOWN_FOLDER`] (or failed). These come after
+    /// A file was copied to [`LEFTOVERS_FOLDER`] (or failed). These come after
     /// all `Progress` events.
-    Unknown {
-        copy: &'a UnknownCopy,
+    Leftover {
+        copy: &'a LeftoverCopy,
         done: usize,
         total: usize,
     },
@@ -530,12 +530,12 @@ pub struct WriteReport {
     pub bytes: u64,
     /// Copies that failed, in plan order.
     pub failed: Vec<CopyFailure>,
-    /// Number of files copied to [`UNKNOWN_FOLDER`].
-    pub unknown_copied: usize,
-    /// Bytes copied to [`UNKNOWN_FOLDER`].
-    pub unknown_bytes: u64,
-    /// Copies to [`UNKNOWN_FOLDER`] that failed.
-    pub unknown_failed: Vec<UnknownFailure>,
+    /// Number of files copied to [`LEFTOVERS_FOLDER`].
+    pub leftovers_copied: usize,
+    /// Bytes copied to [`LEFTOVERS_FOLDER`].
+    pub leftovers_bytes: u64,
+    /// Copies to [`LEFTOVERS_FOLDER`] that failed.
+    pub leftovers_failed: Vec<LeftoverFailure>,
 }
 
 /// Copy the files in `plan` into `output`, which is created if needed.
@@ -598,15 +598,15 @@ pub fn write(
         }
     }
 
-    let total = plan.unknown.len();
+    let total = plan.leftovers.len();
     let mut done = 0;
-    let (copied, bytes, failed) = unknown::write_unknown(plan, output, |copy| {
+    let (copied, bytes, failed) = leftovers::write_leftovers(plan, output, |copy| {
         done += 1;
-        on_event(WriteEvent::Unknown { copy, done, total });
+        on_event(WriteEvent::Leftover { copy, done, total });
     });
-    report.unknown_copied = copied;
-    report.unknown_bytes = bytes;
-    report.unknown_failed = failed;
+    report.leftovers_copied = copied;
+    report.leftovers_bytes = bytes;
+    report.leftovers_failed = failed;
     Ok(report)
 }
 

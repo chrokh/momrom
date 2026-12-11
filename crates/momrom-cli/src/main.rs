@@ -35,7 +35,7 @@ enum Command {
     /// Copy every verified file into a clean folder. Every region and
     /// language is kept unless you filter with --regions or --languages;
     /// demos, betas and the like are left out unless you --include them.
-    /// Everything else goes to unknown/, so you can delete the input after.
+    /// Everything else goes to leftovers/, so you can delete the input after.
     Clean(CleanArgs),
 }
 
@@ -45,9 +45,9 @@ struct CleanArgs {
     common: CommonArgs,
 
     /// Don't copy the input files whose content is not in the collection
-    /// (unknown files, betas, ...) to unknown/ in the output folder.
+    /// (unknown files, betas, ...) to leftovers/ in the output folder.
     #[arg(long)]
-    no_unknown: bool,
+    no_leftovers: bool,
 }
 
 #[derive(Debug, Args)]
@@ -110,7 +110,7 @@ struct CommonArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let (name, args, order, unknown) = match &cli.command {
+    let (name, args, order, leftovers) = match &cli.command {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
             Ok(order) => ("1g1r", &a.common, Some(order), false),
             Err(e) => {
@@ -118,7 +118,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        Command::Clean(a) => ("clean", &a.common, None, !a.no_unknown),
+        Command::Clean(a) => ("clean", &a.common, None, !a.no_leftovers),
     };
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -232,15 +232,15 @@ fn main() -> ExitCode {
             None,
         ),
     };
-    // clean: what is not in the collection goes to unknown/, so the input
-    // can be deleted. With --no-unknown, only count what is left behind.
+    // clean: what is not in the collection goes to leftovers/, so the input
+    // can be deleted. With --no-leftovers, only count what is left behind.
     let mut left_behind = 0;
     if choices.is_none() {
-        output::plan_unknown(&mut plan, &args.input, &report, &matched);
-        if !unknown {
-            left_behind = plan.unknown.len() + plan.unknown_skipped.len();
-            plan.unknown.clear();
-            plan.unknown_skipped.clear();
+        output::plan_leftovers(&mut plan, &args.input, &report, &matched);
+        if !leftovers {
+            left_behind = plan.leftovers.len() + plan.leftovers_skipped.len();
+            plan.leftovers.clear();
+            plan.leftovers_skipped.clear();
         }
     }
     println!();
@@ -286,7 +286,7 @@ fn copy_files(
         let result = output::write(plan, &args.input, &args.output, |event| {
             let (dest, done, total) = match event {
                 WriteEvent::Progress { copy, done, total } => (&copy.dest, done, total),
-                WriteEvent::Unknown { copy, done, total } => (&copy.dest, done, total),
+                WriteEvent::Leftover { copy, done, total } => (&copy.dest, done, total),
             };
             progress.show(&format!(
                 "  {} / {} files · {}",
@@ -368,14 +368,14 @@ fn copy_files(
         ui::bytes(bytes)
     );
 
-    let unknown_folder = format!("{}/", output::UNKNOWN_FOLDER);
+    let leftovers_folder = format!("{}/", output::LEFTOVERS_FOLDER);
     let (kept, kept_bytes) = match &written {
-        Some(r) => (r.unknown_copied, r.unknown_bytes),
-        None => (plan.unknown.len(), plan.unknown_bytes()),
+        Some(r) => (r.leftovers_copied, r.leftovers_bytes),
+        None => (plan.leftovers.len(), plan.leftovers_bytes()),
     };
     if kept > 0 {
         println!(
-            "  {} {} {verb} to {unknown_folder} ({})",
+            "  {} {} {verb} to {leftovers_folder} ({})",
             paint(OK, "✓"),
             ui::plural(kept, "other file", "other files"),
             ui::bytes(kept_bytes)
@@ -402,19 +402,19 @@ fn copy_files(
     }
 
     let mut not_kept: Vec<(String, String)> = plan
-        .unknown_skipped
+        .leftovers_skipped
         .iter()
         .map(|s| (kept_name(&args.input, &s.from), s.reason.to_string()))
         .collect();
     not_kept.extend(
         written
             .iter()
-            .flat_map(|w| &w.unknown_failed)
+            .flat_map(|w| &w.leftovers_failed)
             .map(|f| (kept_name(&args.input, &f.copy.from), f.error.to_string())),
     );
     if !not_kept.is_empty() {
         println!(
-            "  {} {} could not be copied to {unknown_folder}:",
+            "  {} {} could not be copied to {leftovers_folder}:",
             paint(ERROR, "✗"),
             ui::plural(not_kept.len(), "file", "files")
         );
@@ -426,7 +426,7 @@ fn copy_files(
     // Whether the input could be deleted now (clean only).
     if left_behind > 0 {
         println!(
-            "  {} {} not copied, because of --no-unknown",
+            "  {} {} not copied, because of --no-leftovers",
             paint(WARN, "⚠"),
             ui::plural(left_behind, "other file", "other files"),
         );
@@ -490,7 +490,7 @@ fn shown_source(input: &Path, source: &Source) -> String {
     }
 }
 
-/// A file bound for unknown/, for display.
+/// A file bound for leftovers/, for display.
 fn kept_name(input: &Path, from: &output::Kept) -> String {
     match from {
         output::Kept::File(path) => shown(input, path),

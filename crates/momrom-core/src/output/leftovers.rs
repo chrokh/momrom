@@ -1,5 +1,5 @@
 //! Input files whose content is not in the output, copied to
-//! [`UNKNOWN_FOLDER`] so that nothing from the input is left behind.
+//! [`LEFTOVERS_FOLDER`] so that nothing from the input is left behind.
 //!
 //! Only `clean` does this, so that the input can be deleted afterwards.
 //!
@@ -10,9 +10,9 @@
 //! - Each file keeps its path relative to the input folder.
 //! - Archives are unpacked, and only the entries that are not in the output
 //!   are copied, into a folder named after the archive (`games/mix.zip`
-//!   becomes `unknown/games/mix/`). If that name is taken by something in
+//!   becomes `leftovers/games/mix/`). If that name is taken by something in
 //!   the input, or by another archive with the same name, the archive's
-//!   full name is used instead (`unknown/games/mix.zip/`).
+//!   full name is used instead (`leftovers/games/mix.zip/`).
 //! - An archive that could not be read completely (damaged or password
 //!   protected) is copied whole, as it is.
 
@@ -21,11 +21,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::{CopyError, Plan, SkipReason, UNKNOWN_FOLDER, safe_name};
+use super::{CopyError, LEFTOVERS_FOLDER, Plan, SkipReason, safe_name};
 use crate::matching::{FileId, MatchReport};
 use crate::scan::{self, ArchiveFormat, ScanReport, Source};
 
-/// Where a copy to [`UNKNOWN_FOLDER`] comes from.
+/// Where a copy to [`LEFTOVERS_FOLDER`] comes from.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kept {
     /// A file on disk copied as it is: a loose file, or an archive that
@@ -39,9 +39,9 @@ pub enum Kept {
     },
 }
 
-/// One file to copy to [`UNKNOWN_FOLDER`].
+/// One file to copy to [`LEFTOVERS_FOLDER`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnknownCopy {
+pub struct LeftoverCopy {
     pub from: Kept,
     /// Where it goes, relative to the output folder.
     pub dest: PathBuf,
@@ -49,24 +49,24 @@ pub struct UnknownCopy {
     pub size: u64,
 }
 
-/// A file that should go to [`UNKNOWN_FOLDER`] but cannot be given a place.
+/// A file that should go to [`LEFTOVERS_FOLDER`] but cannot be given a place.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkippedUnknown {
+pub struct SkippedLeftover {
     pub from: Kept,
     pub reason: SkipReason,
 }
 
-/// A copy to [`UNKNOWN_FOLDER`] that failed.
+/// A copy to [`LEFTOVERS_FOLDER`] that failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnknownFailure {
-    pub copy: UnknownCopy,
+pub struct LeftoverFailure {
+    pub copy: LeftoverCopy,
     pub error: CopyError,
 }
 
-/// Add to `plan` the input files that go to [`UNKNOWN_FOLDER`]: see the
+/// Add to `plan` the input files that go to [`LEFTOVERS_FOLDER`]: see the
 /// module docs. `plan` must already hold the ROM copies, and `input` is the
 /// folder that was scanned.
-pub fn plan_unknown(plan: &mut Plan, input: &Path, scan: &ScanReport, matched: &MatchReport) {
+pub fn plan_leftovers(plan: &mut Plan, input: &Path, scan: &ScanReport, matched: &MatchReport) {
     // Files that stay out: every copied file, and every duplicate of a ROM
     // whose chosen file is copied, since their content is in the output.
     let mut in_output: HashSet<FileId> = plan.copies.iter().map(|c| c.file).collect();
@@ -167,7 +167,7 @@ pub fn plan_unknown(plan: &mut Plan, input: &Path, scan: &ScanReport, matched: &
     }
 
     let mut taken: HashSet<String> = HashSet::new();
-    let root = Path::new(UNKNOWN_FOLDER);
+    let root = Path::new(LEFTOVERS_FOLDER);
     for (from, size) in wanted {
         let dest = match &from {
             Kept::File(path) => Some(root.join(relative(input, path))),
@@ -176,20 +176,20 @@ pub fn plan_unknown(plan: &mut Plan, input: &Path, scan: &ScanReport, matched: &
             }
         };
         let Some(dest) = dest else {
-            plan.unknown_skipped.push(SkippedUnknown {
+            plan.leftovers_skipped.push(SkippedLeftover {
                 from,
                 reason: SkipReason::UnsafeName,
             });
             continue;
         };
         if !taken.insert(dest.to_string_lossy().to_lowercase()) {
-            plan.unknown_skipped.push(SkippedUnknown {
+            plan.leftovers_skipped.push(SkippedLeftover {
                 from,
                 reason: SkipReason::NameTaken(dest),
             });
             continue;
         }
-        plan.unknown.push(UnknownCopy { from, dest, size });
+        plan.leftovers.push(LeftoverCopy { from, dest, size });
     }
 }
 
@@ -214,24 +214,24 @@ fn entry_path(entry: &str) -> Option<PathBuf> {
     (!path.as_os_str().is_empty()).then_some(path)
 }
 
-/// Copy everything in `plan.unknown` into `output`, which [`super::write`]
+/// Copy everything in `plan.leftovers` into `output`, which [`super::write`]
 /// has already checked. Archives are opened once each. Calls `progress`
 /// after each file.
-pub(super) fn write_unknown(
+pub(super) fn write_leftovers(
     plan: &Plan,
     output: &Path,
-    mut progress: impl FnMut(&UnknownCopy),
-) -> (usize, u64, Vec<UnknownFailure>) {
+    mut progress: impl FnMut(&LeftoverCopy),
+) -> (usize, u64, Vec<LeftoverFailure>) {
     let mut copied = 0;
     let mut bytes = 0;
     let mut failed = Vec::new();
-    let mut done = |copy: &UnknownCopy, result: Result<u64, CopyError>| {
+    let mut done = |copy: &LeftoverCopy, result: Result<u64, CopyError>| {
         match result {
             Ok(n) => {
                 copied += 1;
                 bytes += n;
             }
-            Err(error) => failed.push(UnknownFailure {
+            Err(error) => failed.push(LeftoverFailure {
                 copy: copy.clone(),
                 error,
             }),
@@ -239,8 +239,8 @@ pub(super) fn write_unknown(
         progress(copy);
     };
 
-    let mut by_archive: BTreeMap<(&Path, ArchiveFormat), Vec<&UnknownCopy>> = BTreeMap::new();
-    for copy in &plan.unknown {
+    let mut by_archive: BTreeMap<(&Path, ArchiveFormat), Vec<&LeftoverCopy>> = BTreeMap::new();
+    for copy in &plan.leftovers {
         match &copy.from {
             Kept::File(path) => {
                 let result = File::open(path)
@@ -257,11 +257,11 @@ pub(super) fn write_unknown(
         }
     }
     for ((archive, format), copies) in by_archive {
-        let entry_of = |c: &UnknownCopy| match &c.from {
+        let entry_of = |c: &LeftoverCopy| match &c.from {
             Kept::Entry { entry, .. } => entry.clone(),
             Kept::File(_) => String::new(),
         };
-        let by_entry: BTreeMap<String, &UnknownCopy> =
+        let by_entry: BTreeMap<String, &LeftoverCopy> =
             copies.iter().map(|c| (entry_of(c), *c)).collect();
         let wanted: BTreeSet<&str> = by_entry.keys().map(String::as_str).collect();
         let mut results: BTreeMap<String, Result<u64, CopyError>> = BTreeMap::new();

@@ -217,7 +217,7 @@ fn matching_reports_games_and_unknown_files() {
 
 #[test]
 fn unknown_files_are_listed_only_with_verbose() {
-    let (text, _) = clean_scan("unknown", &[]);
+    let (text, _) = clean_scan("leftovers", &[]);
     assert!(text.contains("1 file not recognized"), "{text}");
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
 
@@ -247,16 +247,18 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(run.stdout.contains("momrom-games.csv"), "{}", run.stdout);
     assert!(run.stdout.contains("momrom-files.csv"), "{}", run.stdout);
     let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
-    // The damaged zip is copied whole to unknown/, so nothing is left behind.
+    // The damaged zip is copied whole to leftovers/, so nothing is left behind.
     assert!(
         files.contains(&format!(
-            "broken.zip,,,could not be read,damaged archive,,,{}",
-            std::path::Path::new("unknown").join("broken.zip").display()
+            "broken.zip,,,skipped,damaged archive,,,{}",
+            std::path::Path::new("leftovers")
+                .join("broken.zip")
+                .display()
         )),
         "{files}"
     );
     assert!(
-        run.stdout.contains("1 other file copied to unknown/"),
+        run.stdout.contains("1 other file copied to leftovers/"),
         "{}",
         run.stdout
     );
@@ -267,7 +269,7 @@ fn clean_copies_verified_files_with_dat_names() {
         run.stdout
     );
     assert_eq!(
-        std::fs::read(run.dir.join("out").join("unknown").join("broken.zip")).unwrap(),
+        std::fs::read(run.dir.join("out").join("leftovers").join("broken.zip")).unwrap(),
         b"not a zip"
     );
     let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
@@ -288,17 +290,17 @@ fn clean_copies_verified_files_with_dat_names() {
 }
 
 #[test]
-fn no_unknown_leaves_other_files_behind() {
-    let run = clean_run("no-unknown", &matching_dat(), &["--no-unknown"]);
+fn no_leftovers_leaves_other_files_behind() {
+    let run = clean_run("no-leftovers", &matching_dat(), &["--no-leftovers"]);
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("1 other file not copied, because of --no-unknown"),
+            .contains("1 other file not copied, because of --no-leftovers"),
         "{}",
         run.stdout
     );
     assert!(!run.stdout.contains("Every input file"), "{}", run.stdout);
-    assert!(!run.dir.join("out").join("unknown").exists());
+    assert!(!run.dir.join("out").join("leftovers").exists());
 }
 
 #[test]
@@ -453,8 +455,8 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
         b"abcd"
     );
     // Only clean copies leftovers; the damaged zip stays behind.
-    assert!(!out.join("unknown").exists());
-    assert!(!run.stdout.contains("unknown/"), "{}", run.stdout);
+    assert!(!out.join("leftovers").exists());
+    assert!(!run.stdout.contains("leftovers/"), "{}", run.stdout);
     let games = std::fs::read_to_string(out.join("momrom-games.csv")).unwrap();
     let lines: Vec<_> = games.lines().collect();
     assert_eq!(lines.len(), 2, "{games}");
