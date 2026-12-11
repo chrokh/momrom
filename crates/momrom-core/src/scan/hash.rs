@@ -94,7 +94,8 @@ impl N64Hasher {
     /// Reorder whole 4-byte words and hash them.
     fn put(&mut self, words: &[u8]) {
         let mut out = words.to_vec();
-        for w in out.chunks_exact_mut(4) {
+        let (words, _) = out.as_chunks_mut::<4>();
+        for w in words {
             if self.little_endian {
                 w.reverse();
             } else {
