@@ -112,6 +112,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 
 ## How momrom treats your files
 
+- **momrom rescues what it can prove.** It recognizes your files whatever their name, archive, copier header, byte order or compression, and whichever of No-Intro's DAT variants you have, as long as the checksum proves which ROM a file is. Anything it has to write itself (a cue sheet, a decoded ECM image) must match the DAT byte for byte. When it cannot prove something, it doesn't guess: it tells you, and leaves the file out.
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
 - Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD stays a CHD. momrom recognizes them by checksum anyway, but never converts them. The one exception is ECM, which no emulator reads: momrom writes the decoded `.bin`, and only if it matches the DAT.

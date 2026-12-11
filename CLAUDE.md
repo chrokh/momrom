@@ -11,6 +11,10 @@ Existing tools (igir, Retool, ClrMamePro, RomVault, RomSieve) are technical, and
 - An open-source engine, `momrom-core`, a Rust library, plus a thin CLI, `momrom-cli`, which builds the binary `momrom`. License: MPL-2.0.
 - Keep the library API usable from other front ends: return structured results, and never print from `momrom-core`.
 
+### Principle: rescue what can be proven
+
+momrom takes the user's files as they are and recognizes everything it can **prove** is a ROM from the DAT: under any name, in an archive, with a copier header, interleaved (`.smd`), in another byte order, as a CHD or ECM, and against any form of the DAT (issue #21). The proof is always the checksum (SHA1 where the DAT has one), never a name or a guess. Where something has to be produced (cue sheets, decoded ECM images), momrom only writes it if the result is byte-identical to what the DAT lists. When the evidence is ambiguous, momrom does not guess: it reports the file and leaves it out, so a mistake never costs the user data or puts a wrong file in the collection. New features should follow this: widen what can be recognized when it can be proven, and say clearly what could not.
+
 ## Hard rules
 
 ### Safety
