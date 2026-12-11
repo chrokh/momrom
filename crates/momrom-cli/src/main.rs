@@ -958,6 +958,24 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
             )
         );
     }
+    // momrom never decrypts anything, so each Nintendo DS DAT recognizes
+    // only files in its own form.
+    if let Some(d) = loaded
+        .dats
+        .iter()
+        .find(|d| d.form == dat::DatForm::Encrypted)
+    {
+        println!(
+            "  {}",
+            paint(
+                WARN,
+                format!(
+                    "⚠ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted; the decrypted DAT recognizes those.",
+                    d.system.short_name()
+                )
+            )
+        );
+    }
 
     if !loaded.skipped.is_empty() {
         println!();

@@ -829,6 +829,7 @@ pub fn system_folder(dat: &Dat) -> &'static str {
         System::GameBoyColor => "gbc",
         System::GameBoyAdvance => "gba",
         System::Nintendo64 => "n64",
+        System::NintendoDs => "nds",
         System::PlayStation => "psx",
     }
 }

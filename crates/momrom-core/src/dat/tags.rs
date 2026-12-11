@@ -384,6 +384,8 @@ const FEATURES: &[&str] = &[
     "SGB Enhanced",
     "CGB+SGB Enhanced",
     "GB Compatible",
+    // Nintendo DS games with extras on a Nintendo DSi.
+    "NDSi Enhanced",
     "Rumble Version",
     "J-Cart",
     "Lock-On",

@@ -138,6 +138,16 @@ fn accepts_every_form_of_a_dat() {
             System::Nintendo64,
             DatForm::ByteSwapped,
         ),
+        (
+            "Nintendo - Nintendo DS (Decrypted) (Parent-Clone)",
+            System::NintendoDs,
+            DatForm::Plain,
+        ),
+        (
+            "Nintendo - Nintendo DS (Encrypted) (Parent-Clone)",
+            System::NintendoDs,
+            DatForm::Encrypted,
+        ),
     ] {
         let header = format!(
             r#"<header>

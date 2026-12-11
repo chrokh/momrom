@@ -61,8 +61,8 @@ pub struct Dat {
 /// recognizes files in every form, so it takes any of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DatForm {
-    /// The plain ROM: headerless NES, big-endian Nintendo 64, and every
-    /// other DAT.
+    /// The plain ROM: headerless NES, big-endian Nintendo 64, decrypted
+    /// Nintendo DS, and every other DAT.
     #[default]
     Plain,
     /// NES with the iNES header included (`(Headered)`). Only files that
@@ -70,6 +70,11 @@ pub enum DatForm {
     Headered,
     /// Nintendo 64 in byte-swapped (`.v64`) order (`(ByteSwapped)`).
     ByteSwapped,
+    /// Nintendo DS as it is stored on the cartridge, with its secure area
+    /// encrypted (`(Encrypted)`). Only encrypted files can match it: momrom
+    /// never decrypts or encrypts anything, so a file is recognized only in
+    /// the form it is in.
+    Encrypted,
 }
 
 /// Index of a game in [`Dat::games`].
@@ -199,7 +204,7 @@ pub enum DatError {
     )]
     NotFromNoIntro { system: System },
     #[error(
-        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64 and PlayStation"
+        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Nintendo DS and PlayStation"
     )]
     UnsupportedSystem { name: String },
     #[error(
@@ -495,6 +500,8 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         DatForm::Headered
     } else if raw.name.contains("(ByteSwapped)") {
         DatForm::ByteSwapped
+    } else if raw.name.contains("(Encrypted)") {
+        DatForm::Encrypted
     } else {
         DatForm::Plain
     };
