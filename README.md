@@ -49,7 +49,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 1. **Install momrom.** Download the archive for your computer from the [releases page](https://github.com/chrokh/momrom/releases), unpack it, and put `momrom` somewhere on your `PATH`. Or [build it from source](#building-from-source).
    - On macOS the binary is not signed, so the first run is blocked. Run `xattr -d com.apple.quarantine momrom` once, or allow it under System Settings → Privacy & Security.
-2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES, pick the headerless DAT, and for Nintendo 64 the BigEndian one. For PlayStation, get the DAT from [Redump's download page](http://redump.org/downloads/) instead. If you pick the wrong one, momrom tells you which one it needs.
+2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES and Nintendo 64, No-Intro has more than one DAT, and momrom takes any of them. For NES the headerless one is best: with the headered one, only files that have a header are recognized. For PlayStation, get the DAT from [Redump's download page](http://redump.org/downloads/) instead. If you pick the wrong one, momrom tells you which one it needs.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
 
    ```sh
@@ -112,6 +112,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 
 ## How momrom treats your files
 
+- **momrom rescues what it can prove.** It recognizes your files whatever their name, archive, copier header, byte order or compression, and whichever of No-Intro's DAT variants you have, as long as the checksum proves which ROM a file is. Anything it has to write itself (a cue sheet, a decoded ECM image) must match the DAT byte for byte. When it cannot prove something, it doesn't guess: it tells you, and leaves the file out.
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
 - Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD stays a CHD. momrom recognizes them by checksum anyway, but never converts them. The one exception is ECM, which no emulator reads: momrom writes the decoded `.bin`, and only if it matches the DAT.

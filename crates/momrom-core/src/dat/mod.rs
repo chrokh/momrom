@@ -52,6 +52,24 @@ pub struct Dat {
     /// A DAT of BIOS files only, such as Redump's `Sony - PlayStation -
     /// BIOS Images`. It goes with the system's main DAT (see [`load`]).
     pub bios_only: bool,
+    /// Which form of the files the DAT's checksums describe.
+    pub form: DatForm,
+}
+
+/// Which form of the files a DAT's checksums describe. No-Intro publishes
+/// some systems as more than one DAT, one per form (issue #21). momrom
+/// recognizes files in every form, so it takes any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DatForm {
+    /// The plain ROM: headerless NES, big-endian Nintendo 64, and every
+    /// other DAT.
+    #[default]
+    Plain,
+    /// NES with the iNES header included (`(Headered)`). Only files that
+    /// have a header can match it.
+    Headered,
+    /// Nintendo 64 in byte-swapped (`.v64`) order (`(ByteSwapped)`).
+    ByteSwapped,
 }
 
 /// Index of a game in [`Dat::games`].
@@ -188,19 +206,11 @@ pub enum DatError {
         "this {system} DAT has no parent/clone information. Download the \"P/C XML\" variant from No-Intro instead: {NO_INTRO_DOWNLOAD_URL}"
     )]
     NotParentClone { system: System },
-    #[error(
-        "this is the headered {system} DAT. momrom needs the headerless one, because it skips copier headers when it checks your files. Download the headerless \"P/C XML\" DAT from No-Intro: {NO_INTRO_DOWNLOAD_URL}"
-    )]
-    Headered { system: System },
-    #[error(
-        "this is the byte-swapped {system} DAT. momrom needs the big-endian one; it recognizes your files in any byte order (.z64, .v64, .n64) and copies them as they are. Download the BigEndian \"P/C XML\" DAT from No-Intro: {NO_INTRO_DOWNLOAD_URL}"
-    )]
-    ByteSwapped { system: System },
     #[error("the DAT contains no games")]
     Empty,
     #[error("invalid <rom> in `{game}`: {reason}")]
     InvalidRom { game: String, reason: String },
-    #[error("found more than one DAT for {system}: {} and {}", first.display(), second.display())]
+    #[error("found more than one DAT for {system}: {} and {}. Keep only one of them", first.display(), second.display())]
     DuplicateSystem {
         system: System,
         first: PathBuf,
@@ -481,12 +491,13 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         return Ok(dat);
     }
 
-    if raw.name.contains("(Headered)") {
-        return Err(DatError::Headered { system });
-    }
-    if raw.name.contains("(ByteSwapped)") {
-        return Err(DatError::ByteSwapped { system });
-    }
+    let form = if raw.name.contains("(Headered)") {
+        DatForm::Headered
+    } else if raw.name.contains("(ByteSwapped)") {
+        DatForm::ByteSwapped
+    } else {
+        DatForm::Plain
+    };
     if raw.games.is_empty() {
         return Err(DatError::Empty);
     }
@@ -615,6 +626,7 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         groups,
         warnings,
         bios_only: false,
+        form,
     })
 }
 
@@ -718,6 +730,7 @@ fn build_redump(raw: parse::RawDat, system: System) -> Result<Dat, DatError> {
         groups,
         warnings: Vec::new(),
         bios_only: false,
+        form: DatForm::Plain,
     })
 }
 

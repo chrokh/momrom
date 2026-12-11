@@ -116,37 +116,40 @@ fn rejects_dat_without_parent_clone_info() {
 }
 
 #[test]
-fn rejects_headered_dat() {
-    let header = r#"<header>
-		<name>Nintendo - Nintendo Entertainment System (Headered) (Parent-Clone)</name>
+fn accepts_every_form_of_a_dat() {
+    for (name, system, form) in [
+        (
+            "Nintendo - Nintendo Entertainment System (Headerless) (Parent-Clone)",
+            System::Nes,
+            DatForm::Plain,
+        ),
+        (
+            "Nintendo - Nintendo Entertainment System (Headered) (Parent-Clone)",
+            System::Nes,
+            DatForm::Headered,
+        ),
+        (
+            "Nintendo - Nintendo 64 (BigEndian) (Parent-Clone)",
+            System::Nintendo64,
+            DatForm::Plain,
+        ),
+        (
+            "Nintendo - Nintendo 64 (ByteSwapped) (Parent-Clone)",
+            System::Nintendo64,
+            DatForm::ByteSwapped,
+        ),
+    ] {
+        let header = format!(
+            r#"<header>
+		<name>{name}</name>
 		<homepage>No-Intro</homepage>
-	</header>"#;
-    let games = game("0001", None, "Space Game (USA)");
-    let err = Dat::parse_str(&dat_xml(header, &games)).unwrap_err();
-    assert!(matches!(
-        err,
-        DatError::Headered {
-            system: System::Nes
-        }
-    ));
-    assert!(err.to_string().contains("headerless"));
-}
-
-#[test]
-fn rejects_byte_swapped_dat() {
-    let header = r#"<header>
-		<name>Nintendo - Nintendo 64 (ByteSwapped) (Parent-Clone)</name>
-		<homepage>No-Intro</homepage>
-	</header>"#;
-    let games = game("0001", None, "Space Game (USA)");
-    let err = Dat::parse_str(&dat_xml(header, &games)).unwrap_err();
-    assert!(matches!(
-        err,
-        DatError::ByteSwapped {
-            system: System::Nintendo64
-        }
-    ));
-    assert!(err.to_string().contains("big-endian"));
+	</header>"#
+        );
+        let games = game("0001", None, "Space Game (USA)")
+            + &game("0002", Some("0001"), "Space Game (Europe)");
+        let dat = Dat::parse_str(&dat_xml(&header, &games)).unwrap();
+        assert_eq!((dat.system, dat.form), (system, form), "{name}");
+    }
 }
 
 #[test]
