@@ -17,7 +17,7 @@
 //!   protected) is copied whole, as it is.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -311,7 +311,7 @@ pub(super) fn write_leftovers(
 /// Open a file on disk for copying, if it is a regular file. Pipes, devices
 /// and sockets are never opened, since reading one can block forever or
 /// never end.
-fn open_file(path: &Path) -> Result<File, CopyError> {
+pub(super) fn open_file(path: &Path) -> Result<File, CopyError> {
     let read_err = |e: io::Error| CopyError::Read(scan::ProblemReason::Io(e.to_string()));
     if !fs::metadata(path).map_err(read_err)?.is_file() {
         return Err(CopyError::NotAFile);
@@ -329,14 +329,7 @@ fn open_file(path: &Path) -> Result<File, CopyError> {
 /// is an error, so a small archive can never fill the disk. A copy that
 /// fails part-way is removed again; nothing else is ever deleted.
 fn write_stream(data: &mut dyn Read, dest: &Path, size: u64) -> Result<u64, CopyError> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| CopyError::Write(e.to_string()))?;
-    }
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(dest) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(CopyError::Exists),
-        Err(e) => return Err(CopyError::Write(e.to_string())),
-    };
+    let mut file = super::create_new(dest)?;
     let result = io::copy(&mut data.take(size.saturating_add(1)), &mut file)
         .map_err(|e| CopyError::Write(e.to_string()))
         .and_then(|n| {

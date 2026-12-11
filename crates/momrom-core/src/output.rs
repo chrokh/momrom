@@ -25,8 +25,8 @@
 //!    output folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use sha1::Digest as _;
@@ -885,10 +885,11 @@ pub struct WriteReport {
 ///
 /// [`check_folders`] runs first, so this never writes into a folder that is
 /// not empty. Every copy is a new, plain file: an existing file is never
-/// replaced. The data is checked against the size, CRC32 and SHA1 from the scan
-/// before it is written, so the copy is byte-identical to what was verified.
-/// A copy that fails part-way is removed again; nothing else is ever deleted.
-/// Archives are opened once each, however many files come from them.
+/// replaced. The data is streamed, never held in memory whole, and checked
+/// against the size, CRC32 and SHA1 from the scan; a copy that does not match
+/// or fails part-way is removed again, so the copy is byte-identical to what
+/// was verified. Nothing else is ever deleted. Archives are opened once each,
+/// however many files come from them.
 pub fn write(
     plan: &Plan,
     input: &Path,
@@ -919,42 +920,35 @@ pub fn write(
     // Copies that share a destination (the tracks of a CHD) write it once.
     let mut done_dests: BTreeMap<&Path, Result<(), CopyError>> = BTreeMap::new();
     for (path, copies) in groups {
-        let data = read_group(path, &copies);
-        for copy in copies {
-            if let Some(result) = done_dests.get(copy.dest.as_path()) {
-                if let Err(error) = result {
-                    report.failed.push(CopyFailure {
-                        copy: copy.clone(),
-                        error: error.clone(),
-                    });
-                }
-                done += 1;
-                on_event(WriteEvent::Progress { copy, done, total });
-                continue;
+        // Copies whose destination an earlier copy writes (the tracks of a
+        // CHD) are not written again, and take that copy's result.
+        let mut seen: BTreeSet<&Path> = done_dests.keys().copied().collect();
+        let shared: Vec<bool> = copies.iter().map(|c| !seen.insert(&c.dest)).collect();
+        let mut results = write_group(path, &copies, &shared, output);
+        for (i, copy) in copies.iter().enumerate() {
+            if let Some(result) = &results[i] {
+                done_dests.insert(&copy.dest, result.clone());
             }
-            let result = match &data {
-                Err(e) => Err(CopyError::Read(e.clone())),
-                Ok(data) => match data.get(entry_of(&copy.source)) {
-                    None => Err(CopyError::Changed),
-                    Some(bytes) => match copy.kind {
-                        CopyKind::AsIs => write_one(copy, bytes, output),
-                        CopyKind::EcmImage => match scan::decode_ecm(bytes) {
-                            Some(image) => write_one(copy, &image, output),
-                            None => Err(CopyError::Changed),
-                        },
-                    },
-                },
-            };
-            done_dests.insert(&copy.dest, result.clone());
-            match result {
-                Ok(()) => {
-                    report.copied += 1;
-                    report.bytes += copy.size;
+        }
+        for (i, copy) in copies.into_iter().enumerate() {
+            let result = match results[i].take() {
+                Some(result) => {
+                    if result.is_ok() {
+                        report.copied += 1;
+                        report.bytes += copy.size;
+                    }
+                    result
                 }
-                Err(error) => report.failed.push(CopyFailure {
+                None => done_dests
+                    .get(copy.dest.as_path())
+                    .cloned()
+                    .unwrap_or(Err(CopyError::Changed)),
+            };
+            if let Err(error) = result {
+                report.failed.push(CopyFailure {
                     copy: copy.clone(),
                     error,
-                }),
+                });
             }
             done += 1;
             on_event(WriteEvent::Progress { copy, done, total });
@@ -995,43 +989,167 @@ fn entry_of(source: &Source) -> &str {
     }
 }
 
-/// Read the data for all copies that come from one file on disk.
-fn read_group(
+/// Write the copies that come from one file on disk, except the `shared`
+/// ones, streaming the data: a loose file is read once per copy, an archive
+/// is opened once, or once more for each extra copy of the same entry (a
+/// file that verifies several games). Returns the result of each copy that
+/// was not shared.
+fn write_group(
     path: &Path,
     copies: &[&PlannedCopy],
-) -> Result<BTreeMap<String, Vec<u8>>, ProblemReason> {
+    shared: &[bool],
+    output: &Path,
+) -> Vec<Option<Result<(), CopyError>>> {
+    let mut results: Vec<Option<Result<(), CopyError>>> = vec![None; copies.len()];
+    let todo = (0..copies.len()).filter(|&i| !shared[i]);
     match &copies[0].source {
         Source::Loose { .. } => {
-            let data = fs::read(path).map_err(|e| ProblemReason::Io(e.to_string()))?;
-            Ok(BTreeMap::from([(String::new(), data)]))
+            for i in todo {
+                let result = leftovers::open_file(path)
+                    .and_then(|mut f| write_verified(copies[i], &mut f, output));
+                results[i] = Some(result);
+            }
         }
         Source::Archived { format, .. } => {
-            let wanted: BTreeSet<&str> = copies.iter().map(|c| entry_of(&c.source)).collect();
-            scan::read_archive_entries(path, *format, &wanted)
+            // Rounds: each takes at most one copy per entry.
+            let mut rounds: Vec<BTreeMap<&str, usize>> = Vec::new();
+            for i in todo {
+                let entry = entry_of(&copies[i].source);
+                match rounds.iter_mut().find(|r| !r.contains_key(entry)) {
+                    Some(round) => {
+                        round.insert(entry, i);
+                    }
+                    None => rounds.push(BTreeMap::from([(entry, i)])),
+                }
+            }
+            for round in rounds {
+                let wanted: BTreeSet<&str> = round.keys().copied().collect();
+                let read = scan::extract_archive_entries(path, *format, &wanted, |name, data| {
+                    let i = round[name];
+                    results[i] = Some(write_verified(copies[i], data, output));
+                });
+                for &i in round.values() {
+                    if results[i].is_none() {
+                        results[i] = Some(Err(match &read {
+                            Err(e) => CopyError::Read(e.clone()),
+                            Ok(()) => CopyError::Changed,
+                        }));
+                    }
+                }
+            }
         }
+    }
+    results
+}
+
+/// Stream `data` into a new file at the copy's destination (an ECM file
+/// decoded on the way), then check it against the size, CRC32 and SHA1 from
+/// the scan. A copy that does not match, or fails part-way, is removed
+/// again, so what is left is byte-identical to what was verified.
+fn write_verified(copy: &PlannedCopy, data: &mut dyn Read, output: &Path) -> Result<(), CopyError> {
+    let dest = output.join(&copy.dest);
+    let file = create_new(&dest)?;
+    let mut out = Verifying {
+        file,
+        left: copy.size,
+        crc: crc32fast::Hasher::new(),
+        sha1: sha1::Sha1::new(),
+        too_large: false,
+    };
+    let mut data = ReadErrors {
+        inner: data,
+        error: None,
+    };
+    let streamed = match copy.kind {
+        CopyKind::AsIs => io::copy(&mut data, &mut out).map(|_| ()),
+        CopyKind::EcmImage => scan::decode_ecm(&mut data, &mut |chunk| out.write_all(chunk)),
+    };
+    let result = match streamed {
+        _ if out.too_large => Err(CopyError::Changed),
+        Err(e) => Err(match data.error.take() {
+            Some(e) => CopyError::Read(ProblemReason::Io(e.to_string())),
+            None if e.kind() == io::ErrorKind::InvalidData => CopyError::Changed,
+            None => CopyError::Write(e.to_string()),
+        }),
+        Ok(()) => {
+            let sha1: [u8; 20] = out.sha1.finalize().into();
+            if out.left != 0 || out.crc.finalize() != copy.crc32 || sha1 != copy.sha1 {
+                Err(CopyError::Changed)
+            } else {
+                out.file
+                    .sync_all()
+                    .map_err(|e| CopyError::Write(e.to_string()))
+            }
+        }
+    };
+    if result.is_err() {
+        drop(out.file);
+        // Only the file just created here is removed, never anything else.
+        let _ = fs::remove_file(&dest);
+    }
+    result
+}
+
+/// Writes to a file while hashing, and refuses data beyond `left` bytes.
+struct Verifying {
+    file: File,
+    left: u64,
+    crc: crc32fast::Hasher,
+    sha1: sha1::Sha1,
+    too_large: bool,
+}
+
+impl Write for Verifying {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() as u64 > self.left {
+            self.too_large = true;
+            return Err(io::Error::other("larger than expected"));
+        }
+        let n = self.file.write(buf)?;
+        self.crc.update(&buf[..n]);
+        self.sha1.update(&buf[..n]);
+        self.left -= n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
     }
 }
 
-/// Check `data` against the scan and write it as a new file.
-fn write_one(copy: &PlannedCopy, data: &[u8], output: &Path) -> Result<(), CopyError> {
-    let sha1: [u8; 20] = sha1::Sha1::digest(data).into();
-    if data.len() as u64 != copy.size || crc32fast::hash(data) != copy.crc32 || sha1 != copy.sha1 {
-        return Err(CopyError::Changed);
+/// Keeps the error of the reader, to tell read errors from write errors.
+struct ReadErrors<'a> {
+    inner: &'a mut dyn Read,
+    error: Option<io::Error>,
+}
+
+impl Read for ReadErrors<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf).inspect_err(|e| {
+            if e.kind() != io::ErrorKind::Interrupted {
+                self.error = Some(io::Error::new(e.kind(), e.to_string()));
+            }
+        })
     }
-    write_new(&output.join(&copy.dest), data)
+}
+
+/// Create `dest` as a new file, and its folder if needed. An existing file
+/// is never replaced.
+fn create_new(dest: &Path) -> Result<File, CopyError> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| CopyError::Write(e.to_string()))?;
+    }
+    match OpenOptions::new().write(true).create_new(true).open(dest) {
+        Ok(f) => Ok(f),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(CopyError::Exists),
+        Err(e) => Err(CopyError::Write(e.to_string())),
+    }
 }
 
 /// Write `data` as a new file at `dest`. An existing file is never replaced,
 /// and a file that fails part-way is removed again.
 fn write_new(dest: &Path, data: &[u8]) -> Result<(), CopyError> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| CopyError::Write(e.to_string()))?;
-    }
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(dest) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(CopyError::Exists),
-        Err(e) => return Err(CopyError::Write(e.to_string())),
-    };
+    let mut file = create_new(dest)?;
     let written = file.write_all(data).and_then(|()| file.sync_all());
     if let Err(e) = written {
         drop(file);
