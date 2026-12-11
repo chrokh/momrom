@@ -84,6 +84,13 @@ struct CommonArgs {
     #[arg(long)]
     no_cache: bool,
 
+    /// Don't copy leftover input files to unknown/ in the output folder.
+    /// By default, clean copies every file whose content is not in the
+    /// collection there (so the input can be deleted), and 1g1r every file
+    /// it doesn't recognize.
+    #[arg(long)]
+    no_unknown: bool,
+
     /// List the files behind each count, e.g. which could not be read and
     /// why.
     #[arg(long, short)]
@@ -204,7 +211,7 @@ fn main() -> ExitCode {
         include: args.include.clone(),
         languages,
     };
-    let (plan, choices) = match order {
+    let (mut plan, choices) = match order {
         Some(order) => {
             let ranking = Ranking {
                 order,
@@ -220,9 +227,25 @@ fn main() -> ExitCode {
             None,
         ),
     };
+    let which = if choices.is_some() {
+        output::Leftovers::Unrecognized
+    } else {
+        output::Leftovers::All
+    };
+    output::plan_unknown(&mut plan, &args.input, &report, &matched, which);
+    // With --no-unknown, only count what is left behind.
+    let left_behind = if args.no_unknown {
+        let n = plan.unknown.len() + plan.unknown_skipped.len();
+        plan.unknown.clear();
+        plan.unknown_skipped.clear();
+        n
+    } else {
+        0
+    };
     println!();
     copy_files(
         args,
+        left_behind,
         &loaded.dats,
         &report,
         &matched,
@@ -237,6 +260,7 @@ fn main() -> ExitCode {
 /// only prints the totals.
 fn copy_files(
     args: &CommonArgs,
+    left_behind: usize,
     dats: &[Dat],
     scan: &ScanReport,
     matched: &MatchReport,
@@ -259,12 +283,15 @@ fn copy_files(
     } else {
         let mut progress = ui::ProgressLine::new();
         let result = output::write(plan, &args.input, &args.output, |event| {
-            let WriteEvent::Progress { copy, done, total } = event;
+            let (dest, done, total) = match event {
+                WriteEvent::Progress { copy, done, total } => (&copy.dest, done, total),
+                WriteEvent::Unknown { copy, done, total } => (&copy.dest, done, total),
+            };
             progress.show(&format!(
                 "  {} / {} files · {}",
                 ui::count(done),
                 ui::count(total),
-                copy.dest.display()
+                dest.display()
             ));
         });
         progress.clear();
@@ -340,6 +367,20 @@ fn copy_files(
         ui::bytes(bytes)
     );
 
+    let unknown_folder = format!("{}/", output::UNKNOWN_FOLDER);
+    let (kept, kept_bytes) = match &written {
+        Some(r) => (r.unknown_copied, r.unknown_bytes),
+        None => (plan.unknown.len(), plan.unknown_bytes()),
+    };
+    if kept > 0 {
+        println!(
+            "  {} {} {verb} to {unknown_folder} ({})",
+            paint(OK, "✓"),
+            ui::plural(kept, "other file", "other files"),
+            ui::bytes(kept_bytes)
+        );
+    }
+
     // Problems are always shown, not only in the report.
     let failed: Vec<_> = outcomes
         .iter()
@@ -359,7 +400,45 @@ fn copy_files(
         }
     }
 
-    if written.is_none() {
+    let mut not_kept: Vec<(String, String)> = plan
+        .unknown_skipped
+        .iter()
+        .map(|s| (kept_name(&args.input, &s.from), s.reason.to_string()))
+        .collect();
+    not_kept.extend(
+        written
+            .iter()
+            .flat_map(|w| &w.unknown_failed)
+            .map(|f| (kept_name(&args.input, &f.copy.from), f.error.to_string())),
+    );
+    if !not_kept.is_empty() {
+        println!(
+            "  {} {} could not be copied to {unknown_folder}:",
+            paint(ERROR, "✗"),
+            ui::plural(not_kept.len(), "file", "files")
+        );
+        for (name, error) in &not_kept {
+            println!("    {name}  {}", paint(DIM, error));
+        }
+    }
+
+    // Whether the input could be deleted now (clean only: 1g1r leaves known
+    // versions out on purpose).
+    if left_behind > 0 {
+        println!(
+            "  {} {} not copied, because of --no-unknown",
+            paint(WARN, "⚠"),
+            ui::plural(left_behind, "other file", "other files"),
+        );
+    } else if choices.is_none() && failed.is_empty() && not_kept.is_empty() {
+        let state = if args.dry_run { "would be" } else { "is now" };
+        println!(
+            "  {} Every input file {state} in the output.",
+            paint(OK, "✓")
+        );
+    }
+
+    let Some(written) = &written else {
         return ExitCode::SUCCESS;
     };
     match output::write_reports(
@@ -370,6 +449,8 @@ fn copy_files(
         matched,
         &outcomes,
         choices,
+        plan,
+        written,
     ) {
         Ok(paths) => {
             for path in paths {
@@ -384,7 +465,7 @@ fn copy_files(
             return ExitCode::FAILURE;
         }
     }
-    if failed.is_empty() {
+    if failed.is_empty() && not_kept.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -406,6 +487,16 @@ fn shown_source(input: &Path, source: &Source) -> String {
     match source {
         Source::Loose { path } => shown(input, path),
         Source::Archived { archive, entry, .. } => format!("{} › {entry}", shown(input, archive)),
+    }
+}
+
+/// A file bound for unknown/, for display.
+fn kept_name(input: &Path, from: &output::Kept) -> String {
+    match from {
+        output::Kept::File(path) => shown(input, path),
+        output::Kept::Entry { archive, entry, .. } => {
+            format!("{} › {entry}", shown(input, archive))
+        }
     }
 }
 

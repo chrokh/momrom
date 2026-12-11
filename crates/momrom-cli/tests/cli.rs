@@ -247,9 +247,28 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(run.stdout.contains("momrom-games.csv"), "{}", run.stdout);
     assert!(run.stdout.contains("momrom-files.csv"), "{}", run.stdout);
     let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
+    // The damaged zip is copied whole to unknown/, so nothing is left behind.
     assert!(
-        files.contains("broken.zip,,,could not be read,damaged archive,,,"),
+        files.contains(&format!(
+            "broken.zip,,,could not be read,damaged archive,,,{}",
+            std::path::Path::new("unknown").join("broken.zip").display()
+        )),
         "{files}"
+    );
+    assert!(
+        run.stdout.contains("1 other file copied to unknown/"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("Every input file is now in the output."),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        std::fs::read(run.dir.join("out").join("unknown").join("broken.zip")).unwrap(),
+        b"not a zip"
     );
     let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     let lines: Vec<_> = report.lines().collect();
@@ -266,6 +285,20 @@ fn clean_copies_verified_files_with_dat_names() {
         std::fs::read(run.dir.join("in/sub/Space Game (USA).sfc")).unwrap(),
         b"abcd"
     );
+}
+
+#[test]
+fn no_unknown_leaves_other_files_behind() {
+    let run = clean_run("no-unknown", &matching_dat(), &["--no-unknown"]);
+    assert!(run.success, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("1 other file not copied, because of --no-unknown"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Every input file"), "{}", run.stdout);
+    assert!(!run.dir.join("out").join("unknown").exists());
 }
 
 #[test]

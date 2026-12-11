@@ -7,7 +7,7 @@ use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
-use super::{Plan, WriteReport, system_folder};
+use super::{Kept, Plan, WriteReport, system_folder};
 use crate::TrafficLight;
 use crate::dat::{Dat, GameId};
 use crate::matching::{FileId, FoundGame, MatchReport};
@@ -230,7 +230,10 @@ pub fn outcomes(
 ///
 /// Every cell holds one value.
 ///
-/// Paths of input files are relative to `input`.
+/// Paths of input files are relative to `input`. A file that was copied to
+/// [`super::UNKNOWN_FOLDER`] keeps its status, and its output column says
+/// where it went.
+#[allow(clippy::too_many_arguments)]
 pub fn write_reports(
     output: &Path,
     input: &Path,
@@ -239,7 +242,42 @@ pub fn write_reports(
     matched: &MatchReport,
     outcomes: &[Outcome],
     choices: Option<&[GroupChoice]>,
+    plan: &Plan,
+    written: &WriteReport,
 ) -> io::Result<[PathBuf; 2]> {
+    // Where each file copied to unknown/ went.
+    let failed: BTreeSet<&Path> = written
+        .unknown_failed
+        .iter()
+        .map(|f| f.copy.dest.as_path())
+        .collect();
+    let kept: BTreeMap<&Kept, String> = plan
+        .unknown
+        .iter()
+        .filter(|c| !failed.contains(c.dest.as_path()))
+        .map(|c| (&c.from, c.dest.to_string_lossy().into_owned()))
+        .collect();
+    let kept_dest = |s: &Source| -> String {
+        let (own, whole) = match s {
+            Source::Loose { path } => (Kept::File(path.clone()), None),
+            Source::Archived {
+                archive,
+                format,
+                entry,
+            } => (
+                Kept::Entry {
+                    archive: archive.clone(),
+                    format: *format,
+                    entry: entry.clone(),
+                },
+                Some(Kept::File(archive.clone())),
+            ),
+        };
+        kept.get(&own)
+            .or_else(|| whole.as_ref().and_then(|w| kept.get(w)))
+            .cloned()
+            .unwrap_or_default()
+    };
     let shown = |p: &Path| {
         p.strip_prefix(input)
             .unwrap_or(p)
@@ -338,9 +376,18 @@ pub fn write_reports(
 
     let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, choices)
         .into_iter()
-        .map(|r| FileRow {
-            file: source(&scan.files[r.file.0].source),
-            ..r.row
+        .map(|r| {
+            let src = &scan.files[r.file.0].source;
+            let output = if r.row.output.is_empty() {
+                kept_dest(src)
+            } else {
+                r.row.output
+            };
+            FileRow {
+                file: source(src),
+                output,
+                ..r.row
+            }
         })
         .collect();
     for u in &matched.unknown {
@@ -350,6 +397,7 @@ pub fn write_reports(
             crc32: u.crc32.map(|c| format!("{c:08x}")).unwrap_or_default(),
             status: "not recognized",
             reason: NOT_IN_DATS.to_string(),
+            output: kept_dest(&u.source),
             ..FileRow::default()
         });
     }
@@ -362,6 +410,10 @@ pub fn write_reports(
             file,
             status: "could not be read",
             reason: p.reason.kind().to_string(),
+            output: kept
+                .get(&Kept::File(p.path.clone()))
+                .cloned()
+                .unwrap_or_default(),
             ..FileRow::default()
         });
     }

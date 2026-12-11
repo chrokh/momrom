@@ -32,7 +32,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
 
-pub(crate) use archive::read_entries as read_archive_entries;
+pub(crate) use archive::{
+    extract_entries as extract_archive_entries, read_entries as read_archive_entries,
+};
 pub use cache::{Cache, CacheSaving};
 pub use hash::{Hashes, HeaderKind};
 
@@ -113,7 +115,7 @@ pub enum ArchiveFormat {
 }
 
 impl ArchiveFormat {
-    fn from_path(path: &Path) -> Option<ArchiveFormat> {
+    pub(crate) fn from_path(path: &Path) -> Option<ArchiveFormat> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "zip" => Some(ArchiveFormat::Zip),

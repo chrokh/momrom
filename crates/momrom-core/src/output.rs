@@ -12,13 +12,15 @@
 //! copies, nothing in the output is ever deleted or replaced, and
 //! `--dry-run` writes nothing.
 //!
-//! Use it in three steps:
+//! Use it in these steps:
 //!
 //! 1. [`check_folders`], before any other work, also for a dry run.
 //! 2. [`plan_clean`]: what would be copied where, and which versions were
 //!    filtered out. Nothing is written; a dry run stops here.
-//! 3. [`write`]: perform the plan. It checks the folders again first.
-//! 4. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
+//! 3. Optionally [`plan_unknown`]: add the input files that go to
+//!    `unknown/`.
+//! 4. [`write`]: perform the plan. It checks the folders again first.
+//! 5. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
 //!    and to every input file, written as two CSV files in the root of the
 //!    output folder.
 
@@ -35,10 +37,12 @@ use crate::scan::{self, HeaderKind, ProblemReason, ScanReport, Source};
 use crate::select::{Exclusion, Filter, GroupChoice};
 
 mod report;
+mod unknown;
 
 pub use report::{
     FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
 };
+pub use unknown::{Kept, Leftovers, SkippedUnknown, UnknownCopy, UnknownFailure, plan_unknown};
 
 /// The root folder for games, with one folder per system.
 pub const ROMS_FOLDER: &str = "roms";
@@ -258,12 +262,22 @@ pub struct Plan {
     pub not_chosen: Vec<NotChosen>,
     /// ROMs that were found but cannot be placed.
     pub skipped: Vec<SkippedRom>,
+    /// Input files to copy to [`UNKNOWN_FOLDER`], sorted by destination.
+    /// Empty unless [`plan_unknown`] added them.
+    pub unknown: Vec<UnknownCopy>,
+    /// Input files that should go to [`UNKNOWN_FOLDER`] but cannot.
+    pub unknown_skipped: Vec<SkippedUnknown>,
 }
 
 impl Plan {
     /// Total bytes to copy.
     pub fn bytes(&self) -> u64 {
         self.copies.iter().map(|c| c.size).sum()
+    }
+
+    /// Total bytes to copy to [`UNKNOWN_FOLDER`].
+    pub fn unknown_bytes(&self) -> u64 {
+        self.unknown.iter().map(|c| c.size).sum()
     }
 }
 
@@ -498,6 +512,13 @@ pub enum WriteEvent<'a> {
         done: usize,
         total: usize,
     },
+    /// A file was copied to [`UNKNOWN_FOLDER`] (or failed). These come after
+    /// all `Progress` events.
+    Unknown {
+        copy: &'a UnknownCopy,
+        done: usize,
+        total: usize,
+    },
 }
 
 /// The result of [`write`].
@@ -509,6 +530,12 @@ pub struct WriteReport {
     pub bytes: u64,
     /// Copies that failed, in plan order.
     pub failed: Vec<CopyFailure>,
+    /// Number of files copied to [`UNKNOWN_FOLDER`].
+    pub unknown_copied: usize,
+    /// Bytes copied to [`UNKNOWN_FOLDER`].
+    pub unknown_bytes: u64,
+    /// Copies to [`UNKNOWN_FOLDER`] that failed.
+    pub unknown_failed: Vec<UnknownFailure>,
 }
 
 /// Copy the files in `plan` into `output`, which is created if needed.
@@ -570,6 +597,16 @@ pub fn write(
             on_event(WriteEvent::Progress { copy, done, total });
         }
     }
+
+    let total = plan.unknown.len();
+    let mut done = 0;
+    let (copied, bytes, failed) = unknown::write_unknown(plan, output, |copy| {
+        done += 1;
+        on_event(WriteEvent::Unknown { copy, done, total });
+    });
+    report.unknown_copied = copied;
+    report.unknown_bytes = bytes;
+    report.unknown_failed = failed;
     Ok(report)
 }
 
