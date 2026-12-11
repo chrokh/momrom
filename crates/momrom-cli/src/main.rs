@@ -35,7 +35,8 @@ enum Command {
     /// Copy every verified file into a clean folder. Every region and
     /// language is kept unless you filter with --regions or --languages;
     /// demos, betas and the like are left out unless you --include them.
-    /// Everything else goes to leftovers/, so you can delete the input after.
+    /// With --leftovers, everything else goes to leftovers/, so you can
+    /// delete the input after.
     Clean(CleanArgs),
 }
 
@@ -44,10 +45,11 @@ struct CleanArgs {
     #[command(flatten)]
     common: CommonArgs,
 
-    /// Don't copy the input files whose content is not in the collection
-    /// (unknown files, betas, ...) to leftovers/ in the output folder.
+    /// Also copy every input file whose content is not in the collection
+    /// (unknown files, betas, ...) to leftovers/ in the output folder, so
+    /// the input can be deleted afterwards.
     #[arg(long)]
-    no_leftovers: bool,
+    leftovers: bool,
 }
 
 #[derive(Debug, Args)]
@@ -118,7 +120,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        Command::Clean(a) => ("clean", &a.common, None, !a.no_leftovers),
+        Command::Clean(a) => ("clean", &a.common, None, a.leftovers),
     };
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -232,8 +234,8 @@ fn main() -> ExitCode {
             None,
         ),
     };
-    // clean: what is not in the collection goes to leftovers/, so the input
-    // can be deleted. With --no-leftovers, only count what is left behind.
+    // clean --leftovers: what is not in the collection goes to leftovers/,
+    // so the input can be deleted. Without it, only count what is left behind.
     let mut left_behind = 0;
     if choices.is_none() {
         output::plan_leftovers(&mut plan, &args.input, &report, &matched);
@@ -426,9 +428,9 @@ fn copy_files(
     // Whether the input could be deleted now (clean only).
     if left_behind > 0 {
         println!(
-            "  {} {} not copied, because of --no-leftovers",
+            "  {} {} not in the output (use --leftovers to copy them)",
             paint(WARN, "⚠"),
-            ui::plural(left_behind, "other file", "other files"),
+            ui::plural(left_behind, "other file is", "other files are"),
         );
     } else if choices.is_none() && failed.is_empty() && not_kept.is_empty() {
         let state = if args.dry_run { "would be" } else { "is now" };

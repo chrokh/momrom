@@ -467,8 +467,20 @@ fn safe_name(name: &str) -> Option<&str> {
         && name != "."
         && name != ".."
         && !name.contains(bad_char)
-        && !name.ends_with([' ', '.']);
+        && !name.ends_with([' ', '.'])
+        && !is_reserved_on_windows(name);
     ok.then_some(name)
+}
+
+/// Names Windows keeps for devices, with or without an extension:
+/// `CON`, `nul.txt`, `COM1`, ...
+fn is_reserved_on_windows(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit())
 }
 
 /// Why a file could not be copied. The rest are still copied.
@@ -480,6 +492,13 @@ pub enum CopyError {
     Changed,
     #[error("a file with this name already exists in the output folder")]
     Exists,
+    /// An archive entry held more data than the archive says, or a file
+    /// grew since it was scanned. Copying stops at the expected size.
+    #[error("the file is larger than expected")]
+    TooLarge,
+    /// Not a regular file (a pipe, device or socket), so it is not copied.
+    #[error("not a regular file (a pipe, device or socket)")]
+    NotAFile,
     #[error("could not write the copy: {0}")]
     Write(String),
 }
@@ -491,6 +510,8 @@ impl CopyError {
             CopyError::Read(p) => p.kind(),
             CopyError::Changed => "file changed",
             CopyError::Exists => "already exists",
+            CopyError::TooLarge => "larger than expected",
+            CopyError::NotAFile => "not a regular file",
             CopyError::Write(_) => "write error",
         }
     }

@@ -243,9 +243,8 @@ pub(super) fn write_leftovers(
     for copy in &plan.leftovers {
         match &copy.from {
             Kept::File(path) => {
-                let result = File::open(path)
-                    .map_err(|e| CopyError::Read(scan::ProblemReason::Io(e.to_string())))
-                    .and_then(|mut f| write_stream(&mut f, &output.join(&copy.dest)));
+                let result = open_file(path)
+                    .and_then(|mut f| write_stream(&mut f, &output.join(&copy.dest), copy.size));
                 done(copy, result);
             }
             Kept::Entry {
@@ -269,7 +268,7 @@ pub(super) fn write_leftovers(
             let copy = by_entry[name];
             results.insert(
                 name.to_string(),
-                write_stream(data, &output.join(&copy.dest)),
+                write_stream(data, &output.join(&copy.dest), copy.size),
             );
         });
         for copy in copies {
@@ -286,9 +285,27 @@ pub(super) fn write_leftovers(
     (copied, bytes, failed)
 }
 
-/// Write `data` to `dest` as a new file. A copy that fails part-way is
-/// removed again; nothing else is ever deleted.
-fn write_stream(data: &mut dyn Read, dest: &Path) -> Result<u64, CopyError> {
+/// Open a file on disk for copying, if it is a regular file. Pipes, devices
+/// and sockets are never opened, since reading one can block forever or
+/// never end.
+fn open_file(path: &Path) -> Result<File, CopyError> {
+    let read_err = |e: io::Error| CopyError::Read(scan::ProblemReason::Io(e.to_string()));
+    if !fs::metadata(path).map_err(read_err)?.is_file() {
+        return Err(CopyError::NotAFile);
+    }
+    let file = File::open(path).map_err(read_err)?;
+    // Checked again on the open file, in case it was swapped in between.
+    if !file.metadata().map_err(read_err)?.is_file() {
+        return Err(CopyError::NotAFile);
+    }
+    Ok(file)
+}
+
+/// Write `data` to `dest` as a new file, at most `size` bytes: data beyond
+/// that (an archive that lies about an entry's size, or a file that grew)
+/// is an error, so a small archive can never fill the disk. A copy that
+/// fails part-way is removed again; nothing else is ever deleted.
+fn write_stream(data: &mut dyn Read, dest: &Path, size: u64) -> Result<u64, CopyError> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| CopyError::Write(e.to_string()))?;
     }
@@ -297,13 +314,70 @@ fn write_stream(data: &mut dyn Read, dest: &Path) -> Result<u64, CopyError> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(CopyError::Exists),
         Err(e) => return Err(CopyError::Write(e.to_string())),
     };
-    match io::copy(data, &mut file).and_then(|n| file.sync_all().map(|()| n)) {
-        Ok(n) => Ok(n),
-        Err(e) => {
-            drop(file);
-            // Only the file just created here is removed, never anything else.
-            let _ = fs::remove_file(dest);
-            Err(CopyError::Write(e.to_string()))
+    let result = io::copy(&mut data.take(size.saturating_add(1)), &mut file)
+        .map_err(|e| CopyError::Write(e.to_string()))
+        .and_then(|n| {
+            if n > size {
+                Err(CopyError::TooLarge)
+            } else {
+                file.sync_all()
+                    .map(|()| n)
+                    .map_err(|e| CopyError::Write(e.to_string()))
+            }
+        });
+    if result.is_err() {
+        drop(file);
+        // Only the file just created here is removed, never anything else.
+        let _ = fs::remove_file(dest);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_stop_at_the_expected_size() {
+        let dir =
+            std::env::temp_dir().join(format!("momrom-leftovers-size-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let dest = dir.join("a.bin");
+        let mut data: &[u8] = b"0123456789";
+        assert_eq!(write_stream(&mut data, &dest, 10).unwrap(), 10);
+        let mut data: &[u8] = b"0123456789";
+        let other = dir.join("b.bin");
+        assert_eq!(write_stream(&mut data, &other, 4), Err(CopyError::TooLarge));
+        // A copy that fails is removed again.
+        assert!(!other.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipes_are_never_opened() {
+        let dir =
+            std::env::temp_dir().join(format!("momrom-leftovers-fifo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if made.is_ok_and(|s| s.success()) {
+            // Opening a pipe for reading would block forever.
+            assert_eq!(open_file(&fifo).unwrap_err(), CopyError::NotAFile);
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn archive_entry_paths_must_be_plain() {
+        assert_eq!(entry_path("a/b.txt"), Some(Path::new("a").join("b.txt")));
+        assert_eq!(entry_path("a\\b.txt"), Some(Path::new("a").join("b.txt")));
+        assert_eq!(entry_path("../evil.txt"), None);
+        assert_eq!(entry_path("docs/CON.txt"), None);
+        assert_eq!(entry_path("nul"), None);
+        assert_eq!(entry_path("com1.log"), None);
+        assert!(entry_path("console.txt").is_some());
+        assert!(entry_path("COM10").is_some());
     }
 }

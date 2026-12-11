@@ -154,6 +154,10 @@ pub enum ProblemReason {
     },
     #[error("password-protected, so it cannot be read")]
     Encrypted,
+    /// A pipe, device or socket, not a file. It is never read, since reading
+    /// one can block forever or never end.
+    #[error("not a regular file (a pipe, device or socket), so it is not read")]
+    NotAFile,
 }
 
 impl ProblemReason {
@@ -164,6 +168,7 @@ impl ProblemReason {
             ProblemReason::Io(_) => "read error",
             ProblemReason::BadArchive { .. } => "damaged archive",
             ProblemReason::Encrypted => "password protected",
+            ProblemReason::NotAFile => "not a regular file",
         }
     }
 }
@@ -499,6 +504,11 @@ fn walk(dir: &Path, items: &mut Vec<Item>) {
             // Linked folders are not followed, to avoid loops.
             Ok(meta) if meta.is_dir() && is_symlink => {}
             Ok(meta) if meta.is_dir() => walk(&path, items),
+            Ok(meta) if !meta.is_file() => items.push(Item::Problem(ScanProblem {
+                path,
+                entry: None,
+                reason: ProblemReason::NotAFile,
+            })),
             Ok(meta) => items.push(Item::File {
                 path,
                 size: meta.len(),

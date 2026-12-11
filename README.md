@@ -34,7 +34,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
-- **`clean` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder. `--no-leftovers` turns this off.
+- **`clean --leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
 - **Supported systems:** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64.
 
 ## Getting started
@@ -60,14 +60,14 @@ collection/
 ├── roms/snes/Super Metroid (Japan, USA).sfc
 ├── roms/gba/...
 ├── bios/...
-├── leftovers/        clean only: everything else, with its original folders
+├── leftovers/        clean --leftovers only: everything else, with its original folders
 ├── momrom-games.csv
 └── momrom-files.csv
 ```
 
 `roms/` and `bios/` match the folders of handhelds such as Knulli.
 
-`clean` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
+`clean --leftovers` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
 
 ## Reports
 

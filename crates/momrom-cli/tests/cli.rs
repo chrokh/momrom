@@ -247,7 +247,41 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(run.stdout.contains("momrom-games.csv"), "{}", run.stdout);
     assert!(run.stdout.contains("momrom-files.csv"), "{}", run.stdout);
     let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
+    // Leftovers are only copied when asked for.
+    assert!(
+        files.contains("broken.zip,,,skipped,damaged archive,,,\n"),
+        "{files}"
+    );
+    assert!(
+        run.stdout
+            .contains("1 other file is not in the output (use --leftovers to copy them)"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.dir.join("out").join("leftovers").exists());
+    let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
+    let lines: Vec<_> = report.lines().collect();
+    assert_eq!(lines[0], "system,game,status,variant missing,output,source");
+    assert!(
+        lines[1].starts_with("snes,Space Game (USA),copied,,"),
+        "{report}"
+    );
+    assert_eq!(lines[2], "snes,Space Game (Europe),missing,,,");
+    let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
+    assert_eq!(std::fs::read(copy).unwrap(), b"abcd");
+    // The input is untouched.
+    assert_eq!(
+        std::fs::read(run.dir.join("in/sub/Space Game (USA).sfc")).unwrap(),
+        b"abcd"
+    );
+}
+
+#[test]
+fn leftovers_copies_everything_else() {
+    let run = clean_run("leftovers", &matching_dat(), &["--leftovers"]);
+    assert!(run.success, "{}{}", run.stdout, run.stderr);
     // The damaged zip is copied whole to leftovers/, so nothing is left behind.
+    let files = std::fs::read_to_string(run.dir.join("out").join("momrom-files.csv")).unwrap();
     assert!(
         files.contains(&format!(
             "broken.zip,,,skipped,damaged archive,,,{}",
@@ -272,35 +306,6 @@ fn clean_copies_verified_files_with_dat_names() {
         std::fs::read(run.dir.join("out").join("leftovers").join("broken.zip")).unwrap(),
         b"not a zip"
     );
-    let report = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
-    let lines: Vec<_> = report.lines().collect();
-    assert_eq!(lines[0], "system,game,status,variant missing,output,source");
-    assert!(
-        lines[1].starts_with("snes,Space Game (USA),copied,,"),
-        "{report}"
-    );
-    assert_eq!(lines[2], "snes,Space Game (Europe),missing,,,");
-    let copy = run.dir.join("out").join(SNES).join("Space Game (USA).sfc");
-    assert_eq!(std::fs::read(copy).unwrap(), b"abcd");
-    // The input is untouched.
-    assert_eq!(
-        std::fs::read(run.dir.join("in/sub/Space Game (USA).sfc")).unwrap(),
-        b"abcd"
-    );
-}
-
-#[test]
-fn no_leftovers_leaves_other_files_behind() {
-    let run = clean_run("no-leftovers", &matching_dat(), &["--no-leftovers"]);
-    assert!(run.success, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout
-            .contains("1 other file not copied, because of --no-leftovers"),
-        "{}",
-        run.stdout
-    );
-    assert!(!run.stdout.contains("Every input file"), "{}", run.stdout);
-    assert!(!run.dir.join("out").join("leftovers").exists());
 }
 
 #[test]
