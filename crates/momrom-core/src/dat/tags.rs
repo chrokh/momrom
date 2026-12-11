@@ -26,11 +26,15 @@ pub enum ExcludableType {
     EnhancementChip,
     /// Unofficial releases: pirate copies (`(Pirate)` in No-Intro names).
     Unofficial,
+    /// A game on a disc-based system with a part missing (a track, a cue
+    /// sheet or a disc), so it cannot be played. Not a tag in the name:
+    /// it depends on the files found.
+    Incomplete,
 }
 
 impl ExcludableType {
     /// Every excludable type. All of them are excluded by default.
-    pub const ALL: [ExcludableType; 10] = [
+    pub const ALL: [ExcludableType; 11] = [
         ExcludableType::Demo,
         ExcludableType::Sample,
         ExcludableType::Kiosk,
@@ -41,6 +45,7 @@ impl ExcludableType {
         ExcludableType::Test,
         ExcludableType::EnhancementChip,
         ExcludableType::Unofficial,
+        ExcludableType::Incomplete,
     ];
 
     /// The name used on the command line, e.g. `enhancement-chip`.
@@ -56,6 +61,7 @@ impl ExcludableType {
             ExcludableType::Test => "test",
             ExcludableType::EnhancementChip => "enhancement-chip",
             ExcludableType::Unofficial => "unofficial",
+            ExcludableType::Incomplete => "incomplete",
         }
     }
 }
@@ -69,7 +75,7 @@ impl fmt::Display for ExcludableType {
 /// Error for an unknown `--include` value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "unknown type `{0}` (expected one of: demo, sample, kiosk, promo, beta, proto, program, test, enhancement-chip, unofficial)"
+    "unknown type `{0}` (expected one of: demo, sample, kiosk, promo, beta, proto, program, test, enhancement-chip, unofficial, incomplete)"
 )]
 pub struct UnknownType(pub String);
 
@@ -151,6 +157,9 @@ pub struct NameTags {
     pub bad_dump: bool,
     /// The name starts with `[BIOS]`.
     pub bios_prefix: bool,
+    /// One disc of a game on several discs: `(Disc 1)`, `(Disc 2)`, ...
+    /// Holds what follows `Disc `, e.g. `1` or `A`.
+    pub disc: Option<String>,
     /// Known tags that do not affect selection: features such as
     /// `SGB Enhanced` and build dates such as `1993-04-11`.
     pub features: Vec<String>,
@@ -209,6 +218,9 @@ impl NameTags {
                                 tags.languages.push(code.to_string());
                             }
                         }
+                    } else if let Some(disc) = s.strip_prefix("Disc ").filter(|d| is_disc_label(d))
+                    {
+                        tags.disc = Some(disc.to_string());
                     } else if let Some(rev) = parse_revision(s) {
                         tags.revision = Some(rev);
                     } else if is_alt(s) {
@@ -380,6 +392,8 @@ const FEATURES: &[&str] = &[
     "60 Hz",
     "Simplified",
     "Traditional",
+    // Redump: the disc has error detection codes in its data sectors.
+    "EDC",
 ];
 
 fn is_feature(s: &str) -> bool {
@@ -468,6 +482,15 @@ const RERELEASES: &[&str] = &[
     "City Connection",
     "Incube8 Games",
     "Hot Mario Campaign",
+    // Budget re-releases of disc games (Redump).
+    "Greatest Hits",
+    "Platinum",
+    "The Best",
+    "PlayStation the Best",
+    "PlayStation the Best for Family",
+    "PSone Books",
+    "Long Seller",
+    "Best Price",
 ];
 
 /// `Virtual Console`, `Switch Online, Classic Mini`, `3DS Virtual Console`,
@@ -485,6 +508,13 @@ fn is_rerelease(s: &str) -> bool {
             || part.starts_with("Namco Museum")
             || part.ends_with(" Collector's Series")
     })
+}
+
+/// `1`, `12`, `A`: what follows `Disc ` in `(Disc 1)`.
+fn is_disc_label(s: &str) -> bool {
+    !s.is_empty()
+        && (s.bytes().all(|b| b.is_ascii_digit())
+            || (s.len() == 1 && s.as_bytes()[0].is_ascii_uppercase()))
 }
 
 /// `Alt`, `Alt 2`.
@@ -556,6 +586,18 @@ fn parse_types(s: &str) -> Vec<ExcludableType> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discs_and_redump_tags_are_recognized() {
+        let t = NameTags::parse("Quest (Europe) (En,Fr) (Disc 2) (EDC)");
+        assert_eq!(t.disc.as_deref(), Some("2"));
+        assert!(t.other.is_empty());
+        let t = NameTags::parse("Quest (USA) (Greatest Hits)");
+        assert!(t.rerelease);
+        // Not a disc label.
+        let t = NameTags::parse("Quest (USA) (Disc Two Edition)");
+        assert_eq!(t.disc, None);
+    }
 
     #[test]
     fn plain_game() {

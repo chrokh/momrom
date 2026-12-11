@@ -40,6 +40,10 @@ mod leftovers;
 mod report;
 
 pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_leftovers};
+
+/// The extension of the files that follow a disc: LibCrypt subchannel
+/// data, which emulators need next to the disc, under the disc's name.
+pub const FOLLOWER_EXTENSION: &str = "sbi";
 pub use report::{
     FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
 };
@@ -251,11 +255,38 @@ pub struct NotChosen {
     pub chosen: GameId,
 }
 
+/// A file momrom writes itself rather than copies: a cue sheet checked
+/// against the DAT, or a playlist (`.m3u`) for a game on several discs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedFile {
+    /// Where it goes, relative to the output folder.
+    pub dest: PathBuf,
+    pub content: Vec<u8>,
+    /// Index into the DATs the plan was made from.
+    pub dat: usize,
+    pub game: GameId,
+    /// The ROM it stands for (a cue sheet), or `None` for a playlist.
+    pub rom: Option<usize>,
+}
+
+/// A file momrom could not write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedFailure {
+    pub file: GeneratedFile,
+    pub error: CopyError,
+}
+
 /// What [`write`] would do. Made by [`plan_clean`] or [`plan_1g1r`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Plan {
     /// Files to copy, in DAT order, games before BIOS.
     pub copies: Vec<PlannedCopy>,
+    /// Files momrom writes itself: cue sheets and playlists, in DAT order.
+    pub generated: Vec<GeneratedFile>,
+    /// Input files that are not in the DATs but go with a disc that is
+    /// copied: a `.sbi` file with the same name as a file of the disc. They
+    /// are copied as they are, under the disc's name.
+    pub followers: Vec<LeftoverCopy>,
     /// Found versions that were filtered out, in DAT order.
     pub excluded: Vec<ExcludedGame>,
     /// Found versions that lost to a better one (`1g1r` only).
@@ -291,9 +322,13 @@ impl Plan {
 pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter: &Filter) -> Plan {
     let mut plan = Plan::default();
     let mut taken = HashSet::new();
+    let followers = Followers::new(matched);
+    let mut add_game = |plan: &mut Plan, found: &FoundGame, one_variant: bool| {
+        add_game(plan, &mut taken, dats, scan, &followers, found, one_variant);
+    };
     for found in &matched.games {
         let game = dats[found.dat].game(found.game);
-        if let Some(reason) = filter.check(game) {
+        if let Some(reason) = filter.check_found(game, found) {
             plan.excluded.push(ExcludedGame {
                 dat: found.dat,
                 game: found.game,
@@ -301,10 +336,10 @@ pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter
             });
             continue;
         }
-        add_game(&mut plan, &mut taken, dats, scan, found, false);
+        add_game(&mut plan, found, false);
     }
     for found in &matched.bios {
-        add_game(&mut plan, &mut taken, dats, scan, found, false);
+        add_game(&mut plan, found, false);
     }
     plan
 }
@@ -325,13 +360,17 @@ pub fn plan_1g1r(
         matched.games.iter().map(|g| ((g.dat, g.game), g)).collect();
     let mut plan = Plan::default();
     let mut taken = HashSet::new();
+    let followers = Followers::new(matched);
+    let mut add_game = |plan: &mut Plan, found: &FoundGame, one_variant: bool| {
+        add_game(plan, &mut taken, dats, scan, &followers, found, one_variant);
+    };
     let mut excluded = Vec::new();
     let mut not_chosen = Vec::new();
     for c in choices {
         if let Some(chosen) = c.chosen
             && let Some(f) = found.get(&(c.dat, chosen))
         {
-            add_game(&mut plan, &mut taken, dats, scan, f, true);
+            add_game(&mut plan, f, true);
         }
         excluded.extend(c.left_out.iter().map(|(game, reason)| ExcludedGame {
             dat: c.dat,
@@ -347,7 +386,7 @@ pub fn plan_1g1r(
         }
     }
     for found in &matched.bios {
-        add_game(&mut plan, &mut taken, dats, scan, found, false);
+        add_game(&mut plan, found, false);
     }
     excluded.sort_by_key(|e| (e.dat, e.game));
     not_chosen.sort_by_key(|n| (n.dat, n.game));
@@ -356,19 +395,85 @@ pub fn plan_1g1r(
     plan
 }
 
+/// Input files that may follow a disc (see [`Plan::followers`]): every
+/// unrecognized `.sbi` file, by its name without the extension.
+struct Followers {
+    by_stem: BTreeMap<String, (Kept, u64)>,
+}
+
+impl Followers {
+    fn new(matched: &MatchReport) -> Followers {
+        let mut by_stem = BTreeMap::new();
+        for u in &matched.unknown {
+            let (stem, ext) = stem_key(&u.source);
+            if ext.eq_ignore_ascii_case(FOLLOWER_EXTENSION) {
+                let kept = match &u.source {
+                    Source::Loose { path } => Kept::File(path.clone()),
+                    Source::Archived {
+                        archive,
+                        format,
+                        entry,
+                    } => Kept::Entry {
+                        archive: archive.clone(),
+                        format: *format,
+                        entry: entry.clone(),
+                    },
+                };
+                by_stem.entry(stem).or_insert((kept, u.size));
+            }
+        }
+        Followers { by_stem }
+    }
+
+    /// The follower next to `source` with the same name, if there is one.
+    fn of(&self, source: &Source) -> Option<&(Kept, u64)> {
+        self.by_stem.get(&stem_key(source).0)
+    }
+}
+
+/// Where a file is, without its extension and in lower case, and the
+/// extension: `dir/Game.bin` -> (`dir/game`, `bin`). For an archive entry,
+/// the archive and the entry name.
+fn stem_key(source: &Source) -> (String, String) {
+    let split = |name: &str| match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.contains(['/', '\\']) => {
+            (stem.to_string(), ext.to_string())
+        }
+        _ => (name.to_string(), String::new()),
+    };
+    match source {
+        Source::Loose { path } => {
+            let (stem, ext) = split(&path.to_string_lossy());
+            (stem.to_lowercase(), ext)
+        }
+        Source::Archived { archive, entry, .. } => {
+            let (stem, ext) = split(entry);
+            (
+                format!("{}\0{}", archive.to_string_lossy(), stem).to_lowercase(),
+                ext,
+            )
+        }
+    }
+}
+
 fn add_game(
     plan: &mut Plan,
     taken: &mut HashSet<String>,
     dats: &[Dat],
     scan: &ScanReport,
+    followers: &Followers,
     found: &FoundGame,
     one_variant: bool,
 ) {
     let dat = &dats[found.dat];
     let game = dat.game(found.game);
-    // The ROMs of a game are variants, and any one is the whole game. 1g1r
-    // keeps one: the first in the DAT.
+    // The ROMs of a cartridge game are variants, and any one is the whole
+    // game. 1g1r keeps one: the first in the DAT. The files of a disc game
+    // are parts, and all of them are copied.
+    let one_variant = one_variant && !dat.system.is_disc();
     let first = found.roms.iter().map(|m| m.rom).min();
+    // Where each ROM of the game went, for the playlist.
+    let mut placed: BTreeMap<usize, PathBuf> = BTreeMap::new();
     for m in &found.roms {
         if one_variant && Some(m.rom) != first {
             continue;
@@ -388,6 +493,7 @@ fn add_game(
             continue;
         }
         let file = &scan.files[m.chosen.file.0];
+        placed.insert(m.rom, dest.clone());
         plan.copies.push(PlannedCopy {
             file: m.chosen.file,
             source: file.source.clone(),
@@ -400,11 +506,120 @@ fn add_game(
             rom: m.rom,
         });
     }
+    if !dat.system.is_disc() {
+        return;
+    }
+
+    // Cue sheets momrom writes itself, because the user has none that
+    // matches the DAT.
+    for &r in &found.generated {
+        let rom = &game.roms[r];
+        let Some(content) = &rom.generated else {
+            continue;
+        };
+        let skip = |reason| SkippedRom {
+            dat: found.dat,
+            game: found.game,
+            rom: r,
+            reason,
+        };
+        let Some(dest) = rom_path(dat, game, rom, None) else {
+            plan.skipped.push(skip(SkipReason::UnsafeName));
+            continue;
+        };
+        if !taken.insert(dest.to_string_lossy().to_lowercase()) {
+            plan.skipped.push(skip(SkipReason::NameTaken(dest)));
+            continue;
+        }
+        placed.insert(r, dest.clone());
+        plan.generated.push(GeneratedFile {
+            dest,
+            content: content.clone(),
+            dat: found.dat,
+            game: found.game,
+            rom: Some(r),
+        });
+    }
+
+    // A `.sbi` file next to a file of a disc goes with it, under the
+    // disc's name, since emulators look for it there.
+    for disc in &game.discs {
+        let follower = found
+            .roms
+            .iter()
+            .filter(|m| disc.roms.contains(&m.rom) && placed.contains_key(&m.rom))
+            .find_map(|m| followers.of(&scan.files[m.chosen.file.0].source));
+        let (Some((from, size)), Some(dest)) = (follower, game_folder(dat, game)) else {
+            continue;
+        };
+        let Some(name) = safe_name(&disc.name) else {
+            continue;
+        };
+        let dest = dest.join(format!("{name}.{FOLLOWER_EXTENSION}"));
+        if taken.insert(dest.to_string_lossy().to_lowercase()) {
+            plan.followers.push(LeftoverCopy {
+                from: from.clone(),
+                dest,
+                size: *size,
+            });
+        }
+    }
+
+    // A game on several discs gets a playlist next to its folder, listing
+    // the discs in order: the cue sheet of each, or its only file.
+    if game.discs.len() < 2 || found.incomplete {
+        return;
+    }
+    let mut lines = String::new();
+    for disc in &game.discs {
+        let main = disc
+            .roms
+            .clone()
+            .find(|&r| game.roms[r].name.to_ascii_lowercase().ends_with(".cue"))
+            .or_else(|| (disc.roms.len() == 1).then_some(disc.roms.start));
+        let Some(file) = main.and_then(|r| placed.get(&r)) else {
+            return;
+        };
+        let (Some(folder), Some(name)) =
+            (file.parent().and_then(Path::file_name), file.file_name())
+        else {
+            return;
+        };
+        lines.push_str(&format!(
+            "{}/{}\n",
+            folder.to_string_lossy(),
+            name.to_string_lossy()
+        ));
+    }
+    let Some(folder) = game_folder(dat, game) else {
+        return;
+    };
+    let mut dest = folder.into_os_string();
+    dest.push(".m3u");
+    let dest = PathBuf::from(dest);
+    if taken.insert(dest.to_string_lossy().to_lowercase()) {
+        plan.generated.push(GeneratedFile {
+            dest,
+            content: lines.into_bytes(),
+            dat: found.dat,
+            game: found.game,
+            rom: None,
+        });
+    }
+}
+
+/// The folder of a game on a disc-based system:
+/// `roms/<system>/<game name>`. `None` if the name is not a safe file name.
+fn game_folder(dat: &Dat, game: &Game) -> Option<PathBuf> {
+    let name = safe_name(&game.name)?;
+    Some(Path::new(ROMS_FOLDER).join(system_folder(dat)).join(name))
 }
 
 /// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`,
-/// or `bios/<system>/<ROM name>` for BIOS entries. The ROMs of a game are
-/// alternatives, so they go side by side without a game folder.
+/// or `bios/<system>/<ROM name>` for BIOS entries. The ROMs of a cartridge
+/// game are alternatives, so they go side by side without a game folder.
+/// The files of a disc game are parts, so they go in a folder named after
+/// the game: `roms/<system>/<game name>/<ROM name>`.
 ///
 /// `header` is the copier header of the file being copied, if it has one.
 /// The content is never changed, so the extension follows the file's real
@@ -420,6 +635,9 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
         ROMS_FOLDER
     };
     let mut path = Path::new(root).join(system_folder(dat));
+    if dat.system.is_disc() && !game.is_bios {
+        path = game_folder(dat, game)?;
+    }
     let name = safe_name(&rom.name)?;
     let name = match header {
         Some(HeaderKind::Ines) => with_extension(name, "nes"),
@@ -456,6 +674,7 @@ pub fn system_folder(dat: &Dat) -> &'static str {
         System::GameBoyColor => "gbc",
         System::GameBoyAdvance => "gba",
         System::Nintendo64 => "n64",
+        System::PlayStation => "psx",
     }
 }
 
@@ -557,6 +776,14 @@ pub struct WriteReport {
     pub leftovers_bytes: u64,
     /// Copies to [`LEFTOVERS_FOLDER`] that failed.
     pub leftovers_failed: Vec<LeftoverFailure>,
+    /// Number of files momrom wrote itself (cue sheets and playlists).
+    pub generated: usize,
+    /// Files momrom could not write.
+    pub generated_failed: Vec<GeneratedFailure>,
+    /// Number of files copied because they follow a disc (`.sbi`).
+    pub followers_copied: usize,
+    /// Followers that could not be copied.
+    pub followers_failed: Vec<LeftoverFailure>,
 }
 
 /// Copy the files in `plan` into `output`, which is created if needed.
@@ -619,9 +846,22 @@ pub fn write(
         }
     }
 
+    for file in &plan.generated {
+        match write_new(&output.join(&file.dest), &file.content) {
+            Ok(()) => report.generated += 1,
+            Err(error) => report.generated_failed.push(GeneratedFailure {
+                file: file.clone(),
+                error,
+            }),
+        }
+    }
+    let (copied, _, failed) = leftovers::write_leftovers(&plan.followers, output, |_| {});
+    report.followers_copied = copied;
+    report.followers_failed = failed;
+
     let total = plan.leftovers.len();
     let mut done = 0;
-    let (copied, bytes, failed) = leftovers::write_leftovers(plan, output, |copy| {
+    let (copied, bytes, failed) = leftovers::write_leftovers(&plan.leftovers, output, |copy| {
         done += 1;
         on_event(WriteEvent::Leftover { copy, done, total });
     });
@@ -663,11 +903,16 @@ fn write_one(copy: &PlannedCopy, data: &[u8], output: &Path) -> Result<(), CopyE
     if data.len() as u64 != copy.size || crc32fast::hash(data) != copy.crc32 || sha1 != copy.sha1 {
         return Err(CopyError::Changed);
     }
-    let dest = output.join(&copy.dest);
+    write_new(&output.join(&copy.dest), data)
+}
+
+/// Write `data` as a new file at `dest`. An existing file is never replaced,
+/// and a file that fails part-way is removed again.
+fn write_new(dest: &Path, data: &[u8]) -> Result<(), CopyError> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| CopyError::Write(e.to_string()))?;
     }
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&dest) {
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(dest) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(CopyError::Exists),
         Err(e) => return Err(CopyError::Write(e.to_string())),
@@ -676,7 +921,7 @@ fn write_one(copy: &PlannedCopy, data: &[u8], output: &Path) -> Result<(), CopyE
     if let Err(e) = written {
         drop(file);
         // Only the file just created here is removed, never anything else.
-        let _ = fs::remove_file(&dest);
+        let _ = fs::remove_file(dest);
         return Err(CopyError::Write(e.to_string()));
     }
     Ok(())
