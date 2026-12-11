@@ -22,11 +22,11 @@ Games you would never want (only in regions you didn't pick, or only as betas an
 ## How it works
 
 ```sh
-# One copy per game, picked from what you have:
-momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
-
-# Or keep every verified file, just cleaned up and properly named:
+# Keep every verified file, just cleaned up and properly named:
 momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
+
+# Or one copy per game, picked from what you have:
+momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 ```
 
 - **Identifies files by checksum**, not by filename, inside zip and 7z archives too.
