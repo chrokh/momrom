@@ -4,7 +4,7 @@
 
 ## The problem
 
-You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years, with names like `mario3 (fixed).nes` and `SMW_final.zip`. momrom helps with two things.
+You have a messy folder of ROMs: loose files, zips, 7z archives and duplicates collected over the years, with names like `plumber3 (fixed).nes` and `space_game_final.zip`. momrom helps with two things.
 
 ### Clean up everything you have
 
@@ -65,7 +65,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 ```
 collection/
-├── roms/snes/Super Metroid (Japan, USA).sfc
+├── roms/snes/Space Station (Japan, USA).sfc
 ├── roms/gba/...
 ├── roms/psx/Quest (Europe).m3u
 ├── roms/psx/Quest (Europe)/Quest (Europe) (Disc 1).cue, .bin, ...

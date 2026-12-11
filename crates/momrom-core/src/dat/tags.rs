@@ -2,7 +2,7 @@
 //!
 //! No-Intro names follow a fixed convention:
 //! `Title (Regions) (Languages) (Revision) (Status/Type...) [b]`, e.g.
-//! `Super Metroid (Japan, USA) (En,Ja)` or `Star Fox 2 (USA) (Proto 2)`.
+//! `Space Station (Japan, USA) (En,Ja)` or `Star Pilot 2 (USA) (Proto 2)`.
 //!
 //! The first parenthesized group is always the region list. Other groups are
 //! recognized by their shape. Unrecognized groups are kept in
@@ -130,7 +130,7 @@ impl Revision {
 /// Everything momrom reads from a No-Intro game name.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NameTags {
-    /// The title without any tags, e.g. `Super Metroid`.
+    /// The title without any tags, e.g. `Space Station`.
     pub title: String,
     /// Regions in the order No-Intro lists them, e.g. `["Japan", "USA"]`.
     pub regions: Vec<String>,
@@ -182,7 +182,7 @@ impl NameTags {
 
         // The region group is the first `(...)` made only of known region
         // names. Parentheses before it belong to the title, e.g.
-        // `Disney Sports - Football (Soccer) (Europe)`. If no group matches,
+        // `Sports Day - Football (Soccer) (Europe)`. If no group matches,
         // fall back to the first `(...)`.
         let is_paren = |g: &(usize, Group<'_>)| matches!(g.1, Group::Paren(_));
         let region_index = groups
@@ -601,8 +601,8 @@ mod tests {
 
     #[test]
     fn plain_game() {
-        let t = NameTags::parse("Super Metroid (Japan, USA) (En,Ja)");
-        assert_eq!(t.title, "Super Metroid");
+        let t = NameTags::parse("Space Station (Japan, USA) (En,Ja)");
+        assert_eq!(t.title, "Space Station");
         assert_eq!(t.regions, ["Japan", "USA"]);
         assert_eq!(t.languages, ["En", "Ja"]);
         assert_eq!(t.revision, None);
@@ -612,8 +612,8 @@ mod tests {
 
     #[test]
     fn game_without_language_tag() {
-        let t = NameTags::parse("EarthBound (USA)");
-        assert_eq!(t.title, "EarthBound");
+        let t = NameTags::parse("Earth Quest (USA)");
+        assert_eq!(t.title, "Earth Quest");
         assert_eq!(t.regions, ["USA"]);
         assert!(t.languages.is_empty());
     }
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn types_are_recognized() {
-        let t = NameTags::parse("Star Fox 2 (USA) (Proto 2)");
+        let t = NameTags::parse("Star Pilot 2 (USA) (Proto 2)");
         assert_eq!(t.types, [ExcludableType::Proto]);
         let t = NameTags::parse("Some Game (Japan) (Beta) (Demo)");
         assert_eq!(t.types, [ExcludableType::Beta, ExcludableType::Demo]);
@@ -674,7 +674,7 @@ mod tests {
         for name in [
             "Game (USA) (Virtual Console)",
             "Game (USA) (Virtual Console, Classic Mini, Switch Online)",
-            "Game (USA) (Mega Man X Legacy Collection)",
+            "Game (USA) (Hero X Legacy Collection)",
             "Game (Japan) (Collection of Mana)",
             "Game (USA) (Cowabunga Collection, The)",
             "Game (USA) (Evercade)",
@@ -689,18 +689,18 @@ mod tests {
 
     #[test]
     fn titles_with_parentheses_keep_the_right_region() {
-        let t = NameTags::parse("Disney Sports - Football (Soccer) (Europe) (En,Fr,De,Es,It)");
-        assert_eq!(t.title, "Disney Sports - Football (Soccer)");
+        let t = NameTags::parse("Sports Day - Football (Soccer) (Europe) (En,Fr,De,Es,It)");
+        assert_eq!(t.title, "Sports Day - Football (Soccer)");
         assert_eq!(t.regions, ["Europe"]);
         assert_eq!(t.languages, ["En", "Fr", "De", "Es", "It"]);
         assert!(t.other.is_empty());
 
-        let t = NameTags::parse("Diguo Wangchao (Ya Se Chuanshuo) (Taiwan) (Unl)");
-        assert_eq!(t.title, "Diguo Wangchao (Ya Se Chuanshuo)");
+        let t = NameTags::parse("Wangchao (Ya Se) (Taiwan) (Unl)");
+        assert_eq!(t.title, "Wangchao (Ya Se)");
         assert_eq!(t.regions, ["Taiwan"]);
         assert!(t.unlicensed);
 
-        let t = NameTags::parse("4 Games on One Game Pak (Nickelodeon Movies) (USA)");
+        let t = NameTags::parse("4 Games on One Pak (Cartoon Movies) (USA)");
         assert_eq!(t.regions, ["USA"]);
         assert!(t.other.is_empty());
     }
@@ -714,11 +714,11 @@ mod tests {
 
     #[test]
     fn capital_v_version_and_debug_version() {
-        let t = NameTags::parse("GBA Movie Player - 2nd Version (World) (V2.00) (Unl)");
+        let t = NameTags::parse("Movie Player - 2nd Version (World) (V2.00) (Unl)");
         assert_eq!(t.revision, Some(Revision(vec![2, 0])));
-        let t = NameTags::parse("Pokemon - Rubin-Edition (Germany) (Debug Version)");
+        let t = NameTags::parse("Monster Trainer - Rubin-Edition (Germany) (Debug Version)");
         assert_eq!(t.types, [ExcludableType::Proto]);
-        let t = NameTags::parse("Turok Advance (Unknown) (Proto) (Dark Version)");
+        let t = NameTags::parse("Hunter Advance (Unknown) (Proto) (Dark Version)");
         assert_eq!(t.types, [ExcludableType::Proto]);
         assert_eq!(t.other, ["Dark Version"]);
     }
@@ -726,22 +726,23 @@ mod tests {
     #[test]
     fn features_and_build_dates_are_not_unrecognized() {
         let t = NameTags::parse(
-            "Link's Awakening DX (USA, Europe) (Rev 2) (Beta) (1999-09-04) (SGB Enhanced) (GB Compatible)",
+            "Island Dream DX (USA, Europe) (Rev 2) (Beta) (1999-09-04) (SGB Enhanced) (GB Compatible)",
         );
         assert!(t.other.is_empty(), "{:?}", t.other);
         assert_eq!(t.features, ["1999-09-04", "SGB Enhanced", "GB Compatible"]);
-        let t = NameTags::parse("Zelda DX (Japan) (Beta) (1998-07-05T180056) (GB Compatible)");
+        let t =
+            NameTags::parse("Island Dream DX (Japan) (Beta) (1998-07-05T180056) (GB Compatible)");
         assert!(t.other.is_empty(), "{:?}", t.other);
-        let t = NameTags::parse("Balloon Fight GB (Japan) (SGB Enhanced, GB Compatible) (NP)");
+        let t = NameTags::parse("Balloon Ride GB (Japan) (SGB Enhanced, GB Compatible) (NP)");
         assert!(t.other.is_empty(), "{:?}", t.other);
         assert!(t.rerelease);
     }
 
     #[test]
     fn versions_with_letters() {
-        let t = NameTags::parse("Mysterium (USA) (v1.00AI) (Beta)");
+        let t = NameTags::parse("Puzzle Tower (USA) (v1.00AI) (Beta)");
         assert_eq!(t.revision, Some(Revision(vec![1, 0, 1, 9])));
-        let t = NameTags::parse("Xploder GB (Germany) (v1.2.2G) (Unl)");
+        let t = NameTags::parse("Cheat Cart GB (Germany) (v1.2.2G) (Unl)");
         assert_eq!(t.revision, Some(Revision(vec![1, 2, 2, 7])));
         let t = NameTags::parse("[BIOS] Mega-CD (Japan) (v1.11B)");
         assert_eq!(t.revision, Some(Revision(vec![1, 11, 2])));
@@ -752,7 +753,7 @@ mod tests {
 
     #[test]
     fn aftermarket_is_recognized() {
-        let t = NameTags::parse("0-to-X (World) (Demo) (Aftermarket) (Unl)");
+        let t = NameTags::parse("Zero to X (World) (Demo) (Aftermarket) (Unl)");
         assert!(t.aftermarket);
         assert!(t.unlicensed);
         assert!(t.other.is_empty());
@@ -761,19 +762,19 @@ mod tests {
     #[test]
     fn more_rereleases() {
         for name in [
-            "Mario Kart Advance (Japan) (3DS Virtual Console)",
-            "Kirby Super Star (USA) (Kirby's Dream Collection - Special Edition)",
-            "Golden Axe (USA) (Rev B) (Sega Smash Pack)",
-            "Comix Zone (USA) (Sega Smash Pack 2)",
-            "Hyper Marbles (Japan) (Game no Kanzume Vol. 1) [b]",
-            "Soccer Kid (World) (En,Fr,De,Es,It) (GOG)",
-            "Super Punch-Out!! (World) (GameCube)",
-            "Balloon Fight (Japan) (En) (Animal Crossing)",
-            "Balloon Fight (USA) (e-Reader)",
-            "8 Eyes (World) (Digital)",
-            "Castlevania (World) (Konami Collector's Series)",
-            "Dig Dug II (USA, Europe) (Namco Museum Archives Vol 2)",
-            "Sonic The Hedgehog 2 (World) (Rev B) (Sonic Compilation ~ Sonic Classics)",
+            "Kart Game (Japan) (3DS Virtual Console)",
+            "Star Game (USA) (Dream Collection - Special Edition)",
+            "Axe Game (USA) (Rev B) (Sega Smash Pack)",
+            "Comic Game (USA) (Sega Smash Pack 2)",
+            "Marble Game (Japan) (Game no Kanzume Vol. 1) [b]",
+            "Soccer Game (World) (En,Fr,De,Es,It) (GOG)",
+            "Boxing Game (World) (GameCube)",
+            "Balloon Ride (Japan) (En) (Animal Crossing)",
+            "Balloon Ride (USA) (e-Reader)",
+            "Eight Eyes (World) (Digital)",
+            "Vampire Castle (World) (Konami Collector's Series)",
+            "Digger II (USA, Europe) (Namco Museum Archives Vol 2)",
+            "Hedgehog Game 2 (World) (Rev B) (Sonic Compilation ~ Sonic Classics)",
         ] {
             let t = NameTags::parse(name);
             assert!(t.rerelease, "{name}");

@@ -188,7 +188,7 @@ impl Filter {
 }
 
 /// The language No-Intro implies for a region when a name has no language
-/// tags, e.g. `Super Metroid (USA)` is English. Regions with more than one
+/// tags, e.g. `Space Station (USA)` is English. Regions with more than one
 /// main language (Canada, Belgium, Switzerland, Scandinavia, Asia, ...) are
 /// not listed.
 const IMPLIED_LANGUAGES: &[(&str, &str)] = &[

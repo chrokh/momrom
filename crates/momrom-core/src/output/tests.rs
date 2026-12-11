@@ -692,7 +692,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let mut headered = b"NES\x1a".to_vec();
     headered.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     headered.extend_from_slice(&plain);
-    fs::write(input.join("Bases Loaded (USA).nes"), &headered).unwrap();
+    fs::write(input.join("Ball Game (USA).nes"), &headered).unwrap();
     let other = rom(8192, 41);
     let loose = rom(4096, 42);
     fs::write(input.join("Other.unh"), &loose).unwrap();
@@ -710,11 +710,11 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
         game(
             "1",
             None,
-            "Bases Loaded (USA)",
+            "Ball Game (USA)",
             "",
             &[
-                rom_xml("Bases Loaded (USA).unh", &plain),
-                rom_xml("Bases Loaded (USA) (No EXP chip).unh", &other),
+                rom_xml("Ball Game (USA).unh", &plain),
+                rom_xml("Ball Game (USA) (No EXP chip).unh", &other),
             ],
         ),
         game(
@@ -741,7 +741,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
         dests,
         [
             // No game folder, and `.nes` because the copy has a header.
-            sys.join("Bases Loaded (USA).nes"),
+            sys.join("Ball Game (USA).nes"),
             // No header: the DAT's name is kept.
             sys.join("Other (USA).unh"),
         ]
@@ -758,7 +758,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let out = dir.join("out");
     write(&p, &input, &out, |_| {}).unwrap();
     assert_eq!(
-        fs::read(out.join("roms/nes").join("Bases Loaded (USA).nes")).unwrap(),
+        fs::read(out.join("roms/nes").join("Ball Game (USA).nes")).unwrap(),
         headered
     );
 }

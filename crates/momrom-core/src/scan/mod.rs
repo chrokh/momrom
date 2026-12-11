@@ -96,7 +96,7 @@ impl Source {
         matches!(self, Source::Archived { .. })
     }
 
-    /// The file name, e.g. `Super Metroid (USA).sfc`, also inside an archive.
+    /// The file name, e.g. `Space Station (USA).sfc`, also inside an archive.
     pub fn file_name(&self) -> &str {
         match self {
             Source::Loose { path } => path

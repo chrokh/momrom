@@ -9,10 +9,9 @@
 //! clones. Redump DATs have no parent/clone information, so their groups
 //! are inferred from the names (see [`group_key`]).
 //!
-//! In a Redump DAT, each disc of a game is its own `<game>`, e.g. `Final
-//! Fantasy VII (USA) (Disc 1)`. momrom joins them into one [`Game`] (`Final
-//! Fantasy VII (USA)`), with one [`Disc`] each, since a version of a game is
-//! all its discs.
+//! In a Redump DAT, each disc of a game is its own `<game>`, e.g. `Quest
+//! (USA) (Disc 1)`. momrom joins them into one [`Game`] (`Quest (USA)`),
+//! with one [`Disc`] each, since a version of a game is all its discs.
 
 pub(crate) mod cue;
 mod parse;
@@ -77,7 +76,7 @@ pub struct Game {
 /// One disc of a game on a disc-based system.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Disc {
-    /// The disc's own name in the DAT, e.g. `Final Fantasy VII (USA) (Disc
+    /// The disc's own name in the DAT, e.g. `Quest (USA) (Disc
     /// 1)`, or the game's name for a game on one disc.
     pub name: String,
     /// Its files: indexes into [`Game::roms`], in DAT order.

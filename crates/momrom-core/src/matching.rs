@@ -145,7 +145,7 @@ pub struct FoundGame {
     /// [`crate::dat::Game::roms`]). `nodump` ROMs are never missing.
     ///
     /// In the cartridge DATs momrom supports, the ROMs of one game are
-    /// alternatives, not parts: e.g. No-Intro lists `Bases Loaded (USA)`
+    /// alternatives, not parts: e.g. No-Intro lists `Ball Game (USA)`
     /// with and without its EXP chip. Any one of them is the whole game, so
     /// a found game is complete even if some of these are missing.
     ///
