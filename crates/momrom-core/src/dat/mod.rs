@@ -13,6 +13,7 @@
 //! (USA) (Disc 1)`. momrom joins them into one [`Game`] (`Quest (USA)`),
 //! with one [`Disc`] each, since a version of a game is all its discs.
 
+mod cmp;
 pub(crate) mod cue;
 mod parse;
 mod system;
@@ -232,7 +233,11 @@ impl Dat {
 
     /// Parse and validate a DAT from XML text.
     pub fn parse_str(xml: &str) -> Result<Dat, DatError> {
-        let raw = parse::parse_xml(xml)?;
+        let raw = if cmp::is_cmp(xml) {
+            cmp::parse_cmp(xml)?
+        } else {
+            parse::parse_xml(xml)?
+        };
         build(raw)
     }
 
@@ -426,7 +431,7 @@ fn is_not_for_momrom(e: &DatError) -> bool {
 /// Validate a raw parsed DAT and resolve parent/clone groups.
 fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
     let from = |site: &str| {
-        [&raw.homepage, &raw.url]
+        [&raw.homepage, &raw.url, &raw.author]
             .into_iter()
             .flatten()
             .any(|s| s.to_ascii_lowercase().contains(site))

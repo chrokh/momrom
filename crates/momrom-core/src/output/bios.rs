@@ -44,6 +44,15 @@ const STANDARD_NAMES: &[(System, &str, &str)] = &[
         "[BIOS] Mega-CD (Japan) (Rev C)",
         "bios_CD_J.bin",
     ),
+    // Redump's BIOS DAT names its entries after the BIOS version
+    // (`ps-30a`: version 3.0, America); the standard names are those of a
+    // console model with that version.
+    (System::PlayStation, "ps-22a", "scph1001.bin"),
+    (System::PlayStation, "ps-30j", "scph5500.bin"),
+    (System::PlayStation, "ps-30a", "scph5501.bin"),
+    (System::PlayStation, "ps-30e", "scph5502.bin"),
+    (System::PlayStation, "ps-41a", "scph7001.bin"),
+    (System::PlayStation, "psone-45a", "scph101.bin"),
 ];
 
 /// The file name emulators look for the BIOS entry `game` of `system`

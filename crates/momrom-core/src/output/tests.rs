@@ -1710,14 +1710,25 @@ fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
     let input = dir.join("in");
     fs::create_dir_all(&dats).unwrap();
     fs::create_dir_all(&input).unwrap();
-    let bios = rom(4096, 80);
+    let known = rom(4096, 80);
+    let other = rom(4096, 81);
     let (game, files) = disc("Quest (Europe)", 5);
     let main_roms: Vec<String> = files.iter().map(|(n, d)| rom_xml(n, d)).collect();
+    // Redump's BIOS DATs are in ClrMamePro's text format.
+    let cmp_rom = |name: &str, data: &[u8]| {
+        format!(
+            "rom ( name {name} size {} crc {:08x} sha1 {} )",
+            data.len(),
+            crc32fast::hash(data),
+            hex(&sha1::Sha1::digest(data))
+        )
+    };
     fs::write(
         dats.join("a.dat"),
         format!(
-            r#"<?xml version="1.0"?><datafile><header><name>Sony - PlayStation - BIOS Images</name><homepage>redump.org</homepage></header><game name="PS-X BIOS (Europe) (v9.9)"><description>x</description>{}</game></datafile>"#,
-            rom_xml("PS-X BIOS (Europe) (v9.9).bin", &bios)
+            "clrmamepro (\n\tname \"Sony - PlayStation - BIOS Images\"\n\tauthor \"redump.org\"\n)\n\ngame (\n\tname \"ps-30a\"\n\t{}\n)\n\ngame (\n\tname \"ps-99x\"\n\t{}\n)\n",
+            cmp_rom("ps-30a.bin", &known),
+            cmp_rom("ps-99x.bin", &other)
         ),
     )
     .unwrap();
@@ -1734,10 +1745,11 @@ fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
     let d = loaded.dats;
     assert!(!d[0].bios_only);
     assert_eq!(d[0].header_name, "Sony - PlayStation");
-    assert_eq!(d[0].games.len(), 2);
-    assert!(d[0].games[1].is_bios && !d[0].games[0].is_bios);
+    assert_eq!(d[0].games.len(), 3);
+    assert!(d[0].games[1].is_bios && d[0].games[2].is_bios && !d[0].games[0].is_bios);
 
-    fs::write(input.join("bios.bin"), &bios).unwrap();
+    fs::write(input.join("bios.bin"), &known).unwrap();
+    fs::write(input.join("other.bin"), &other).unwrap();
     for (name, data) in &files {
         fs::write(input.join(name), data).unwrap();
     }
@@ -1748,11 +1760,12 @@ fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
         [
             Path::new("roms/psx/Quest (Europe)/Quest (Europe).cue").to_path_buf(),
             Path::new("roms/psx/Quest (Europe)/Quest (Europe).bin").to_path_buf(),
+            Path::new("bios/scph5501.bin").to_path_buf(),
         ]
     );
     // An unknown BIOS entry: found, but no emulator looks for it.
     assert_eq!(p.excluded.len(), 1);
-    assert_eq!(p.excluded[0].game, GameId(1));
+    assert_eq!(p.excluded[0].game, GameId(2));
     assert_eq!(p.excluded[0].reason, Exclusion::NoStandardName);
     assert!(p.generated.is_empty(), "{:?}", p.generated);
 }
