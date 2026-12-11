@@ -74,7 +74,7 @@ fn dat(games: &[String]) -> Dat {
     .unwrap()
 }
 
-const SNES: &str = "snes";
+const SNES: &str = "roms/snes";
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("momrom-output-{}-{name}", std::process::id()));
@@ -287,7 +287,9 @@ fn plans_every_allowed_version_with_the_dat_names() {
             sys.join("Game (USA).sfc"),
             sys.join("Game (Europe).sfc"),
             sys.join("Two Parts (USA) (Part 1).bin"),
-            sys.join(BIOS_FOLDER).join("[BIOS] Boot (Japan).bin"),
+            PathBuf::from(BIOS_FOLDER)
+                .join("snes")
+                .join("[BIOS] Boot (Japan).bin"),
         ]
     );
     assert_eq!(
@@ -422,16 +424,14 @@ fn copies_loose_zip_and_7z_files_byte_for_byte() {
 
     let out = dir.join("out");
     let mut events = 0;
-    let report = write(
-        &p,
-        &input,
-        &out,
-        |WriteEvent::Progress { done, total, .. }| {
-            events += 1;
-            assert_eq!(total, 4);
-            assert_eq!(done, events);
-        },
-    )
+    let report = write(&p, &input, &out, |event| {
+        let WriteEvent::Progress { done, total, .. } = event else {
+            panic!("nothing should go to leftovers/");
+        };
+        events += 1;
+        assert_eq!(total, 4);
+        assert_eq!(done, events);
+    })
     .unwrap();
     assert_eq!(report.copied, 4, "{:?}", report.failed);
     assert!(report.failed.is_empty());
@@ -601,7 +601,8 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         }
     );
 
-    let [games, files] = write_reports(&out, &input, &d, &scan, &matched, &all, None).unwrap();
+    let [games, files] =
+        write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     assert_eq!(games, out.join(GAMES_REPORT));
     assert_eq!(files, out.join(FILES_REPORT));
 
@@ -612,7 +613,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         lines[1],
         format!(
             r#"snes,"Game (Japan, USA)",copied,,{},usa.sfc"#,
-            csv_path(&["snes", "Game (Japan, USA).sfc"])
+            csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
         )
     );
     assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
@@ -634,33 +635,30 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         [
             "file,size,crc32,status,reason,system,game,output".to_string(),
             format!(
-                "beta.sfc,4096,{},filtered out,beta,snes,Game (USA) (Beta),",
+                "beta.sfc,4096,{},skipped,beta,snes,Game (USA) (Beta),",
                 crc(&beta)
             ),
             format!(
-                r#"copy of usa.sfc,4096,{},duplicate,other file copied,snes,"Game (Japan, USA)","#,
+                r#"copy of usa.sfc,4096,{},skipped,duplicate,snes,"Game (Japan, USA)","#,
                 crc(&usa)
             ),
             // This scan reads every file (no fast path), so it has a CRC32.
+            format!("notes.txt,5,{},skipped,not in DATs,,,", crc(b"hello")),
             format!(
-                "notes.txt,5,{},not recognized,not in DATs,,,",
-                crc(b"hello")
-            ),
-            format!(
-                "part1.bin,2048,{},copied,,snes,Two Parts (USA),{}",
+                "part1.bin,2048,{},taken,verified,snes,Two Parts (USA),{}",
                 crc(&part1),
-                csv_path(&["snes", "Two Parts (USA) (Part 1).bin"])
+                csv_path(&["roms", "snes", "Two Parts (USA) (Part 1).bin"])
             ),
             format!(
-                r#"usa.sfc,4096,{},copied,,snes,"Game (Japan, USA)",{}"#,
+                r#"usa.sfc,4096,{},taken,verified,snes,"Game (Japan, USA)",{}"#,
                 crc(&usa),
-                csv_path(&["snes", "Game (Japan, USA).sfc"])
+                csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
             ),
         ]
     );
 
     // The reports are new files too: they never replace anything.
-    assert!(write_reports(&out, &input, &d, &scan, &matched, &all, None).is_err());
+    assert!(write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).is_err());
 }
 
 /// A relative path as the report writes it, quoted if needed.
@@ -729,7 +727,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let d = [nes];
     let (scan, p) = plan(&d, &input, &Filter::default());
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    let sys = PathBuf::from("nes");
+    let sys = PathBuf::from("roms/nes");
     assert_eq!(
         dests,
         [
@@ -751,7 +749,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let out = dir.join("out");
     write(&p, &input, &out, |_| {}).unwrap();
     assert_eq!(
-        fs::read(out.join("nes").join("Bases Loaded (USA).nes")).unwrap(),
+        fs::read(out.join("roms/nes").join("Bases Loaded (USA).nes")).unwrap(),
         headered
     );
 }
@@ -806,7 +804,7 @@ fn smd_files_are_copied_unchanged_as_smd() {
     ))
     .unwrap();
     let (_, p) = plan(&[md], &input, &Filter::default());
-    let dest = PathBuf::from("megadrive").join("Space Game (USA).smd");
+    let dest = PathBuf::from("roms/megadrive").join("Space Game (USA).smd");
     assert_eq!(
         p.copies.iter().map(|c| c.dest.clone()).collect::<Vec<_>>(),
         std::slice::from_ref(&dest)
@@ -878,7 +876,7 @@ fn nintendo_64_files_in_any_byte_order_are_copied_unchanged() {
     .unwrap();
     let (_, p) = plan(&[n64], &input, &Filter::default());
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    let n = PathBuf::from("n64");
+    let n = PathBuf::from("roms/n64");
     // The extension follows each file's own byte order.
     assert_eq!(
         dests,
@@ -972,8 +970,8 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
         dests,
         [
             PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),
-            PathBuf::from(SNES)
-                .join(BIOS_FOLDER)
+            PathBuf::from(BIOS_FOLDER)
+                .join("snes")
                 .join("[BIOS] Boot (USA).bin"),
         ]
     );
@@ -998,7 +996,18 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
     assert_eq!(all[0].status, Status::NotChosen(GameId(1)));
     assert_eq!(Totals::of(&all).not_chosen, 2);
-    write_reports(&out, &input, &d, &scan, &matched, &all, Some(&choices)).unwrap();
+    write_reports(
+        &out,
+        &input,
+        &d,
+        &scan,
+        &matched,
+        &all,
+        Some(&choices),
+        &p,
+        &written,
+    )
+    .unwrap();
 
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     let lines: Vec<_> = games.lines().collect();
@@ -1006,7 +1015,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
         lines[1],
         format!(
             "snes,Game (USA) (Rev 1),best match copied,{},game rev1.sfc",
-            csv_path(&["snes", "Game (USA) (Rev 1).sfc"])
+            csv_path(&["roms", "snes", "Game (USA) (Rev 1).sfc"])
         )
     );
     assert_eq!(lines[2], "snes,Filler (USA),not found,,");
@@ -1014,11 +1023,11 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
     assert!(
         files.contains("game.sfc,4096,")
-            && files.contains(",lost to better version,older revision,snes,Game (USA),")
+            && files.contains(",skipped,older revision,snes,Game (USA),")
             && files.contains("game chip.sfc,4096,")
-            && files.contains(",other ROM copied,first ROM in DAT preferred,snes,Game (USA) (Rev 1),")
+            && files.contains(",skipped,first ROM in DAT preferred,snes,Game (USA) (Rev 1),")
             && files.contains(
-                ",lost to better version,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
+                ",skipped,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
             ),
         "{files}"
     );
@@ -1054,13 +1063,198 @@ fn a_file_used_for_several_games_gets_a_row_for_each() {
     let out = dir.join("out");
     let written = write(&p, &input, &out, |_| {}).unwrap();
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
-    write_reports(&out, &input, &d, &scan, &matched, &all, None).unwrap();
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
     let rows: Vec<_> = files
         .lines()
         .filter(|l| l.starts_with("same.sfc,"))
         .collect();
     assert_eq!(rows.len(), 2, "{files}");
-    assert!(rows[0].contains(",copied,,snes,One (USA),"), "{files}");
-    assert!(rows[1].contains(",copied,,snes,Two (USA),"), "{files}");
+    assert!(
+        rows[0].contains(",taken,verified,snes,One (USA),"),
+        "{files}"
+    );
+    assert!(
+        rows[1].contains(",taken,verified,snes,Two (USA),"),
+        "{files}"
+    );
+}
+
+// --- leftovers/ ------------------------------------------------------------------
+
+/// An input with a copied ROM, a duplicate, a beta, a loose unknown file,
+/// an archive with a ROM and an unknown file, and a damaged archive.
+fn leftovers_input(name: &str) -> (PathBuf, PathBuf, Vec<Dat>) {
+    let dir = temp_dir(name);
+    let input = dir.join("in");
+    fs::create_dir_all(input.join("sub")).unwrap();
+    let usa = rom(4096, 60);
+    let europe = rom(4096, 61);
+    let beta = rom(4096, 62);
+    fs::write(input.join("usa.sfc"), &usa).unwrap();
+    fs::write(input.join("copy of usa.sfc"), &usa).unwrap();
+    fs::write(input.join("beta.sfc"), &beta).unwrap();
+    fs::write(input.join("notes.txt"), b"hello").unwrap();
+    write_zip(
+        &input.join("sub").join("mix.zip"),
+        &[
+            ("Game (Europe).sfc", &europe),
+            ("docs/readme.txt", b"read me"),
+        ],
+    );
+    fs::write(input.join("broken.zip"), b"not a zip").unwrap();
+    let d = vec![dat(&[
+        game(
+            "1",
+            None,
+            "Game (USA)",
+            "",
+            &[rom_xml("Game (USA).sfc", &usa)],
+        ),
+        game(
+            "2",
+            Some("1"),
+            "Game (Europe)",
+            "",
+            &[rom_xml("Game (Europe).sfc", &europe)],
+        ),
+        game(
+            "3",
+            Some("1"),
+            "Game (USA) (Beta)",
+            "",
+            &[rom_xml("Game (USA) (Beta).sfc", &beta)],
+        ),
+    ])];
+    (dir, input, d)
+}
+
+fn plan_with_leftovers(dats: &[Dat], input: &Path) -> (ScanReport, MatchReport, Plan) {
+    let index = Index::new(dats);
+    let scan = crate::scan::scan(input, |_| {}).unwrap();
+    let matched = matching::match_files(dats, &index, &scan);
+    let mut plan = plan_clean(dats, &scan, &matched, &Filter::default());
+    plan_leftovers(&mut plan, input, &scan, &matched);
+    (scan, matched, plan)
+}
+
+#[test]
+fn clean_copies_everything_not_in_the_collection_to_leftovers() {
+    let (dir, input, d) = leftovers_input("leftovers-clean");
+    let (scan, matched, p) = plan_with_leftovers(&d, &input);
+    assert!(p.leftovers_skipped.is_empty(), "{:?}", p.leftovers_skipped);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    assert!(
+        written.leftovers_failed.is_empty(),
+        "{:?}",
+        written.leftovers_failed
+    );
+    assert_eq!(written.leftovers_copied, 4);
+
+    // The duplicate and the copied ROMs stay out: their content is in the
+    // output. The archive is unpacked, and only its unknown entry is copied.
+    // The damaged archive is copied whole.
+    assert_eq!(
+        files_in(&out),
+        [
+            "leftovers/beta.sfc",
+            "leftovers/broken.zip",
+            "leftovers/notes.txt",
+            "leftovers/sub/mix/docs/readme.txt",
+            "momrom-files.csv",
+            "momrom-games.csv",
+            "roms/snes/Game (Europe).sfc",
+            "roms/snes/Game (USA).sfc",
+        ]
+        .into_iter()
+        .filter(|f| !f.starts_with("momrom-"))
+        .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fs::read(out.join("leftovers/sub/mix/docs/readme.txt")).unwrap(),
+        b"read me"
+    );
+    assert_eq!(
+        fs::read(out.join("leftovers/broken.zip")).unwrap(),
+        b"not a zip"
+    );
+    // The input is untouched.
+    assert_eq!(fs::read(input.join("notes.txt")).unwrap(), b"hello");
+
+    // The files report says where each one went.
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    let row = |start: &str| {
+        files
+            .lines()
+            .find(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("no row for {start}: {files}"))
+            .to_string()
+    };
+    assert!(
+        row("beta.sfc,").ends_with(&format!(
+            ",skipped,beta,snes,Game (USA) (Beta),{}",
+            csv_path(&["leftovers", "beta.sfc"])
+        )),
+        "{files}"
+    );
+    assert!(
+        row("notes.txt,").ends_with(&csv_path(&["leftovers", "notes.txt"])),
+        "{files}"
+    );
+    assert!(
+        row("broken.zip,").ends_with(&csv_path(&["leftovers", "broken.zip"])),
+        "{files}"
+    );
+    assert!(
+        row("copy of usa.sfc,").contains(",skipped,duplicate,"),
+        "{files}"
+    );
+    assert!(row("copy of usa.sfc,").ends_with(','), "{files}");
+}
+
+#[test]
+fn archive_folders_fall_back_to_the_full_name_and_unsafe_entries_are_skipped() {
+    let dir = temp_dir("leftovers-names");
+    let input = dir.join("in");
+    fs::create_dir_all(input.join("taken")).unwrap();
+    write_zip(&input.join("pack.zip"), &[("a.txt", b"zip")]);
+    write_7z(&input.join("pack.7z"), &[("a.txt", b"7z")]);
+    write_zip(
+        &input.join("taken.zip"),
+        &[("b.txt", b"b"), ("../evil.txt", b"x")],
+    );
+    let d = [dat(&[])];
+    let (_, _, p) = plan_with_leftovers(&d, &input);
+    let dests: Vec<_> = p.leftovers.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(
+        dests,
+        [
+            PathBuf::from("leftovers/pack.7z/a.txt"),
+            PathBuf::from("leftovers/pack.zip/a.txt"),
+            PathBuf::from("leftovers/taken.zip/b.txt"),
+        ]
+    );
+    assert_eq!(p.leftovers_skipped.len(), 1);
+    assert_eq!(p.leftovers_skipped[0].reason, SkipReason::UnsafeName);
+
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    assert!(
+        written.leftovers_failed.is_empty(),
+        "{:?}",
+        written.leftovers_failed
+    );
+    assert_eq!(
+        fs::read(out.join("leftovers/pack.7z/a.txt")).unwrap(),
+        b"7z"
+    );
+    assert_eq!(
+        fs::read(out.join("leftovers/pack.zip/a.txt")).unwrap(),
+        b"zip"
+    );
+    assert!(!dir.join("evil.txt").exists());
+    fs::remove_dir_all(dir).unwrap();
 }

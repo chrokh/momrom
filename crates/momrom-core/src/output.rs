@@ -1,21 +1,26 @@
 //! Planning and writing the output folder.
 //!
-//! Layout: `<out>/<System>/<DAT name>.<ext>` (e.g. `snes/`), with BIOS files in their own
-//! subfolder. All naming decisions live here, so export profiles can be added
-//! later without touching the rest of the engine.
+//! Layout, like Knulli's `userdata` folder: games in
+//! `<out>/roms/<system>/<DAT name>.<ext>` (e.g. `roms/snes/`), BIOS files in
+//! `<out>/bios/<system>/`, and (`clean` only) input files whose content is
+//! not in the output in `<out>/leftovers/` (see [`plan_leftovers`]). All naming decisions
+//! live here, so export profiles can be added later without touching the
+//! rest of the engine.
 //!
 //! Rules: the output folder must be empty or not exist, it must not be
 //! inside the input folder (or the other way around), files are always plain
 //! copies, nothing in the output is ever deleted or replaced, and
 //! `--dry-run` writes nothing.
 //!
-//! Use it in three steps:
+//! Use it in these steps:
 //!
 //! 1. [`check_folders`], before any other work, also for a dry run.
 //! 2. [`plan_clean`]: what would be copied where, and which versions were
 //!    filtered out. Nothing is written; a dry run stops here.
-//! 3. [`write`]: perform the plan. It checks the folders again first.
-//! 4. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
+//! 3. For `clean`, optionally [`plan_leftovers`]: add the input files that
+//!    go to `leftovers/`.
+//! 4. [`write`]: perform the plan. It checks the folders again first.
+//! 5. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
 //!    and to every input file, written as two CSV files in the root of the
 //!    output folder.
 
@@ -31,14 +36,20 @@ use crate::matching::{FileId, FoundGame, MatchReport};
 use crate::scan::{self, HeaderKind, ProblemReason, ScanReport, Source};
 use crate::select::{Exclusion, Filter, GroupChoice};
 
+mod leftovers;
 mod report;
 
+pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_leftovers};
 pub use report::{
     FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
 };
 
-/// The subfolder of a system folder that BIOS files go in.
-pub const BIOS_FOLDER: &str = "BIOS";
+/// The root folder for games, with one folder per system.
+pub const ROMS_FOLDER: &str = "roms";
+/// The root folder for BIOS files, with one folder per system.
+pub const BIOS_FOLDER: &str = "bios";
+/// The root folder for input files whose content is not in the output.
+pub const LEFTOVERS_FOLDER: &str = "leftovers";
 
 /// Files that operating systems put in folders on their own. An output
 /// folder that holds only these counts as empty, and they are left alone.
@@ -251,12 +262,22 @@ pub struct Plan {
     pub not_chosen: Vec<NotChosen>,
     /// ROMs that were found but cannot be placed.
     pub skipped: Vec<SkippedRom>,
+    /// Input files to copy to [`LEFTOVERS_FOLDER`], sorted by destination.
+    /// Empty unless [`plan_leftovers`] added them.
+    pub leftovers: Vec<LeftoverCopy>,
+    /// Input files that should go to [`LEFTOVERS_FOLDER`] but cannot.
+    pub leftovers_skipped: Vec<SkippedLeftover>,
 }
 
 impl Plan {
     /// Total bytes to copy.
     pub fn bytes(&self) -> u64 {
         self.copies.iter().map(|c| c.size).sum()
+    }
+
+    /// Total bytes to copy to [`LEFTOVERS_FOLDER`].
+    pub fn leftovers_bytes(&self) -> u64 {
+        self.leftovers.iter().map(|c| c.size).sum()
     }
 }
 
@@ -381,8 +402,8 @@ fn add_game(
     }
 }
 
-/// Where a ROM goes, relative to the output folder: `<System>/<ROM name>`,
-/// or `<System>/BIOS/<ROM name>` for BIOS entries. The ROMs of a game are
+/// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`,
+/// or `bios/<system>/<ROM name>` for BIOS entries. The ROMs of a game are
 /// alternatives, so they go side by side without a game folder.
 ///
 /// `header` is the copier header of the file being copied, if it has one.
@@ -393,10 +414,12 @@ fn add_game(
 ///
 /// `None` if a name from the DAT is not a plain file name.
 pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
-    let mut path = PathBuf::from(system_folder(dat));
-    if game.is_bios {
-        path.push(BIOS_FOLDER);
-    }
+    let root = if game.is_bios {
+        BIOS_FOLDER
+    } else {
+        ROMS_FOLDER
+    };
+    let mut path = Path::new(root).join(system_folder(dat));
     let name = safe_name(&rom.name)?;
     let name = match header {
         Some(HeaderKind::Ines) => with_extension(name, "nes"),
@@ -444,8 +467,20 @@ fn safe_name(name: &str) -> Option<&str> {
         && name != "."
         && name != ".."
         && !name.contains(bad_char)
-        && !name.ends_with([' ', '.']);
+        && !name.ends_with([' ', '.'])
+        && !is_reserved_on_windows(name);
     ok.then_some(name)
+}
+
+/// Names Windows keeps for devices, with or without an extension:
+/// `CON`, `nul.txt`, `COM1`, ...
+fn is_reserved_on_windows(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit())
 }
 
 /// Why a file could not be copied. The rest are still copied.
@@ -457,6 +492,13 @@ pub enum CopyError {
     Changed,
     #[error("a file with this name already exists in the output folder")]
     Exists,
+    /// An archive entry held more data than the archive says, or a file
+    /// grew since it was scanned. Copying stops at the expected size.
+    #[error("the file is larger than expected")]
+    TooLarge,
+    /// Not a regular file (a pipe, device or socket), so it is not copied.
+    #[error("not a regular file (a pipe, device or socket)")]
+    NotAFile,
     #[error("could not write the copy: {0}")]
     Write(String),
 }
@@ -468,6 +510,8 @@ impl CopyError {
             CopyError::Read(p) => p.kind(),
             CopyError::Changed => "file changed",
             CopyError::Exists => "already exists",
+            CopyError::TooLarge => "larger than expected",
+            CopyError::NotAFile => "not a regular file",
             CopyError::Write(_) => "write error",
         }
     }
@@ -489,6 +533,13 @@ pub enum WriteEvent<'a> {
         done: usize,
         total: usize,
     },
+    /// A file was copied to [`LEFTOVERS_FOLDER`] (or failed). These come after
+    /// all `Progress` events.
+    Leftover {
+        copy: &'a LeftoverCopy,
+        done: usize,
+        total: usize,
+    },
 }
 
 /// The result of [`write`].
@@ -500,6 +551,12 @@ pub struct WriteReport {
     pub bytes: u64,
     /// Copies that failed, in plan order.
     pub failed: Vec<CopyFailure>,
+    /// Number of files copied to [`LEFTOVERS_FOLDER`].
+    pub leftovers_copied: usize,
+    /// Bytes copied to [`LEFTOVERS_FOLDER`].
+    pub leftovers_bytes: u64,
+    /// Copies to [`LEFTOVERS_FOLDER`] that failed.
+    pub leftovers_failed: Vec<LeftoverFailure>,
 }
 
 /// Copy the files in `plan` into `output`, which is created if needed.
@@ -561,6 +618,16 @@ pub fn write(
             on_event(WriteEvent::Progress { copy, done, total });
         }
     }
+
+    let total = plan.leftovers.len();
+    let mut done = 0;
+    let (copied, bytes, failed) = leftovers::write_leftovers(plan, output, |copy| {
+        done += 1;
+        on_event(WriteEvent::Leftover { copy, done, total });
+    });
+    report.leftovers_copied = copied;
+    report.leftovers_bytes = bytes;
+    report.leftovers_failed = failed;
     Ok(report)
 }
 

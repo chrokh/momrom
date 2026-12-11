@@ -35,7 +35,21 @@ enum Command {
     /// Copy every verified file into a clean folder. Every region and
     /// language is kept unless you filter with --regions or --languages;
     /// demos, betas and the like are left out unless you --include them.
-    Clean(CommonArgs),
+    /// With --leftovers, everything else goes to leftovers/, so you can
+    /// delete the input after.
+    Clean(CleanArgs),
+}
+
+#[derive(Debug, Args)]
+struct CleanArgs {
+    #[command(flatten)]
+    common: CommonArgs,
+
+    /// Also copy every input file whose content is not in the collection
+    /// (unknown files, betas, ...) to leftovers/ in the output folder, so
+    /// the input can be deleted afterwards.
+    #[arg(long)]
+    leftovers: bool,
 }
 
 #[derive(Debug, Args)]
@@ -98,15 +112,15 @@ struct CommonArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let (name, args, order) = match &cli.command {
+    let (name, args, order, leftovers) = match &cli.command {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
-            Ok(order) => ("1g1r", &a.common, Some(order)),
+            Ok(order) => ("1g1r", &a.common, Some(order), false),
             Err(e) => {
                 eprintln!("{} {e}", paint(ERROR, "✗ error:"));
                 return ExitCode::FAILURE;
             }
         },
-        Command::Clean(args) => ("clean", args, None),
+        Command::Clean(a) => ("clean", &a.common, None, a.leftovers),
     };
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -204,7 +218,7 @@ fn main() -> ExitCode {
         include: args.include.clone(),
         languages,
     };
-    let (plan, choices) = match order {
+    let (mut plan, choices) = match order {
         Some(order) => {
             let ranking = Ranking {
                 order,
@@ -220,9 +234,21 @@ fn main() -> ExitCode {
             None,
         ),
     };
+    // clean --leftovers: what is not in the collection goes to leftovers/,
+    // so the input can be deleted. Without it, only count what is left behind.
+    let mut left_behind = 0;
+    if choices.is_none() {
+        output::plan_leftovers(&mut plan, &args.input, &report, &matched);
+        if !leftovers {
+            left_behind = plan.leftovers.len() + plan.leftovers_skipped.len();
+            plan.leftovers.clear();
+            plan.leftovers_skipped.clear();
+        }
+    }
     println!();
     copy_files(
         args,
+        left_behind,
         &loaded.dats,
         &report,
         &matched,
@@ -237,6 +263,7 @@ fn main() -> ExitCode {
 /// only prints the totals.
 fn copy_files(
     args: &CommonArgs,
+    left_behind: usize,
     dats: &[Dat],
     scan: &ScanReport,
     matched: &MatchReport,
@@ -259,12 +286,15 @@ fn copy_files(
     } else {
         let mut progress = ui::ProgressLine::new();
         let result = output::write(plan, &args.input, &args.output, |event| {
-            let WriteEvent::Progress { copy, done, total } = event;
+            let (dest, done, total) = match event {
+                WriteEvent::Progress { copy, done, total } => (&copy.dest, done, total),
+                WriteEvent::Leftover { copy, done, total } => (&copy.dest, done, total),
+            };
             progress.show(&format!(
                 "  {} / {} files · {}",
                 ui::count(done),
                 ui::count(total),
-                copy.dest.display()
+                dest.display()
             ));
         });
         progress.clear();
@@ -340,6 +370,20 @@ fn copy_files(
         ui::bytes(bytes)
     );
 
+    let leftovers_folder = format!("{}/", output::LEFTOVERS_FOLDER);
+    let (kept, kept_bytes) = match &written {
+        Some(r) => (r.leftovers_copied, r.leftovers_bytes),
+        None => (plan.leftovers.len(), plan.leftovers_bytes()),
+    };
+    if kept > 0 {
+        println!(
+            "  {} {} {verb} to {leftovers_folder} ({})",
+            paint(OK, "✓"),
+            ui::plural(kept, "other file", "other files"),
+            ui::bytes(kept_bytes)
+        );
+    }
+
     // Problems are always shown, not only in the report.
     let failed: Vec<_> = outcomes
         .iter()
@@ -359,7 +403,47 @@ fn copy_files(
         }
     }
 
-    if written.is_none() {
+    let mut not_kept: Vec<(String, String)> = plan
+        .leftovers_skipped
+        .iter()
+        .map(|s| (kept_name(&args.input, &s.from), s.reason.to_string()))
+        .collect();
+    not_kept.extend(
+        written
+            .iter()
+            .flat_map(|w| &w.leftovers_failed)
+            .map(|f| (kept_name(&args.input, &f.copy.from), f.error.to_string())),
+    );
+    if !not_kept.is_empty() {
+        println!(
+            "  {} {} could not be copied to {leftovers_folder}:",
+            paint(ERROR, "✗"),
+            ui::plural(not_kept.len(), "file", "files")
+        );
+        for (name, error) in &not_kept {
+            println!("    {name}  {}", paint(DIM, error));
+        }
+    }
+
+    // Whether the input could be deleted now (clean only).
+    if left_behind > 0 {
+        println!(
+            "  {} {} not in the output.",
+            paint(WARN, "⚠"),
+            ui::plural(left_behind, "other file is", "other files are"),
+        );
+        println!(
+            "    To copy them too, run clean again with --leftovers into a new, empty folder."
+        );
+    } else if choices.is_none() && failed.is_empty() && not_kept.is_empty() {
+        let state = if args.dry_run { "would be" } else { "is now" };
+        println!(
+            "  {} Every input file {state} in the output.",
+            paint(OK, "✓")
+        );
+    }
+
+    let Some(written) = &written else {
         return ExitCode::SUCCESS;
     };
     match output::write_reports(
@@ -370,6 +454,8 @@ fn copy_files(
         matched,
         &outcomes,
         choices,
+        plan,
+        written,
     ) {
         Ok(paths) => {
             for path in paths {
@@ -384,7 +470,7 @@ fn copy_files(
             return ExitCode::FAILURE;
         }
     }
-    if failed.is_empty() {
+    if failed.is_empty() && not_kept.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -406,6 +492,16 @@ fn shown_source(input: &Path, source: &Source) -> String {
     match source {
         Source::Loose { path } => shown(input, path),
         Source::Archived { archive, entry, .. } => format!("{} › {entry}", shown(input, archive)),
+    }
+}
+
+/// A file bound for leftovers/, for display.
+fn kept_name(input: &Path, from: &output::Kept) -> String {
+    match from {
+        output::Kept::File(path) => shown(input, path),
+        output::Kept::Entry { archive, entry, .. } => {
+            format!("{} › {entry}", shown(input, archive))
+        }
     }
 }
 

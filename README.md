@@ -34,6 +34,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
+- **`clean --leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
 - **Supported systems:** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64.
 
 ## Getting started
@@ -52,12 +53,28 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
    The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip or 7z, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
 4. **Run it for real** by dropping `--dry-run`. Run `momrom 1g1r --help` for every option.
 
+## What you get
+
+```
+collection/
+├── roms/snes/Super Metroid (Japan, USA).sfc
+├── roms/gba/...
+├── bios/...
+├── leftovers/        clean --leftovers only: everything else, with its original folders
+├── momrom-games.csv
+└── momrom-files.csv
+```
+
+`roms/` and `bios/` match the folders of handhelds such as Knulli.
+
+`clean --leftovers` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
+
 ## Reports
 
 The terminal only shows a summary. A real run also writes two spreadsheets (CSV files) into the output folder, so you can see exactly what happened:
 
 - **`momrom-games.csv`** lists every game in your DATs: whether it was copied, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
-- **`momrom-files.csv`** lists every file you gave momrom and what happened to it: copied, a duplicate, filtered out, lost to a better version (and why), or not recognized.
+- **`momrom-files.csv`** lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
 
 Every cell holds one value, so the files sort and filter well in any spreadsheet program.
 

@@ -7,7 +7,7 @@ use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
-use super::{Plan, WriteReport, system_folder};
+use super::{Kept, Plan, WriteReport, system_folder};
 use crate::TrafficLight;
 use crate::dat::{Dat, GameId};
 use crate::matching::{FileId, FoundGame, MatchReport};
@@ -25,9 +25,19 @@ pub const TIE: &str = "same rank (DAT order decided)";
 /// 1g1r, other ROM copied: the ROMs of a game are variants (e.g. with and
 /// without a chip), and the first one in the DAT was copied.
 pub const FIRST_ROM_PREFERRED: &str = "first ROM in DAT preferred";
-/// A duplicate of a ROM; another file with the same content was copied.
-pub const OTHER_FILE_COPIED: &str = "other file copied";
-/// Not recognized: the file is not in any DAT. (Whether it was read at
+/// Files report status: the file is in the collection (`roms/` or `bios/`).
+pub const TAKEN: &str = "taken";
+/// Files report status: the file is not in the collection, for the reason
+/// given (also when it could not be read or copied). In `clean` it may be
+/// in `leftovers/`; the output column says.
+pub const SKIPPED: &str = "skipped";
+
+/// Taken: the file verified a ROM and was copied into the collection.
+pub const VERIFIED: &str = "verified";
+/// Skipped: a duplicate of a ROM; another file with the same content was
+/// copied.
+pub const DUPLICATE: &str = "duplicate";
+/// Skipped: the file is not in any DAT. (Whether it was read at
 /// all shows in the CRC32 column.)
 pub const NOT_IN_DATS: &str = "not in DATs";
 
@@ -222,15 +232,16 @@ pub fn outcomes(
 ///   tie, output, source (`clean`: variant missing instead of tie). A game
 ///   with several files gets one row per file.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
-///   and game, sorted by path. Columns: file, size, crc32, status, system,
-///   game, reason, detail, output. The status is `copied`, `failed`,
-///   `filtered out`, `lost to better version`, `other ROM copied`,
-///   `duplicate`, `not recognized` or
-///   `could not be read`.
+///   and game, sorted by path. Columns: file, size, crc32, status, reason,
+///   system, game, output. The status is [`TAKEN`] (in the collection) or
+///   [`SKIPPED`] (not in it; maybe in `leftovers/`), and the reason says why, e.g. `verified`, `duplicate`, `beta`, `worse region`,
+///   `not in DATs` or `damaged archive`.
 ///
 /// Every cell holds one value.
 ///
-/// Paths of input files are relative to `input`.
+/// Paths of input files are relative to `input`. For a file copied to
+/// [`super::LEFTOVERS_FOLDER`], the output column says where it went.
+#[allow(clippy::too_many_arguments)]
 pub fn write_reports(
     output: &Path,
     input: &Path,
@@ -239,7 +250,42 @@ pub fn write_reports(
     matched: &MatchReport,
     outcomes: &[Outcome],
     choices: Option<&[GroupChoice]>,
+    plan: &Plan,
+    written: &WriteReport,
 ) -> io::Result<[PathBuf; 2]> {
+    // Where each file copied to leftovers/ went.
+    let failed: BTreeSet<&Path> = written
+        .leftovers_failed
+        .iter()
+        .map(|f| f.copy.dest.as_path())
+        .collect();
+    let kept: BTreeMap<&Kept, String> = plan
+        .leftovers
+        .iter()
+        .filter(|c| !failed.contains(c.dest.as_path()))
+        .map(|c| (&c.from, c.dest.to_string_lossy().into_owned()))
+        .collect();
+    let kept_dest = |s: &Source| -> String {
+        let (own, whole) = match s {
+            Source::Loose { path } => (Kept::File(path.clone()), None),
+            Source::Archived {
+                archive,
+                format,
+                entry,
+            } => (
+                Kept::Entry {
+                    archive: archive.clone(),
+                    format: *format,
+                    entry: entry.clone(),
+                },
+                Some(Kept::File(archive.clone())),
+            ),
+        };
+        kept.get(&own)
+            .or_else(|| whole.as_ref().and_then(|w| kept.get(w)))
+            .cloned()
+            .unwrap_or_default()
+    };
     let shown = |p: &Path| {
         p.strip_prefix(input)
             .unwrap_or(p)
@@ -338,9 +384,18 @@ pub fn write_reports(
 
     let mut rows: Vec<FileRow> = file_rows(dats, scan, matched, outcomes, choices)
         .into_iter()
-        .map(|r| FileRow {
-            file: source(&scan.files[r.file.0].source),
-            ..r.row
+        .map(|r| {
+            let src = &scan.files[r.file.0].source;
+            let output = if r.row.output.is_empty() {
+                kept_dest(src)
+            } else {
+                r.row.output
+            };
+            FileRow {
+                file: source(src),
+                output,
+                ..r.row
+            }
         })
         .collect();
     for u in &matched.unknown {
@@ -348,8 +403,9 @@ pub fn write_reports(
             file: source(&u.source),
             size: u.size.to_string(),
             crc32: u.crc32.map(|c| format!("{c:08x}")).unwrap_or_default(),
-            status: "not recognized",
+            status: SKIPPED,
             reason: NOT_IN_DATS.to_string(),
+            output: kept_dest(&u.source),
             ..FileRow::default()
         });
     }
@@ -360,8 +416,12 @@ pub fn write_reports(
         }
         rows.push(FileRow {
             file,
-            status: "could not be read",
+            status: SKIPPED,
             reason: p.reason.kind().to_string(),
+            output: kept
+                .get(&Kept::File(p.path.clone()))
+                .cloned()
+                .unwrap_or_default(),
             ..FileRow::default()
         });
     }
@@ -466,29 +526,17 @@ fn file_rows(
         for r in &g.roms {
             let file = r.chosen.file;
             match outcome.map(|o| &o.status) {
-                Some(Status::LeftOut(e)) => push(
-                    file,
-                    g.dat,
-                    g.game,
-                    "filtered out",
-                    exclusion_reason(e),
-                    None,
-                ),
+                Some(Status::LeftOut(e)) => {
+                    push(file, g.dat, g.game, SKIPPED, exclusion_reason(e), None)
+                }
                 Some(Status::NotChosen(_)) => {
                     let reason = lost.get(&(g.dat, g.game)).copied().unwrap_or(TIE);
-                    push(file, g.dat, g.game, "lost to better version", reason, None)
+                    push(file, g.dat, g.game, SKIPPED, reason, None)
                 }
-                Some(Status::Failed(f)) => push(file, g.dat, g.game, "failed", f.kind, None),
+                Some(Status::Failed(f)) => push(file, g.dat, g.game, SKIPPED, f.kind, None),
                 _ => match dests.get(&file) {
-                    Some(dest) => push(file, g.dat, g.game, "copied", "", Some(dest)),
-                    None => push(
-                        file,
-                        g.dat,
-                        g.game,
-                        "other ROM copied",
-                        FIRST_ROM_PREFERRED,
-                        None,
-                    ),
+                    Some(dest) => push(file, g.dat, g.game, TAKEN, VERIFIED, Some(dest)),
+                    None => push(file, g.dat, g.game, SKIPPED, FIRST_ROM_PREFERRED, None),
                 },
             }
         }
@@ -498,7 +546,7 @@ fn file_rows(
     for g in matched.all() {
         for r in &g.roms {
             for d in &r.duplicates {
-                push(d.file, g.dat, g.game, "duplicate", OTHER_FILE_COPIED, None);
+                push(d.file, g.dat, g.game, SKIPPED, DUPLICATE, None);
             }
         }
     }

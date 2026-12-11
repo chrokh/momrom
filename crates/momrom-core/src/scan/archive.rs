@@ -254,3 +254,68 @@ fn read_7z_entries(
         .map_err(reason)?;
     Ok(out)
 }
+
+/// Stream the named entries of an archive to `each`, one at a time, so
+/// large entries are never held in memory. Entries that are not in the
+/// archive are never passed. `each` may read as much of the data as it
+/// wants.
+pub(crate) fn extract_entries(
+    path: &Path,
+    format: ArchiveFormat,
+    wanted: &std::collections::BTreeSet<&str>,
+    mut each: impl FnMut(&str, &mut dyn std::io::Read),
+) -> Result<(), ProblemReason> {
+    match format {
+        ArchiveFormat::Zip => {
+            let bad = |e: zip::result::ZipError| match e {
+                zip::result::ZipError::Io(e) => io_reason(e, ArchiveFormat::Zip),
+                e => ProblemReason::BadArchive {
+                    format: ArchiveFormat::Zip,
+                    message: e.to_string(),
+                },
+            };
+            let file = File::open(path).map_err(|e| ProblemReason::Io(e.to_string()))?;
+            let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(bad)?;
+            let mut done = std::collections::BTreeSet::new();
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).map_err(bad)?;
+                // Same naming as when scanning, so the names line up.
+                let name = match entry.name() {
+                    Ok(n) => n.into_owned(),
+                    Err(_) => String::from_utf8_lossy(entry.name_raw()).into_owned(),
+                };
+                if entry.is_dir() || !wanted.contains(name.as_str()) || !done.insert(name.clone()) {
+                    continue;
+                }
+                each(&name, &mut entry);
+            }
+            Ok(())
+        }
+        ArchiveFormat::SevenZip => {
+            use sevenz_rust2::{ArchiveReader, Error, Password};
+
+            let reason = |e: Error| match e {
+                Error::PasswordRequired | Error::MaybeBadPassword(_) => ProblemReason::Encrypted,
+                Error::Io(e, _) | Error::FileOpen(e, _) => io_reason(e, ArchiveFormat::SevenZip),
+                e => ProblemReason::BadArchive {
+                    format: ArchiveFormat::SevenZip,
+                    message: e.to_string(),
+                },
+            };
+            let mut reader = ArchiveReader::open(path, Password::empty()).map_err(reason)?;
+            let mut done = std::collections::BTreeSet::new();
+            reader
+                .for_each_entries(|entry, data| {
+                    let name = entry.name();
+                    if !entry.is_directory()
+                        && wanted.contains(name)
+                        && done.insert(name.to_string())
+                    {
+                        each(name, data);
+                    }
+                    Ok(true)
+                })
+                .map_err(reason)
+        }
+    }
+}
