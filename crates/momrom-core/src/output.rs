@@ -401,6 +401,8 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
     let name = match header {
         Some(HeaderKind::Ines) => with_extension(name, "nes"),
         Some(HeaderKind::Smd) => with_extension(name, "smd"),
+        Some(HeaderKind::N64ByteSwapped) => with_extension(name, "v64"),
+        Some(HeaderKind::N64LittleEndian) => with_extension(name, "n64"),
         _ => name.to_string(),
     };
     path.push(name);
@@ -430,6 +432,7 @@ pub fn system_folder(dat: &Dat) -> &'static str {
         System::GameBoy => "gb",
         System::GameBoyColor => "gbc",
         System::GameBoyAdvance => "gba",
+        System::Nintendo64 => "n64",
     }
 }
 

@@ -816,6 +816,85 @@ fn smd_files_are_copied_unchanged_as_smd() {
     assert_eq!(fs::read(out.join(dest)).unwrap(), smd);
 }
 
+/// A synthetic Nintendo 64 ROM in big-endian (`.z64`) order.
+fn n64_rom(seed: u8) -> Vec<u8> {
+    let mut r = rom(4096, seed);
+    r[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    r
+}
+
+#[test]
+fn nintendo_64_files_in_any_byte_order_are_copied_unchanged() {
+    let dir = temp_dir("n64");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let (a, b, c) = (n64_rom(80), n64_rom(81), n64_rom(82));
+    let swapped: Vec<u8> = b.chunks(2).flat_map(|p| [p[1], p[0]]).collect();
+    let little: Vec<u8> = c.chunks(4).flat_map(|w| [w[3], w[2], w[1], w[0]]).collect();
+    fs::write(input.join("a.z64"), &a).unwrap();
+    fs::write(input.join("b.v64"), &swapped).unwrap();
+    write_zip(&input.join("c.zip"), &[("c.n64", &little)]);
+    let n64 = Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Nintendo 64 (BigEndian) (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+	{}
+	{}
+</datafile>"#,
+        game(
+            "1",
+            None,
+            "Alpha (USA)",
+            "",
+            &[rom_xml("Alpha (USA).z64", &a)]
+        ),
+        game(
+            "2",
+            None,
+            "Beta (USA)",
+            "",
+            &[rom_xml("Beta (USA).z64", &b)]
+        ),
+        game(
+            "3",
+            None,
+            "Gamma (USA)",
+            "",
+            &[rom_xml("Gamma (USA).z64", &c)]
+        ),
+        game(
+            "4",
+            Some("1"),
+            "Alpha (Japan)",
+            "",
+            &[rom_xml("Alpha (Japan).z64", &n64_rom(83))]
+        ),
+    ))
+    .unwrap();
+    let (_, p) = plan(&[n64], &input, &Filter::default());
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    let n = PathBuf::from("n64");
+    // The extension follows each file's own byte order.
+    assert_eq!(
+        dests,
+        [
+            n.join("Alpha (USA).z64"),
+            n.join("Beta (USA).v64"),
+            n.join("Gamma (USA).n64"),
+        ]
+    );
+    let out = dir.join("out");
+    write(&p, &input, &out, |_| {}).unwrap();
+    assert_eq!(fs::read(out.join(&dests[0])).unwrap(), a);
+    assert_eq!(fs::read(out.join(&dests[1])).unwrap(), swapped);
+    assert_eq!(fs::read(out.join(&dests[2])).unwrap(), little);
+}
+
 #[test]
 fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     use crate::TrafficLight;

@@ -137,7 +137,7 @@ pub enum DatError {
     )]
     NotNoIntro,
     #[error(
-        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color and Game Boy Advance"
+        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64"
     )]
     UnsupportedSystem { name: String },
     #[error(
@@ -148,6 +148,10 @@ pub enum DatError {
         "this is the headered {system} DAT. momrom needs the headerless one, because it skips copier headers when it checks your files. Download the headerless \"P/C XML\" DAT from No-Intro: {NO_INTRO_DOWNLOAD_URL}"
     )]
     Headered { system: System },
+    #[error(
+        "this is the byte-swapped {system} DAT. momrom needs the big-endian one; it recognizes your files in any byte order (.z64, .v64, .n64) and copies them as they are. Download the BigEndian \"P/C XML\" DAT from No-Intro: {NO_INTRO_DOWNLOAD_URL}"
+    )]
+    ByteSwapped { system: System },
     #[error("the DAT contains no games")]
     Empty,
     #[error("invalid <rom> in `{game}`: {reason}")]
@@ -368,6 +372,9 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
 
     if raw.name.contains("(Headered)") {
         return Err(DatError::Headered { system });
+    }
+    if raw.name.contains("(ByteSwapped)") {
+        return Err(DatError::ByteSwapped { system });
     }
     if raw.games.is_empty() {
         return Err(DatError::Empty);

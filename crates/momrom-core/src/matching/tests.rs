@@ -493,6 +493,22 @@ fn candidate_test_allows_matches_and_headers() {
     assert!(index.could_match(4096 + 16, Some(12345)));
     // An .smd header is 512 bytes, so sizes are judged like the SNES rule.
     assert!(!index.could_match(16384 + 512, Some(1)));
+
+    // Nintendo 64 files can be in another byte order, which changes the
+    // stored CRC32, so only the size can rule them out.
+    let n64 = [dat(
+        "Nintendo - Nintendo 64 (BigEndian) (Parent-Clone)",
+        &[game_xml(
+            "1",
+            None,
+            "Game (USA)",
+            "",
+            &[rom_xml("a.z64", &data, true)],
+        )],
+    )];
+    let index = Index::new(&n64);
+    assert!(index.could_match(4096, Some(h.crc32 ^ 1)));
+    assert!(!index.could_match(8192, Some(1)));
 }
 
 // --- Together with the scanner ---------------------------------------------
