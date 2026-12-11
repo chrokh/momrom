@@ -287,22 +287,27 @@ fn plans_every_allowed_version_with_the_dat_names() {
             sys.join("Game (USA).sfc"),
             sys.join("Game (Europe).sfc"),
             sys.join("Two Parts (USA) (Part 1).bin"),
-            PathBuf::from(BIOS_FOLDER)
-                .join("snes")
-                .join("[BIOS] Boot (Japan).bin"),
         ]
     );
+    // The BIOS has no standard name, so no emulator looks for it.
     assert_eq!(
         p.excluded,
-        [ExcludedGame {
-            dat: 0,
-            game: GameId(2),
-            reason: Exclusion::Type(ExcludableType::Beta)
-        }]
+        [
+            ExcludedGame {
+                dat: 0,
+                game: GameId(2),
+                reason: Exclusion::Type(ExcludableType::Beta)
+            },
+            ExcludedGame {
+                dat: 0,
+                game: GameId(3),
+                reason: Exclusion::NoStandardName
+            }
+        ]
     );
     assert!(p.skipped.is_empty());
 
-    // Region filter; BIOS entries are never filtered.
+    // Region filter; BIOS entries are never filtered by it.
     let filter = Filter {
         regions: Some(vec!["Europe".to_string()]),
         include: vec![ExcludableType::Beta],
@@ -314,9 +319,17 @@ fn plans_every_allowed_version_with_the_dat_names() {
         .iter()
         .map(|c| c.dest.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names, ["Game (Europe).sfc", "[BIOS] Boot (Japan).bin"]);
-    assert_eq!(p.excluded.len(), 3);
-    assert!(p.excluded.iter().all(|e| e.reason == Exclusion::Region));
+    assert_eq!(names, ["Game (Europe).sfc"]);
+    let reasons: Vec<_> = p.excluded.iter().map(|e| e.reason.clone()).collect();
+    assert_eq!(
+        reasons,
+        [
+            Exclusion::Region,
+            Exclusion::Region,
+            Exclusion::Region,
+            Exclusion::NoStandardName
+        ]
+    );
 }
 
 #[test]
@@ -1008,15 +1021,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
 
     let p = plan_1g1r(&d, &scan, &matched, &choices);
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    assert_eq!(
-        dests,
-        [
-            PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),
-            PathBuf::from(BIOS_FOLDER)
-                .join("snes")
-                .join("[BIOS] Boot (USA).bin"),
-        ]
-    );
+    assert_eq!(dests, [PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),]);
     assert_eq!(
         p.not_chosen,
         [
@@ -1070,7 +1075,8 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
             && files.contains(",skipped,first ROM in DAT preferred,snes,Game (USA) (Rev 1),")
             && files.contains(
                 ",skipped,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
-            ),
+            )
+            && files.contains(",skipped,no standard name,snes,[BIOS] Boot (USA),"),
         "{files}"
     );
 }
@@ -1633,4 +1639,133 @@ fn a_full_disk_is_its_own_error() {
     assert_eq!(full.kind(), "disk full");
     let other = CopyError::write(io::Error::other("broken"));
     assert_eq!(other.kind(), "write error");
+}
+
+#[test]
+fn bios_files_with_a_standard_name_go_straight_in_bios() {
+    let known = rom(1024, 70);
+    let other = rom(1024, 71);
+    let d = Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Game Boy Advance (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+	{}
+	{}
+</datafile>"#,
+        game(
+            "1",
+            None,
+            "[BIOS] Nintendo Game Boy Advance Boot ROM (World)",
+            r#" isbios="yes""#,
+            &[rom_xml(
+                "[BIOS] Nintendo Game Boy Advance Boot ROM (World).gba",
+                &known
+            )],
+        ),
+        game(
+            "2",
+            None,
+            "[BIOS] Unknown Adapter (Japan)",
+            r#" isbios="yes""#,
+            &[rom_xml("[BIOS] Unknown Adapter (Japan).gba", &other)],
+        ),
+        game(
+            "3",
+            None,
+            "Filler (USA)",
+            "",
+            &[rom_xml("f.gba", &rom(3, 255))]
+        ),
+        game(
+            "4",
+            Some("3"),
+            "Filler (Europe)",
+            "",
+            &[rom_xml("f.gba", &rom(3, 255))]
+        ),
+    ))
+    .unwrap();
+    let path = |i: usize| {
+        let g = &d.games[i];
+        rom_path(&d, g, &g.roms[0], None).unwrap()
+    };
+    assert_eq!(path(0), Path::new("bios").join("gba_bios.bin"));
+    assert_eq!(
+        path(1),
+        Path::new("bios")
+            .join("gba")
+            .join("[BIOS] Unknown Adapter (Japan).gba")
+    );
+}
+
+#[test]
+fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
+    let dir = temp_dir("redump-bios");
+    let dats = dir.join("dats");
+    let input = dir.join("in");
+    fs::create_dir_all(&dats).unwrap();
+    fs::create_dir_all(&input).unwrap();
+    let known = rom(4096, 80);
+    let other = rom(4096, 81);
+    let (game, files) = disc("Quest (Europe)", 5);
+    let main_roms: Vec<String> = files.iter().map(|(n, d)| rom_xml(n, d)).collect();
+    // Redump's BIOS DATs are in ClrMamePro's text format.
+    let cmp_rom = |name: &str, data: &[u8]| {
+        format!(
+            "rom ( name {name} size {} crc {:08x} sha1 {} )",
+            data.len(),
+            crc32fast::hash(data),
+            hex(&sha1::Sha1::digest(data))
+        )
+    };
+    fs::write(
+        dats.join("a.dat"),
+        format!(
+            "clrmamepro (\n\tname \"Sony - PlayStation - BIOS Images\"\n\tauthor \"redump.org\"\n)\n\ngame (\n\tname \"ps-30a\"\n\t{}\n)\n\ngame (\n\tname \"ps-99x\"\n\t{}\n)\n",
+            cmp_rom("ps-30a.bin", &known),
+            cmp_rom("ps-99x.bin", &other)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dats.join("b.dat"),
+        format!(
+            r#"<?xml version="1.0"?><datafile><header><name>Sony - PlayStation</name><homepage>redump.org</homepage></header><game name="{game}"><category>Games</category><description>x</description>{}</game></datafile>"#,
+            main_roms.join("")
+        ),
+    )
+    .unwrap();
+    let loaded = crate::dat::load(&dats).unwrap();
+    assert_eq!(loaded.dats.len(), 1);
+    let d = loaded.dats;
+    assert!(!d[0].bios_only);
+    assert_eq!(d[0].header_name, "Sony - PlayStation");
+    assert_eq!(d[0].games.len(), 3);
+    assert!(d[0].games[1].is_bios && d[0].games[2].is_bios && !d[0].games[0].is_bios);
+
+    fs::write(input.join("bios.bin"), &known).unwrap();
+    fs::write(input.join("other.bin"), &other).unwrap();
+    for (name, data) in &files {
+        fs::write(input.join(name), data).unwrap();
+    }
+    let (_, p) = plan(&d, &input, &Filter::default());
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(
+        dests,
+        [
+            Path::new("roms/psx/Quest (Europe)/Quest (Europe).cue").to_path_buf(),
+            Path::new("roms/psx/Quest (Europe)/Quest (Europe).bin").to_path_buf(),
+            Path::new("bios/scph5501.bin").to_path_buf(),
+        ]
+    );
+    // An unknown BIOS entry: found, but no emulator looks for it.
+    assert_eq!(p.excluded.len(), 1);
+    assert_eq!(p.excluded[0].game, GameId(2));
+    assert_eq!(p.excluded[0].reason, Exclusion::NoStandardName);
+    assert!(p.generated.is_empty(), "{:?}", p.generated);
 }

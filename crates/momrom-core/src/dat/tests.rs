@@ -181,6 +181,29 @@ fn rejects_non_logiqx_xml() {
 fn rejects_clrmamepro_text_dat() {
     let err = Dat::parse_str("clrmamepro (\n\tname \"Something\"\n)\n").unwrap_err();
     assert!(matches!(err, DatError::NotLogiqx | DatError::Xml(_)));
+    // Game DATs must be XML, also from No-Intro or Redump; only Redump's
+    // BIOS DATs are read in the text format.
+    let text = |name: &str, author: &str| {
+        format!(
+            "clrmamepro (\n\tname \"{name}\"\n\tauthor \"{author}\"\n)\ngame (\n\tname \"a\"\n\tcloneof \"b\"\n\trom ( name a.bin size 1 crc 00000000 )\n)\n"
+        )
+    };
+    for (name, author) in [
+        (
+            "Nintendo - Super Nintendo Entertainment System (Parent-Clone)",
+            "No-Intro",
+        ),
+        ("Sony - PlayStation", "redump.org"),
+        ("Sony - PlayStation - BIOS Images", "someone else"),
+    ] {
+        let err = Dat::parse_str(&text(name, author)).unwrap_err();
+        assert!(
+            matches!(err, DatError::NotLogiqx | DatError::NotNoIntro),
+            "{name}: {err}"
+        );
+    }
+    let bios = Dat::parse_str(&text("Sony - PlayStation - BIOS Images", "redump.org")).unwrap();
+    assert!(bios.bios_only && bios.games[0].is_bios);
 }
 
 #[test]

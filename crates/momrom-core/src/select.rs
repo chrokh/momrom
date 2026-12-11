@@ -145,6 +145,9 @@ pub enum Exclusion {
     Region,
     /// None of its languages is in `--languages`.
     Language,
+    /// A BIOS entry with no standard name: no emulator looks for it (see
+    /// [`crate::output::standard_name`]).
+    NoStandardName,
 }
 
 impl Filter {

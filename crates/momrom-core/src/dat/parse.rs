@@ -12,6 +12,8 @@ pub(super) struct RawDat {
     pub version: Option<String>,
     pub homepage: Option<String>,
     pub url: Option<String>,
+    /// ClrMamePro DATs say who made them here, not in a homepage.
+    pub author: Option<String>,
     pub games: Vec<RawGame>,
 }
 
@@ -209,7 +211,7 @@ fn push_rom(game: &mut Option<RawGame>, e: &BytesStart<'_>) -> Result<(), DatErr
     Ok(())
 }
 
-fn parse_sha1(s: &str) -> Option<[u8; 20]> {
+pub(super) fn parse_sha1(s: &str) -> Option<[u8; 20]> {
     if s.len() != 40 || !s.is_ascii() {
         return None;
     }

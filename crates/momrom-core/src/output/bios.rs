@@ -1,0 +1,82 @@
+//! The names emulators look for BIOS files under (issue #24).
+//!
+//! libretro's cores (RetroArch) look for BIOS files directly in one system
+//! folder, under fixed names, and the front ends built on them (Batocera,
+//! Knulli, Recalbox, ROCKNIX, muOS, RetroDECK and others) use the same flat
+//! `bios/` folder and names. The DATs name BIOS entries differently
+//! (`[BIOS] Nintendo Game Boy Advance Boot ROM (World)`), so this table maps
+//! a DAT entry to its standard name (`gba_bios.bin`). It is written for
+//! momrom, from the cores' documentation of which files they need: no names
+//! or checksums are copied from other projects' lists. The content is still
+//! verified against the DAT like every copy, so the table only decides the
+//! name.
+
+use crate::dat::System;
+
+/// `(system, DAT entry name, standard file name)`. The entry name is
+/// compared exactly, as the DAT spells it.
+const STANDARD_NAMES: &[(System, &str, &str)] = &[
+    (
+        System::GameBoy,
+        "[BIOS] Nintendo Game Boy Boot ROM (World) (Rev 1)",
+        "gb_bios.bin",
+    ),
+    (
+        System::GameBoyColor,
+        "[BIOS] Nintendo Game Boy Color Boot ROM (World) (Rev 1)",
+        "gbc_bios.bin",
+    ),
+    (
+        System::GameBoyAdvance,
+        "[BIOS] Nintendo Game Boy Advance Boot ROM (World)",
+        "gba_bios.bin",
+    ),
+    // Sega CD games are not supported yet, but their BIOS files are in the
+    // Mega Drive DAT, and emulators need them.
+    (
+        System::MegaDrive,
+        "[BIOS] Mega-CD (Europe)",
+        "bios_CD_E.bin",
+    ),
+    (System::MegaDrive, "[BIOS] Sega CD (USA)", "bios_CD_U.bin"),
+    (
+        System::MegaDrive,
+        "[BIOS] Mega-CD (Japan) (Rev C)",
+        "bios_CD_J.bin",
+    ),
+    // Redump's BIOS DAT names its entries after the BIOS version
+    // (`ps-30a`: version 3.0, America); the standard names are those of a
+    // console model with that version.
+    (System::PlayStation, "ps-22a", "scph1001.bin"),
+    (System::PlayStation, "ps-30j", "scph5500.bin"),
+    (System::PlayStation, "ps-30a", "scph5501.bin"),
+    (System::PlayStation, "ps-30e", "scph5502.bin"),
+    (System::PlayStation, "ps-41a", "scph7001.bin"),
+    (System::PlayStation, "psone-45a", "scph101.bin"),
+];
+
+/// The file name emulators look for the BIOS entry `game` of `system`
+/// under, if it has one.
+pub fn standard_name(system: System, game: &str) -> Option<&'static str> {
+    STANDARD_NAMES
+        .iter()
+        .find(|(s, g, _)| *s == system && *g == game)
+        .map(|(_, _, name)| *name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_entry_is_unique_and_a_plain_file_name() {
+        let mut names = std::collections::BTreeSet::new();
+        let mut entries = std::collections::BTreeSet::new();
+        for (system, game, name) in STANDARD_NAMES {
+            assert!(names.insert(*name), "{name} is listed twice");
+            assert!(entries.insert((*system, *game)), "{game} is listed twice");
+            assert!(super::super::safe_name(name).is_some(), "{name}");
+            assert!(game.starts_with("[BIOS]") || system.is_disc(), "{game}");
+        }
+    }
+}
