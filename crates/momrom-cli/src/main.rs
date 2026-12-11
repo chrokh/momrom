@@ -356,7 +356,7 @@ fn copy_files(
 
     let (files, bytes) = match &written {
         Some(r) => (r.copied, r.bytes),
-        None => (plan.copies.len(), plan.bytes()),
+        None => (plan.files(), plan.bytes()),
     };
     let verb = if args.dry_run {
         "would be copied"

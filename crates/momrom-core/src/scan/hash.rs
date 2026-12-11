@@ -124,20 +124,20 @@ pub(super) struct Hashed {
 }
 
 #[derive(Default)]
-struct Hasher {
+pub(super) struct Hasher {
     size: u64,
     crc: crc32fast::Hasher,
     sha1: Sha1,
 }
 
 impl Hasher {
-    fn update(&mut self, data: &[u8]) {
+    pub(super) fn update(&mut self, data: &[u8]) {
         self.size += data.len() as u64;
         self.crc.update(data);
         self.sha1.update(data);
     }
 
-    fn finish(self) -> Hashes {
+    pub(super) fn finish(self) -> Hashes {
         Hashes {
             size: self.size,
             crc32: self.crc.finalize(),

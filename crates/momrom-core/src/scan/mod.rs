@@ -19,6 +19,7 @@
 
 mod archive;
 mod cache;
+mod chd;
 mod ecm;
 mod hash;
 #[cfg(test)]
@@ -38,6 +39,9 @@ pub(crate) use archive::{
 };
 pub use cache::{Cache, CacheSaving};
 pub use hash::{Hashes, HeaderKind};
+
+#[cfg(test)]
+pub(crate) use chd::write_test_chd;
 
 /// Builds ECM files for tests.
 #[cfg(test)]
@@ -70,6 +74,9 @@ pub struct ScannedFile {
     /// data de-interleaved), one per header the file seems to have. Usually
     /// none or one.
     pub headerless: Vec<Headerless>,
+    /// For a track in a CHD file, the hashes of the whole CHD, which is
+    /// what is copied. `None` for every other file.
+    pub container: Option<Hashes>,
 }
 
 /// A file that was found but not read, because the
@@ -132,6 +139,9 @@ impl Source {
 pub enum ArchiveFormat {
     Zip,
     SevenZip,
+    /// A CD image in a CHD file. Its entries are its tracks, named
+    /// `Track 01.bin` and so on. It is never unpacked: it is copied whole.
+    Chd,
 }
 
 impl ArchiveFormat {
@@ -140,6 +150,7 @@ impl ArchiveFormat {
         match ext.as_str() {
             "zip" => Some(ArchiveFormat::Zip),
             "7z" => Some(ArchiveFormat::SevenZip),
+            "chd" => Some(ArchiveFormat::Chd),
             _ => None,
         }
     }
@@ -150,6 +161,7 @@ impl fmt::Display for ArchiveFormat {
         f.write_str(match self {
             ArchiveFormat::Zip => "zip",
             ArchiveFormat::SevenZip => "7z",
+            ArchiveFormat::Chd => "CHD",
         })
     }
 }
@@ -610,7 +622,18 @@ impl Collected<'_> {
         {
             return false;
         }
+        // A CHD's own hashes are kept as an entry with no name.
+        let is_chd = archive == Some(ArchiveFormat::Chd);
+        let container = cached
+            .entries
+            .iter()
+            .find(|e| is_chd && e.name.is_empty())
+            .and_then(|e| e.hashed.as_ref())
+            .map(|h| h.hashes);
         for e in &cached.entries {
+            if is_chd && e.name.is_empty() {
+                continue;
+            }
             let source = match archive {
                 Some(format) => Source::Archived {
                     archive: path.to_path_buf(),
@@ -628,6 +651,7 @@ impl Collected<'_> {
                         source,
                         hashes: h.hashes,
                         headerless: h.headerless.clone(),
+                        container,
                     });
                 }
                 _ => self.unread.push(UnreadFile {
@@ -645,6 +669,7 @@ impl Collected<'_> {
             return match format {
                 ArchiveFormat::Zip => archive::scan_zip(self, path),
                 ArchiveFormat::SevenZip => archive::scan_7z(self, path),
+                ArchiveFormat::Chd => chd::scan_chd(self, path),
             };
         }
         let source = || Source::Loose {
@@ -697,7 +722,17 @@ impl Collected<'_> {
             source,
             hashes: h.hashes,
             headerless: h.headerless,
+            container: None,
         });
+    }
+
+    /// Like [`Collected::found`], for a track of a CHD whose own hashes are
+    /// `container`.
+    fn found_in_container(&mut self, source: Source, h: hash::Hashed, container: Hashes) {
+        self.found(source, h);
+        if let Some(f) = self.files.last_mut() {
+            f.container = Some(container);
+        }
     }
 
     fn problem(&mut self, path: &Path, entry: Option<String>, reason: ProblemReason) {

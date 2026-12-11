@@ -1501,3 +1501,64 @@ fn an_ecm_file_is_copied_as_the_image_it_holds() {
         b"sbi data"
     );
 }
+
+#[test]
+fn a_disc_in_a_chd_is_copied_whole_without_a_cue_sheet() {
+    let d = [redump_two_disc_game()];
+    let dir = temp_dir("chd");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // Both discs of Europe as CHDs, one with a LibCrypt file; the USA
+    // version's first disc too, which is incomplete and so left out.
+    crate::scan::write_test_chd(&input.join("q1.chd"), &[(false, &rom(2352 * 2, 1))]);
+    crate::scan::write_test_chd(&input.join("q2.chd"), &[(false, &rom(2352 * 2, 2))]);
+    crate::scan::write_test_chd(&input.join("usa.chd"), &[(false, &rom(2352 * 2, 3))]);
+    fs::write(input.join("q1.sbi"), b"sbi data").unwrap();
+
+    let (scan, mut p) = plan(&d, &input, &Filter::default());
+    assert!(p.generated.iter().all(|g| g.rom.is_none()), "no cue sheets");
+    assert_eq!(p.files(), 2);
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    leftovers::plan_leftovers(&mut p, &input, &scan, &matched);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    assert_eq!(written.copied, 2);
+
+    let folder = "roms/psx/Quest (Europe)";
+    assert_eq!(
+        files_in(&out),
+        [
+            "leftovers/usa.chd".to_string(),
+            format!("{folder}.m3u"),
+            format!("{folder}/Quest (Europe) (Disc 1).chd"),
+            format!("{folder}/Quest (Europe) (Disc 1).sbi"),
+            format!("{folder}/Quest (Europe) (Disc 2).chd"),
+        ]
+    );
+    assert_eq!(
+        fs::read(out.join(folder).join("Quest (Europe) (Disc 1).chd")).unwrap(),
+        fs::read(input.join("q1.chd")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(out.join(format!("{folder}.m3u"))).unwrap(),
+        "Quest (Europe)/Quest (Europe) (Disc 1).chd\nQuest (Europe)/Quest (Europe) (Disc 2).chd\n"
+    );
+
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    assert!(
+        files.contains(&format!(
+            "q1.chd › Track 01.bin,4704,{:08x},taken,verified,psx,Quest (Europe),{}",
+            crc32fast::hash(&rom(2352 * 2, 1)),
+            csv_path(&[
+                "roms",
+                "psx",
+                "Quest (Europe)",
+                "Quest (Europe) (Disc 1).chd"
+            ])
+        )),
+        "{files}"
+    );
+}

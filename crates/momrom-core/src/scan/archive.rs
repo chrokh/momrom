@@ -183,6 +183,7 @@ pub(crate) fn read_entries(
     match format {
         ArchiveFormat::Zip => read_zip_entries(path, wanted),
         ArchiveFormat::SevenZip => read_7z_entries(path, wanted),
+        ArchiveFormat::Chd => Err(not_unpacked()),
     }
 }
 
@@ -317,5 +318,14 @@ pub(crate) fn extract_entries(
                 })
                 .map_err(reason)
         }
+        ArchiveFormat::Chd => Err(not_unpacked()),
+    }
+}
+
+/// CHD files are always copied whole, never unpacked.
+fn not_unpacked() -> ProblemReason {
+    ProblemReason::BadArchive {
+        format: ArchiveFormat::Chd,
+        message: "CHD files are copied whole, not unpacked".to_string(),
     }
 }
