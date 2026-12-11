@@ -321,6 +321,11 @@ pub struct Plan {
     pub leftovers: Vec<LeftoverCopy>,
     /// Input files that should go to [`LEFTOVERS_FOLDER`] but cannot.
     pub leftovers_skipped: Vec<SkippedLeftover>,
+    /// The plan was made from DATs cut down to a game list (`1g1r
+    /// --games`, see [`crate::game_list`]), so a file that matches nothing
+    /// may be a ROM of a game that is not on the list: the reports say
+    /// [`report::NOT_ON_LIST`] instead of [`report::NOT_IN_DATS`].
+    pub game_list: bool,
 }
 
 impl Plan {
@@ -821,7 +826,12 @@ fn with_extension(name: &str, ext: &str) -> String {
 /// The folder for a system, named as Knulli (and Batocera) name their ROM
 /// folders, e.g. `snes` or `megadrive`.
 pub fn system_folder(dat: &Dat) -> &'static str {
-    match dat.system {
+    folder_of(dat.system)
+}
+
+/// The folder a system's games go in, under `roms/`: Knulli's name.
+pub fn folder_of(system: System) -> &'static str {
+    match system {
         System::Nes => "nes",
         System::Snes => "snes",
         System::MegaDrive => "megadrive",

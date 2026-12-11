@@ -462,6 +462,28 @@ pub fn select(
     filter: &Filter,
     ranking: &Ranking,
 ) -> Vec<GroupChoice> {
+    select_groups(dats, matched, filter, ranking, false)
+}
+
+/// Like [`select`], for DATs cut down to a game list (`1g1r --games`):
+/// every group is the user's own pick, so a group with no allowed version
+/// and nothing found is not left out but red, and the user sees it.
+pub fn select_listed(
+    dats: &[Dat],
+    matched: &MatchReport,
+    filter: &Filter,
+    ranking: &Ranking,
+) -> Vec<GroupChoice> {
+    select_groups(dats, matched, filter, ranking, true)
+}
+
+fn select_groups(
+    dats: &[Dat],
+    matched: &MatchReport,
+    filter: &Filter,
+    ranking: &Ranking,
+    keep_every_group: bool,
+) -> Vec<GroupChoice> {
     let found: HashMap<(usize, GameId), &FoundGame> =
         matched.games.iter().map(|g| ((g.dat, g.game), g)).collect();
     let mut out = Vec::new();
@@ -550,7 +572,7 @@ pub fn select(
                     Vec::new(),
                     Vec::new(),
                 ),
-                None if !allowed.is_empty() => (
+                None if !allowed.is_empty() || keep_every_group => (
                     TrafficLight::Red,
                     None,
                     allowed.clone(),

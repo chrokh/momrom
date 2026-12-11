@@ -9,6 +9,7 @@ use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::TrafficLight;
 use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
+use momrom_core::game_list::{self, GameList};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
 use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
 use momrom_core::scan::{
@@ -62,6 +63,13 @@ struct OneGameOneRomArgs {
     /// E.g. `--priority region` ranks region above original vs. re-release.
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     priority: Vec<Criterion>,
+
+    /// Only these games: a text file with one title per line, e.g. `Quest`,
+    /// or `snes/Quest` for one system. For a small collection, e.g. for a
+    /// handheld. Titles must match whole, ignoring case and punctuation;
+    /// lines that match nothing stop the run, with suggestions.
+    #[arg(long, value_name = "FILE")]
+    games: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -112,15 +120,15 @@ struct CommonArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let (name, args, order, leftovers) = match &cli.command {
+    let (name, args, order, leftovers, games) = match &cli.command {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
-            Ok(order) => ("1g1r", &a.common, Some(order), false),
+            Ok(order) => ("1g1r", &a.common, Some(order), false, a.games.as_deref()),
             Err(e) => {
                 eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         },
-        Command::Clean(a) => ("clean", &a.common, None, a.copy_leftovers),
+        Command::Clean(a) => ("clean", &a.common, None, a.copy_leftovers, None),
     };
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -132,7 +140,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let loaded = match dat::load(&args.dat) {
+    let mut loaded = match dat::load(&args.dat) {
         Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
@@ -199,6 +207,15 @@ fn main() -> ExitCode {
             }
         },
     };
+    // 1g1r --games: cut the DATs down to the games on the list, before
+    // scanning, so only files that can be one of them are read.
+    if let Some(path) = games {
+        match pick_games(path, &loaded.dats) {
+            Some(dats) => loaded.dats = dats,
+            None => return ExitCode::FAILURE,
+        }
+    }
+
     let index = Index::new(&loaded.dats);
     println!();
     let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
@@ -225,7 +242,11 @@ fn main() -> ExitCode {
                 regions: filter.regions.clone().unwrap_or_default(),
                 languages: filter.languages.clone().unwrap_or_default(),
             };
-            let choices = select::select(&loaded.dats, &matched, &filter, &ranking);
+            let choices = if games.is_some() {
+                select::select_listed(&loaded.dats, &matched, &filter, &ranking)
+            } else {
+                select::select(&loaded.dats, &matched, &filter, &ranking)
+            };
             let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);
             (plan, Some(choices))
         }
@@ -234,6 +255,7 @@ fn main() -> ExitCode {
             None,
         ),
     };
+    plan.game_list = games.is_some();
     // clean --copy-leftovers: what is not in the collection goes to leftovers/,
     // so the input can be deleted. Without it, only count what is left behind.
     let mut left_behind = 0;
@@ -894,6 +916,68 @@ fn problem_name(input: &Path, p: &ScanProblem) -> String {
     match &p.entry {
         Some(entry) => format!("{path} › {}", ui::safe(entry)),
         None => path,
+    }
+}
+
+/// Read the game list and cut the DATs down to the games it picks. `None`
+/// (after printing why) if the list cannot be read, names no games, or has
+/// lines that match no game.
+fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
+    println!();
+    println!(
+        "{}  {}",
+        paint(BOLD, "📋 Game list"),
+        paint(DIM, ui::safe(path.display()))
+    );
+    let text = match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(e) => {
+            eprintln!(
+                "{} could not read the game list: {}",
+                paint(ERROR, "✗ error:"),
+                ui::safe(e)
+            );
+            return None;
+        }
+    };
+    let list = GameList::parse(&text);
+    if list.entries.is_empty() {
+        eprintln!(
+            "{} the game list names no games. Write one title per line, e.g. `Quest`, or `snes/Quest` for one system.",
+            paint(ERROR, "✗ error:")
+        );
+        return None;
+    }
+    match game_list::resolve(&list, dats) {
+        Ok(picked) => {
+            println!(
+                "  {} {} picked by {}",
+                paint(OK, "✓"),
+                ui::plural(picked.len(), "game", "games"),
+                ui::plural(list.entries.len(), "line", "lines"),
+            );
+            Some(game_list::retain(dats, &picked))
+        }
+        Err(e) => {
+            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(&e));
+            for u in &e.0 {
+                eprintln!(
+                    "    line {}: {}  {}",
+                    u.entry.line,
+                    ui::safe(&u.entry.text),
+                    paint(DIM, ui::safe(&u.problem))
+                );
+            }
+            let names: Vec<&str> = dat::System::ALL
+                .into_iter()
+                .map(output::folder_of)
+                .collect();
+            eprintln!(
+                "  Name a system before a `/`, e.g. `snes/Quest`: {}",
+                names.join(", ")
+            );
+            None
+        }
     }
 }
 

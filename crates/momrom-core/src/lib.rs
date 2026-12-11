@@ -24,6 +24,7 @@
 //! and output is always plain copies into an empty or new folder.
 
 pub mod dat;
+pub mod game_list;
 pub mod matching;
 pub mod output;
 pub mod scan;
