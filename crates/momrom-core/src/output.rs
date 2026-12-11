@@ -8,23 +8,27 @@
 //! live here, so export profiles can be added later without touching the
 //! rest of the engine.
 //!
-//! Rules: the output folder must be empty or not exist, it must not be
-//! inside the input folder (or the other way around), files are always plain
-//! copies, nothing in the output is ever deleted or replaced, and
-//! `--dry-run` writes nothing.
+//! Rules: the output folder must not be inside the input folder (or the
+//! other way around), and it must be empty, not exist, or hold an earlier
+//! run of the same plan (see [`check_output`]). Files are always plain
+//! copies, nothing in the output is ever deleted or replaced (except
+//! momrom's own two reports), and `--dry-run` writes nothing.
 //!
 //! Use it in these steps:
 //!
 //! 1. [`check_folders`], before any other work, also for a dry run.
-//! 2. [`plan_clean`]: what would be copied where, and which versions were
-//!    filtered out. Nothing is written; a dry run stops here.
+//! 2. [`plan_clean`] or [`plan_1g1r`]: what would be copied where, and which
+//!    versions were filtered out. Nothing is written.
 //! 3. For `clean`, optionally [`plan_leftovers`]: add the input files that
 //!    go to `leftovers/`.
-//! 4. [`space`]: whether the output's disk has room for the plan, also for
-//!    a dry run.
-//! 5. [`write`]: perform the plan. It checks the folders again first, and
-//!    stops at the first copy that does not fit on the disk.
-//! 6. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
+//! 4. [`check_output`]: whether the output folder fits the plan, and which
+//!    planned files an earlier run already wrote, also for a dry run.
+//! 5. [`space`]: whether the output's disk has room for the rest of the
+//!    plan, also for a dry run. A dry run stops here.
+//! 6. [`write`]: perform the plan. It checks the folders again first, skips
+//!    what is already there, and stops at the first copy that does not fit
+//!    on the disk.
+//! 7. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
 //!    and to every input file, written as two CSV files in the root of the
 //!    output folder.
 
@@ -43,8 +47,10 @@ use crate::select::{Exclusion, Filter, GroupChoice};
 mod bios;
 mod leftovers;
 mod report;
+mod resume;
 
 pub use bios::standard_name;
+pub use resume::{Existing, Misfit, MisfitFile, check_output};
 
 pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_leftovers};
 
@@ -63,15 +69,6 @@ pub const BIOS_FOLDER: &str = "bios";
 /// The root folder for input files whose content is not in the output.
 pub const LEFTOVERS_FOLDER: &str = "leftovers";
 
-/// Files that operating systems put in folders on their own. An output
-/// folder that holds only these counts as empty, and they are left alone.
-fn is_os_clutter(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        ".ds_store" | "thumbs.db" | "desktop.ini"
-    )
-}
-
 /// Why the input and output folders cannot be used. Checked before any
 /// other work.
 #[derive(Debug, thiserror::Error)]
@@ -84,11 +81,18 @@ pub enum FolderError {
     },
     #[error("the output {} is a file, not a folder. Choose a new folder.", path.display())]
     NotAFolder { path: PathBuf },
+    /// The output folder holds files that this run would not write, or
+    /// with other content, so it is not an earlier run of the same plan.
     #[error(
-        "the output folder {} is not empty. momrom never overwrites or deletes files; choose a new folder or empty this one.",
-        path.display()
+        "the output folder {} holds {} that this run would not write, so it cannot continue there. momrom never overwrites or deletes files; choose a new folder, or move {} out of this one.",
+        path.display(),
+        if files.len() == 1 { "a file".to_string() } else { format!("{} files", files.len()) },
+        if files.len() == 1 { "it" } else { "them" }
     )]
-    NotEmpty { path: PathBuf },
+    DoesNotFit {
+        path: PathBuf,
+        files: Vec<MisfitFile>,
+    },
     #[error(
         "the input and output are the same folder ({}). momrom never changes your files; choose a new, empty output folder.",
         path.display()
@@ -109,7 +113,7 @@ pub enum FolderError {
     /// The disk filled up while writing. Copying stopped there; what was
     /// copied stays, and the copy that did not fit was removed.
     #[error(
-        "the disk with the output folder {} is full. Copying stopped after {copied} file(s); free up space and run again into a new, empty folder.",
+        "the disk with the output folder {} is full. Copying stopped after {copied} file(s); free up space and run the same command again to continue.",
         path.display()
     )]
     DiskFull { path: PathBuf, copied: usize },
@@ -117,8 +121,8 @@ pub enum FolderError {
 
 /// Check that `output` can be written to, before reading DATs or scanning.
 ///
-/// - `output` must be an empty folder or not exist. A folder that holds only
-///   OS clutter (`.DS_Store`, `Thumbs.db`, `desktop.ini`) counts as empty.
+/// - `output` must be a folder or not exist. Whether what it holds fits the
+///   run is checked once the plan is made, by [`check_output`].
 /// - Neither folder may be inside the other, compared after resolving links
 ///   and `..`, so a later run never scans its own copies.
 ///
@@ -153,17 +157,7 @@ pub fn check_folders(input: &Path, output: &Path) -> Result<(), FolderError> {
         Ok(meta) if !meta.is_dir() => Err(FolderError::NotAFolder {
             path: output.to_path_buf(),
         }),
-        Ok(_) => {
-            for entry in fs::read_dir(output).map_err(io_err(output))? {
-                let entry = entry.map_err(io_err(output))?;
-                if !is_os_clutter(&entry.file_name().to_string_lossy()) {
-                    return Err(FolderError::NotEmpty {
-                        path: output.to_path_buf(),
-                    });
-                }
-            }
-            Ok(())
-        }
+        Ok(_) => Ok(()),
     }
 }
 
@@ -935,13 +929,20 @@ pub struct WriteReport {
     pub followers_copied: usize,
     /// Followers that could not be copied.
     pub followers_failed: Vec<LeftoverFailure>,
+    /// Number of planned files that an earlier run already wrote, and that
+    /// were left as they are (see [`check_output`]). They count as copied.
+    pub already: usize,
+    /// Their total size.
+    pub already_bytes: u64,
 }
 
 /// Copy the files in `plan` into `output`, which is created if needed.
 ///
-/// [`check_folders`] runs first, so this never writes into a folder that is
-/// not empty. Every copy is a new, plain file: an existing file is never
-/// replaced. The data is streamed, never held in memory whole, and checked
+/// `existing` is what [`check_output`] found: those files are left as they
+/// are. [`check_folders`] runs first, and the folder must still hold
+/// nothing but those files and momrom's reports, so this never writes into
+/// a folder that was not checked. Every copy is a new, plain file: an
+/// existing file is never replaced. The data is streamed, never held in memory whole, and checked
 /// against the size, CRC32 and SHA1 from the scan; a copy that does not match
 /// or fails part-way is removed again, so the copy is byte-identical to what
 /// was verified. Nothing else is ever deleted. Archives are opened once each,
@@ -950,18 +951,33 @@ pub fn write(
     plan: &Plan,
     input: &Path,
     output: &Path,
+    existing: &Existing,
     mut on_event: impl FnMut(WriteEvent<'_>),
 ) -> Result<WriteReport, FolderError> {
     check_folders(input, output)?;
+    resume::still_fits(plan, output, existing)?;
     fs::create_dir_all(output).map_err(|source| FolderError::Io {
         path: output.to_path_buf(),
         source,
     })?;
 
+    let total = plan.copies.len();
+    let mut done = 0;
+    let mut report = WriteReport {
+        already: existing.files(),
+        already_bytes: existing.bytes(),
+        ..WriteReport::default()
+    };
+    // Files an earlier run wrote are done already.
+    for copy in plan.copies.iter().filter(|c| existing.contains(&c.dest)) {
+        done += 1;
+        on_event(WriteEvent::Progress { copy, done, total });
+    }
+
     // Group copies by the file on disk, keeping the order of first use.
     let mut groups: Vec<(&Path, Vec<&PlannedCopy>)> = Vec::new();
     let mut by_path: BTreeMap<&Path, usize> = BTreeMap::new();
-    for copy in &plan.copies {
+    for copy in plan.copies.iter().filter(|c| !existing.contains(&c.dest)) {
         let path = copy.source.path();
         let i = *by_path.entry(path).or_insert_with(|| {
             groups.push((path, Vec::new()));
@@ -970,9 +986,6 @@ pub fn write(
         groups[i].1.push(copy);
     }
 
-    let total = plan.copies.len();
-    let mut done = 0;
-    let mut report = WriteReport::default();
     // Copies that share a destination (the tracks of a CHD) write it once.
     let mut done_dests: BTreeMap<&Path, Result<(), CopyError>> = BTreeMap::new();
     for (path, copies) in groups {
@@ -1014,7 +1027,11 @@ pub fn write(
         }
     }
 
-    for file in &plan.generated {
+    for file in plan
+        .generated
+        .iter()
+        .filter(|g| !existing.contains(&g.dest))
+    {
         match write_new(&output.join(&file.dest), &file.content) {
             Ok(()) => report.generated += 1,
             Err(error) => report.generated_failed.push(GeneratedFailure {
@@ -1030,7 +1047,13 @@ pub fn write(
     {
         return Err(disk_full(output, &report));
     }
-    let (copied, _, failed) = leftovers::write_leftovers(&plan.followers, output, |_| {});
+    let todo = |list: &[LeftoverCopy]| -> Vec<LeftoverCopy> {
+        list.iter()
+            .filter(|c| !existing.contains(&c.dest))
+            .cloned()
+            .collect()
+    };
+    let (copied, _, failed) = leftovers::write_leftovers(&todo(&plan.followers), output, |_| {});
     report.followers_copied = copied;
     report.followers_failed = failed;
     if report
@@ -1041,9 +1064,10 @@ pub fn write(
         return Err(disk_full(output, &report));
     }
 
-    let total = plan.leftovers.len();
+    let leftovers = todo(&plan.leftovers);
+    let total = leftovers.len();
     let mut done = 0;
-    let (copied, bytes, failed) = leftovers::write_leftovers(&plan.leftovers, output, |copy| {
+    let (copied, bytes, failed) = leftovers::write_leftovers(&leftovers, output, |copy| {
         done += 1;
         on_event(WriteEvent::Leftover { copy, done, total });
     });
@@ -1074,7 +1098,7 @@ fn disk_full(output: &Path, report: &WriteReport) -> FolderError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Space {
     /// Bytes the copies, the files momrom writes itself and the leftovers
-    /// take, not counting the reports.
+    /// take, not counting the reports or what an earlier run already wrote.
     pub needed: u64,
     /// Bytes free for this user on the disk the output folder is on (or
     /// would be created on). On macOS this leaves out "purgeable" space,
@@ -1091,8 +1115,8 @@ impl Space {
 /// How much room `plan` needs in `output`, and how much there is. Run it
 /// before [`write`], also for a dry run, so a run that would fill the disk
 /// stops before it writes anything.
-pub fn space(plan: &Plan, output: &Path) -> Result<Space, FolderError> {
-    let needed = plan.bytes()
+pub fn space(plan: &Plan, output: &Path, existing: &Existing) -> Result<Space, FolderError> {
+    let all = plan.bytes()
         + plan.leftovers_bytes()
         + plan.followers.iter().map(|f| f.size).sum::<u64>()
         + plan
@@ -1100,6 +1124,7 @@ pub fn space(plan: &Plan, output: &Path) -> Result<Space, FolderError> {
             .iter()
             .map(|g| g.content.len() as u64)
             .sum::<u64>();
+    let needed = all.saturating_sub(existing.bytes());
     // The output may not exist yet: ask about the nearest folder that does.
     let mut dir = output;
     while !dir.exists() {

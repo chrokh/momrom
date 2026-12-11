@@ -256,7 +256,7 @@ fn clean_copies_verified_files_with_dat_names() {
         run.stdout.contains("1 other file is not in the output.")
             && run
                 .stdout
-                .contains("run clean again with --copy-leftovers into a new, empty folder"),
+                .contains("run the same command again with --copy-leftovers"),
         "{}",
         run.stdout
     );
@@ -419,30 +419,68 @@ fn filters_leave_out_versions() {
 }
 
 #[test]
-fn output_folder_is_checked_before_anything_else() {
-    let dir = temp_dir("not-empty");
-    let input = dir.join("in");
-    let output = dir.join("out");
-    std::fs::create_dir_all(&input).unwrap();
-    std::fs::create_dir_all(&output).unwrap();
-    std::fs::write(output.join("keep.txt"), b"mine").unwrap();
-    for extra in [&[][..], &["--dry-run"][..]] {
-        // The DAT does not exist: the folder check comes first.
+fn the_same_run_continues_and_a_folder_that_does_not_fit_is_refused() {
+    let first = clean_run("again", &matching_dat(), &[]);
+    assert!(first.success, "{}{}", first.stdout, first.stderr);
+    let (input, output) = (first.dir.join("in"), first.dir.join("out"));
+    let again = |extra: &[&str]| {
         let out = momrom()
             .arg("clean")
             .args(extra)
-            .args(["--dat", "does-not-exist.xml"])
+            .arg("--dat")
+            .arg(first.dir.join("snes.dat"))
             .arg(&input)
             .arg(&output)
+            .env("NO_COLOR", "1")
             .output()
             .unwrap();
-        assert!(!out.status.success());
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("never overwrites or deletes files"), "{err}");
-        assert!(!err.contains("does-not-exist.xml"), "{err}");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let report = std::fs::read(output.join("momrom-games.csv")).unwrap();
+
+    // Running the same command again copies nothing and gives the same
+    // reports.
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let (ok, stdout, stderr) = again(extra);
+        assert!(ok, "{stdout}{stderr}");
+        assert!(
+            stdout.contains("1 file (4 B) already in the output from an earlier run"),
+            "{stdout}"
+        );
+        assert!(stdout.contains("0 files"), "{stdout}");
+    }
+    assert_eq!(
+        std::fs::read(output.join("momrom-games.csv")).unwrap(),
+        report
+    );
+
+    // A file this run would not write: refused before writing, also for a
+    // dry run, and left alone.
+    std::fs::write(output.join("keep.txt"), b"mine").unwrap();
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let (ok, stdout, stderr) = again(extra);
+        assert!(!ok, "{stdout}");
+        assert!(
+            stderr.contains("never overwrites or deletes files"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("keep.txt  not part of this run"),
+            "{stderr}"
+        );
     }
     assert_eq!(std::fs::read(output.join("keep.txt")).unwrap(), b"mine");
+}
 
+#[test]
+fn output_folder_is_checked_before_anything_else() {
+    let dir = temp_dir("nested");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
     let out = momrom()
         .args(["clean", "--dat", "does-not-exist.xml"])
         .arg(&input)

@@ -300,7 +300,7 @@ pub enum ScanError {
 }
 
 /// Files that operating systems create on their own. They are skipped.
-fn is_os_clutter(name: &str) -> bool {
+pub(crate) fn is_os_clutter(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     // `._name`: macOS metadata on drives that are not formatted for macOS.
     matches!(lower.as_str(), ".ds_store" | "thumbs.db" | "desktop.ini") || name.starts_with("._")
