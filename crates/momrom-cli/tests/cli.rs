@@ -452,6 +452,9 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
         std::fs::read(out.join(SNES).join("Space Game (USA).sfc")).unwrap(),
         b"abcd"
     );
+    // Only clean copies leftovers; the damaged zip stays behind.
+    assert!(!out.join("unknown").exists());
+    assert!(!run.stdout.contains("unknown/"), "{}", run.stdout);
     let games = std::fs::read_to_string(out.join("momrom-games.csv")).unwrap();
     let lines: Vec<_> = games.lines().collect();
     assert_eq!(lines.len(), 2, "{games}");

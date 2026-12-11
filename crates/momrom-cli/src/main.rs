@@ -35,7 +35,19 @@ enum Command {
     /// Copy every verified file into a clean folder. Every region and
     /// language is kept unless you filter with --regions or --languages;
     /// demos, betas and the like are left out unless you --include them.
-    Clean(CommonArgs),
+    /// Everything else goes to unknown/, so you can delete the input after.
+    Clean(CleanArgs),
+}
+
+#[derive(Debug, Args)]
+struct CleanArgs {
+    #[command(flatten)]
+    common: CommonArgs,
+
+    /// Don't copy the input files whose content is not in the collection
+    /// (unknown files, betas, ...) to unknown/ in the output folder.
+    #[arg(long)]
+    no_unknown: bool,
 }
 
 #[derive(Debug, Args)]
@@ -84,13 +96,6 @@ struct CommonArgs {
     #[arg(long)]
     no_cache: bool,
 
-    /// Don't copy leftover input files to unknown/ in the output folder.
-    /// By default, clean copies every file whose content is not in the
-    /// collection there (so the input can be deleted), and 1g1r every file
-    /// it doesn't recognize.
-    #[arg(long)]
-    no_unknown: bool,
-
     /// List the files behind each count, e.g. which could not be read and
     /// why.
     #[arg(long, short)]
@@ -105,15 +110,15 @@ struct CommonArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let (name, args, order) = match &cli.command {
+    let (name, args, order, unknown) = match &cli.command {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
-            Ok(order) => ("1g1r", &a.common, Some(order)),
+            Ok(order) => ("1g1r", &a.common, Some(order), false),
             Err(e) => {
                 eprintln!("{} {e}", paint(ERROR, "✗ error:"));
                 return ExitCode::FAILURE;
             }
         },
-        Command::Clean(args) => ("clean", args, None),
+        Command::Clean(a) => ("clean", &a.common, None, !a.no_unknown),
     };
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -227,21 +232,17 @@ fn main() -> ExitCode {
             None,
         ),
     };
-    let which = if choices.is_some() {
-        output::Leftovers::Unrecognized
-    } else {
-        output::Leftovers::All
-    };
-    output::plan_unknown(&mut plan, &args.input, &report, &matched, which);
-    // With --no-unknown, only count what is left behind.
-    let left_behind = if args.no_unknown {
-        let n = plan.unknown.len() + plan.unknown_skipped.len();
-        plan.unknown.clear();
-        plan.unknown_skipped.clear();
-        n
-    } else {
-        0
-    };
+    // clean: what is not in the collection goes to unknown/, so the input
+    // can be deleted. With --no-unknown, only count what is left behind.
+    let mut left_behind = 0;
+    if choices.is_none() {
+        output::plan_unknown(&mut plan, &args.input, &report, &matched);
+        if !unknown {
+            left_behind = plan.unknown.len() + plan.unknown_skipped.len();
+            plan.unknown.clear();
+            plan.unknown_skipped.clear();
+        }
+    }
     println!();
     copy_files(
         args,
@@ -422,8 +423,7 @@ fn copy_files(
         }
     }
 
-    // Whether the input could be deleted now (clean only: 1g1r leaves known
-    // versions out on purpose).
+    // Whether the input could be deleted now (clean only).
     if left_behind > 0 {
         println!(
             "  {} {} not copied, because of --no-unknown",

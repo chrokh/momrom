@@ -2,8 +2,8 @@
 //!
 //! Layout, like Knulli's `userdata` folder: games in
 //! `<out>/roms/<system>/<DAT name>.<ext>` (e.g. `roms/snes/`), BIOS files in
-//! `<out>/bios/<system>/`, and input files whose content is not in the
-//! output in `<out>/unknown/` (see [`plan_unknown`]). All naming decisions
+//! `<out>/bios/<system>/`, and (`clean` only) input files whose content is
+//! not in the output in `<out>/unknown/` (see [`plan_unknown`]). All naming decisions
 //! live here, so export profiles can be added later without touching the
 //! rest of the engine.
 //!
@@ -17,8 +17,8 @@
 //! 1. [`check_folders`], before any other work, also for a dry run.
 //! 2. [`plan_clean`]: what would be copied where, and which versions were
 //!    filtered out. Nothing is written; a dry run stops here.
-//! 3. Optionally [`plan_unknown`]: add the input files that go to
-//!    `unknown/`.
+//! 3. For `clean`, optionally [`plan_unknown`]: add the input files that
+//!    go to `unknown/`.
 //! 4. [`write`]: perform the plan. It checks the folders again first.
 //! 5. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
 //!    and to every input file, written as two CSV files in the root of the
@@ -42,7 +42,7 @@ mod unknown;
 pub use report::{
     FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
 };
-pub use unknown::{Kept, Leftovers, SkippedUnknown, UnknownCopy, UnknownFailure, plan_unknown};
+pub use unknown::{Kept, SkippedUnknown, UnknownCopy, UnknownFailure, plan_unknown};
 
 /// The root folder for games, with one folder per system.
 pub const ROMS_FOLDER: &str = "roms";

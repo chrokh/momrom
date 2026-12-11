@@ -1126,23 +1126,19 @@ fn leftovers_input(name: &str) -> (PathBuf, PathBuf, Vec<Dat>) {
     (dir, input, d)
 }
 
-fn plan_with_leftovers(
-    dats: &[Dat],
-    input: &Path,
-    which: Leftovers,
-) -> (ScanReport, MatchReport, Plan) {
+fn plan_with_leftovers(dats: &[Dat], input: &Path) -> (ScanReport, MatchReport, Plan) {
     let index = Index::new(dats);
     let scan = crate::scan::scan(input, |_| {}).unwrap();
     let matched = matching::match_files(dats, &index, &scan);
     let mut plan = plan_clean(dats, &scan, &matched, &Filter::default());
-    plan_unknown(&mut plan, input, &scan, &matched, which);
+    plan_unknown(&mut plan, input, &scan, &matched);
     (scan, matched, plan)
 }
 
 #[test]
 fn clean_copies_everything_not_in_the_collection_to_unknown() {
     let (dir, input, d) = leftovers_input("unknown-clean");
-    let (scan, matched, p) = plan_with_leftovers(&d, &input, Leftovers::All);
+    let (scan, matched, p) = plan_with_leftovers(&d, &input);
     assert!(p.unknown_skipped.is_empty(), "{:?}", p.unknown_skipped);
     let out = dir.join("out");
     let written = write(&p, &input, &out, |_| {}).unwrap();
@@ -1214,23 +1210,6 @@ fn clean_copies_everything_not_in_the_collection_to_unknown() {
 }
 
 #[test]
-fn one_game_one_rom_copies_only_unrecognized_files_to_unknown() {
-    let (dir, input, d) = leftovers_input("unknown-1g1r");
-    let (_, _, p) = plan_with_leftovers(&d, &input, Leftovers::Unrecognized);
-    let dests: Vec<_> = p.unknown.iter().map(|c| c.dest.clone()).collect();
-    // The beta is a known ROM, so it stays out.
-    assert_eq!(
-        dests,
-        [
-            PathBuf::from("unknown/broken.zip"),
-            PathBuf::from("unknown/notes.txt"),
-            PathBuf::from("unknown/sub/mix/docs/readme.txt"),
-        ]
-    );
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn archive_folders_fall_back_to_the_full_name_and_unsafe_entries_are_skipped() {
     let dir = temp_dir("unknown-names");
     let input = dir.join("in");
@@ -1242,7 +1221,7 @@ fn archive_folders_fall_back_to_the_full_name_and_unsafe_entries_are_skipped() {
         &[("b.txt", b"b"), ("../evil.txt", b"x")],
     );
     let d = [dat(&[])];
-    let (_, _, p) = plan_with_leftovers(&d, &input, Leftovers::All);
+    let (_, _, p) = plan_with_leftovers(&d, &input);
     let dests: Vec<_> = p.unknown.iter().map(|c| c.dest.clone()).collect();
     assert_eq!(
         dests,

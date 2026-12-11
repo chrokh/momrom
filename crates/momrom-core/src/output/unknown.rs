@@ -1,13 +1,12 @@
 //! Input files whose content is not in the output, copied to
 //! [`UNKNOWN_FOLDER`] so that nothing from the input is left behind.
 //!
-//! - With [`Leftovers::All`] (`clean`), every loose file and archive entry
-//!   whose content is not in the collection goes here: files that were not
-//!   recognized, could not be read, or were filtered out. Duplicates don't,
-//!   because their content is already in the output.
-//! - With [`Leftovers::Unrecognized`] (`1g1r`), only files that were not
-//!   recognized or could not be read. Known ROMs that were not picked stay
-//!   out, since a 1G1R collection leaves most versions out on purpose.
+//! Only `clean` does this, so that the input can be deleted afterwards.
+//!
+//! - Every loose file and archive entry whose content is not in the
+//!   collection goes here: files that were not recognized, could not be
+//!   read, or were filtered out. Duplicates don't, because their content is
+//!   already in the output.
 //! - Each file keeps its path relative to the input folder.
 //! - Archives are unpacked, and only the entries that are not in the output
 //!   are copied, into a folder named after the archive (`games/mix.zip`
@@ -64,34 +63,15 @@ pub struct UnknownFailure {
     pub error: CopyError,
 }
 
-/// Which input files go to [`UNKNOWN_FOLDER`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Leftovers {
-    /// Every file whose content is not in the output (`clean`).
-    All,
-    /// Only files that were not recognized or could not be read (`1g1r`).
-    Unrecognized,
-}
-
 /// Add to `plan` the input files that go to [`UNKNOWN_FOLDER`]: see the
 /// module docs. `plan` must already hold the ROM copies, and `input` is the
 /// folder that was scanned.
-pub fn plan_unknown(
-    plan: &mut Plan,
-    input: &Path,
-    scan: &ScanReport,
-    matched: &MatchReport,
-    which: Leftovers,
-) {
+pub fn plan_unknown(plan: &mut Plan, input: &Path, scan: &ScanReport, matched: &MatchReport) {
     // Files that stay out: every copied file, and every duplicate of a ROM
     // whose chosen file is copied, since their content is in the output.
-    // With `Unrecognized`, every file that verified a ROM.
     let mut in_output: HashSet<FileId> = plan.copies.iter().map(|c| c.file).collect();
     for g in matched.all() {
         for r in &g.roms {
-            if which == Leftovers::Unrecognized {
-                in_output.insert(r.chosen.file);
-            }
             if in_output.contains(&r.chosen.file) {
                 in_output.extend(r.duplicates.iter().map(|d| d.file));
             }
