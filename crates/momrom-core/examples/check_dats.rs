@@ -119,6 +119,26 @@ fn main() -> ExitCode {
                 paint(WARN, format!("⚠ {}", plural(d.warnings.len(), "note")))
             ));
         }
+        if d.system.is_disc() {
+            // How many cue sheets momrom can write itself, so the user's own
+            // cue sheets are not needed.
+            let is_cue = |r: &&dat::Rom| r.name.to_ascii_lowercase().ends_with(".cue");
+            let cues = d.games.iter().flat_map(|g| &g.roms).filter(is_cue);
+            let (total, written) = cues.fold((0, 0), |(t, w), r| {
+                (t + 1, w + usize::from(r.generated.is_some()))
+            });
+            line.push_str(&format!(
+                "  {}",
+                paint(
+                    DIM,
+                    format!(
+                        "{} of {} cue sheets can be written",
+                        count(written),
+                        count(total)
+                    )
+                )
+            ));
+        }
         println!("{line}");
         for p in check_groups(d) {
             problems.push(format!("{}: {p}", d.system.short_name()));
