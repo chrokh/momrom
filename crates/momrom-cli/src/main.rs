@@ -138,7 +138,7 @@ fn main() -> ExitCode {
                 "--regions Europe,USA,World --languages Sv,En",
                 vec![
                     ("Regions", list(dat::regions_in(&loaded.dats))),
-                    ("Languages", list(select::languages_in(&loaded.dats))),
+                    ("Languages", select::language_list(&loaded.dats).join(", ")),
                 ],
             ),
             (None, _) => (
@@ -149,7 +149,7 @@ fn main() -> ExitCode {
             _ => (
                 "the languages",
                 "--languages Sv,En",
-                vec![("Languages", list(select::languages_in(&loaded.dats)))],
+                vec![("Languages", select::language_list(&loaded.dats).join(", "))],
             ),
         };
         eprintln!(

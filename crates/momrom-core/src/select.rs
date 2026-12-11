@@ -247,6 +247,27 @@ pub fn languages_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// The languages in the DATs for showing to the user: base codes, each
+/// with its variants in parentheses, e.g. `De`, `En (En-GB, En-US)`.
+pub fn language_list(dats: &[Dat]) -> Vec<String> {
+    let all = all_languages_in(dats);
+    languages_in(dats)
+        .into_iter()
+        .map(|base| {
+            let variants: Vec<&str> = all
+                .iter()
+                .filter(|l| l.as_str() != base && base_language(l) == base)
+                .map(String::as_str)
+                .collect();
+            if variants.is_empty() {
+                base
+            } else {
+                format!("{base} ({})", variants.join(", "))
+            }
+        })
+        .collect()
+}
+
 /// Every language code in the DATs, variants such as `En-GB` included.
 fn all_languages_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
     dats.iter()
@@ -284,7 +305,7 @@ pub fn resolve_languages(given: &[String], dats: &[Dat]) -> Result<Vec<String>, 
                 .cloned()
                 .ok_or_else(|| UnknownLanguage {
                     given: g.clone(),
-                    known: bases.iter().cloned().collect(),
+                    known: language_list(dats),
                 })
         })
         .collect()
@@ -909,7 +930,7 @@ mod tests {
             ("3", Some("1"), "Alpha (Spain) (Es-ES)"),
         ]);
         let dats = std::slice::from_ref(&d);
-        // Variants are not listed; the base code covers them.
+        // The base code covers the variants.
         assert_eq!(
             languages_in(dats).into_iter().collect::<Vec<_>>(),
             ["En", "Es", "Fr"]
@@ -920,7 +941,7 @@ mod tests {
             ["En", "En-GB"]
         );
         let err = resolve_languages(&["en-au".to_string()], dats).unwrap_err();
-        assert_eq!(err.known, ["En", "Es", "Fr"]);
+        assert_eq!(err.known, ["En (En-GB, En-US)", "Es (Es-ES)", "Fr"]);
 
         assert!(language_matches("En", "En-GB"));
         assert!(language_matches("En", "En"));
