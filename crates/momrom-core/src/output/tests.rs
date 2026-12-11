@@ -74,7 +74,7 @@ fn dat(games: &[String]) -> Dat {
     .unwrap()
 }
 
-const SNES: &str = "snes";
+const SNES: &str = "roms/snes";
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("momrom-output-{}-{name}", std::process::id()));
@@ -287,7 +287,7 @@ fn plans_every_allowed_version_with_the_dat_names() {
             sys.join("Game (USA).sfc"),
             sys.join("Game (Europe).sfc"),
             sys.join("Two Parts (USA) (Part 1).bin"),
-            sys.join(BIOS_FOLDER).join("[BIOS] Boot (Japan).bin"),
+            PathBuf::from(BIOS_FOLDER).join("snes").join("[BIOS] Boot (Japan).bin"),
         ]
     );
     assert_eq!(
@@ -612,7 +612,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         lines[1],
         format!(
             r#"snes,"Game (Japan, USA)",copied,,{},usa.sfc"#,
-            csv_path(&["snes", "Game (Japan, USA).sfc"])
+            csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
         )
     );
     assert_eq!(lines[2], "snes,Game (Europe),missing,,,");
@@ -649,12 +649,12 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
             format!(
                 "part1.bin,2048,{},copied,,snes,Two Parts (USA),{}",
                 crc(&part1),
-                csv_path(&["snes", "Two Parts (USA) (Part 1).bin"])
+                csv_path(&["roms", "snes", "Two Parts (USA) (Part 1).bin"])
             ),
             format!(
                 r#"usa.sfc,4096,{},copied,,snes,"Game (Japan, USA)",{}"#,
                 crc(&usa),
-                csv_path(&["snes", "Game (Japan, USA).sfc"])
+                csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
             ),
         ]
     );
@@ -729,7 +729,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let d = [nes];
     let (scan, p) = plan(&d, &input, &Filter::default());
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    let sys = PathBuf::from("nes");
+    let sys = PathBuf::from("roms/nes");
     assert_eq!(
         dests,
         [
@@ -751,7 +751,7 @@ fn variants_go_side_by_side_and_ines_copies_are_named_nes() {
     let out = dir.join("out");
     write(&p, &input, &out, |_| {}).unwrap();
     assert_eq!(
-        fs::read(out.join("nes").join("Bases Loaded (USA).nes")).unwrap(),
+        fs::read(out.join("roms/nes").join("Bases Loaded (USA).nes")).unwrap(),
         headered
     );
 }
@@ -878,7 +878,7 @@ fn nintendo_64_files_in_any_byte_order_are_copied_unchanged() {
     .unwrap();
     let (_, p) = plan(&[n64], &input, &Filter::default());
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    let n = PathBuf::from("n64");
+    let n = PathBuf::from("roms/n64");
     // The extension follows each file's own byte order.
     assert_eq!(
         dests,
@@ -972,8 +972,8 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
         dests,
         [
             PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),
-            PathBuf::from(SNES)
-                .join(BIOS_FOLDER)
+            PathBuf::from(BIOS_FOLDER)
+                .join("snes")
                 .join("[BIOS] Boot (USA).bin"),
         ]
     );
@@ -1006,7 +1006,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
         lines[1],
         format!(
             "snes,Game (USA) (Rev 1),best match copied,{},game rev1.sfc",
-            csv_path(&["snes", "Game (USA) (Rev 1).sfc"])
+            csv_path(&["roms", "snes", "Game (USA) (Rev 1).sfc"])
         )
     );
     assert_eq!(lines[2], "snes,Filler (USA),not found,,");

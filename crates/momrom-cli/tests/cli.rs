@@ -226,7 +226,7 @@ fn unknown_files_are_listed_only_with_verbose() {
     assert!(text.contains("Space Game (USA).sfc"), "{text}");
 }
 
-const SNES: &str = "snes";
+const SNES: &str = "roms/snes";
 
 #[test]
 fn clean_copies_verified_files_with_dat_names() {
@@ -416,7 +416,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
     let out = run.dir.join("out");
     assert_eq!(
-        std::fs::read(out.join("snes").join("Space Game (USA).sfc")).unwrap(),
+        std::fs::read(out.join(SNES).join("Space Game (USA).sfc")).unwrap(),
         b"abcd"
     );
     let games = std::fs::read_to_string(out.join("momrom-games.csv")).unwrap();

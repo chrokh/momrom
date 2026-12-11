@@ -1,8 +1,11 @@
 //! Planning and writing the output folder.
 //!
-//! Layout: `<out>/<System>/<DAT name>.<ext>` (e.g. `snes/`), with BIOS files in their own
-//! subfolder. All naming decisions live here, so export profiles can be added
-//! later without touching the rest of the engine.
+//! Layout, like Knulli's `userdata` folder: games in
+//! `<out>/roms/<system>/<DAT name>.<ext>` (e.g. `roms/snes/`), BIOS files in
+//! `<out>/bios/<system>/`, and input files whose content is not in the
+//! output in `<out>/unknown/` (see [`plan_unknown`]). All naming decisions
+//! live here, so export profiles can be added later without touching the
+//! rest of the engine.
 //!
 //! Rules: the output folder must be empty or not exist, it must not be
 //! inside the input folder (or the other way around), files are always plain
@@ -37,8 +40,12 @@ pub use report::{
     FILES_REPORT, Failure, GAMES_REPORT, Outcome, Status, Totals, outcomes, write_reports,
 };
 
-/// The subfolder of a system folder that BIOS files go in.
-pub const BIOS_FOLDER: &str = "BIOS";
+/// The root folder for games, with one folder per system.
+pub const ROMS_FOLDER: &str = "roms";
+/// The root folder for BIOS files, with one folder per system.
+pub const BIOS_FOLDER: &str = "bios";
+/// The root folder for input files whose content is not in the output.
+pub const UNKNOWN_FOLDER: &str = "unknown";
 
 /// Files that operating systems put in folders on their own. An output
 /// folder that holds only these counts as empty, and they are left alone.
@@ -381,8 +388,8 @@ fn add_game(
     }
 }
 
-/// Where a ROM goes, relative to the output folder: `<System>/<ROM name>`,
-/// or `<System>/BIOS/<ROM name>` for BIOS entries. The ROMs of a game are
+/// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`,
+/// or `bios/<system>/<ROM name>` for BIOS entries. The ROMs of a game are
 /// alternatives, so they go side by side without a game folder.
 ///
 /// `header` is the copier header of the file being copied, if it has one.
@@ -393,10 +400,12 @@ fn add_game(
 ///
 /// `None` if a name from the DAT is not a plain file name.
 pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
-    let mut path = PathBuf::from(system_folder(dat));
-    if game.is_bios {
-        path.push(BIOS_FOLDER);
-    }
+    let root = if game.is_bios {
+        BIOS_FOLDER
+    } else {
+        ROMS_FOLDER
+    };
+    let mut path = Path::new(root).join(system_folder(dat));
     let name = safe_name(&rom.name)?;
     let name = match header {
         Some(HeaderKind::Ines) => with_extension(name, "nes"),
