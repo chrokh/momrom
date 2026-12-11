@@ -16,13 +16,13 @@
 //! Traffic lights: see [`crate::TrafficLight`].
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
 use crate::TrafficLight;
 use crate::dat::{Dat, DumpStatus, ExcludableType, Game, GameId};
-use crate::matching::MatchReport;
+use crate::matching::{FoundGame, MatchReport};
 
 /// A ranking criterion. Within a game group, versions are compared on each
 /// criterion in priority order; the first criterion that differs decides.
@@ -41,6 +41,10 @@ pub enum Criterion {
     GoodDump,
     /// Regular dump before `(Alt)`.
     NoAlt,
+    /// All parts found before a part missing (disc-based systems, with
+    /// `--include incomplete`). Always first, so it is not in
+    /// [`DEFAULT_PRIORITY`] and cannot be given to `--priority`.
+    Complete,
 }
 
 /// The ranking order used when the user gives no `--priority`.
@@ -63,6 +67,7 @@ impl Criterion {
             Criterion::Revision => "revision",
             Criterion::GoodDump => "good-dump",
             Criterion::NoAlt => "no-alt",
+            Criterion::Complete => "complete",
         }
     }
 }
@@ -148,6 +153,20 @@ impl Filter {
     /// list, e.g. `(Japan, USA)` with `--regions USA`. BIOS entries are never
     /// filtered; callers handle them separately.
     pub fn check(&self, game: &Game) -> Option<Exclusion> {
+        self.check_names(game)
+    }
+
+    /// Like [`Filter::check`], for a version that was found: a version with
+    /// a part missing ([`FoundGame::incomplete`]) is left out too, unless
+    /// `incomplete` is in `--include`.
+    pub fn check_found(&self, game: &Game, found: &FoundGame) -> Option<Exclusion> {
+        self.check_names(game).or_else(|| {
+            (found.incomplete && !self.include.contains(&ExcludableType::Incomplete))
+                .then_some(Exclusion::Type(ExcludableType::Incomplete))
+        })
+    }
+
+    fn check_names(&self, game: &Game) -> Option<Exclusion> {
         if let Some(t) = game.tags.types.iter().find(|t| !self.include.contains(t)) {
             return Some(Exclusion::Type(*t));
         }
@@ -355,6 +374,8 @@ impl Ranking {
             Criterion::Revision => b.tags.revision.cmp(&a.tags.revision),
             Criterion::GoodDump => a.is_bad_dump().cmp(&b.is_bad_dump()),
             Criterion::NoAlt => a.tags.alt.cmp(&b.tags.alt),
+            // Depends on the files found, not on the names: see `select`.
+            Criterion::Complete => Ordering::Equal,
         }
     }
 
@@ -438,7 +459,8 @@ pub fn select(
     filter: &Filter,
     ranking: &Ranking,
 ) -> Vec<GroupChoice> {
-    let found: HashSet<(usize, GameId)> = matched.games.iter().map(|g| (g.dat, g.game)).collect();
+    let found: HashMap<(usize, GameId), &FoundGame> =
+        matched.games.iter().map(|g| ((g.dat, g.game), g)).collect();
     let mut out = Vec::new();
     for (d, dat) in dats.iter().enumerate() {
         for group in &dat.groups {
@@ -451,7 +473,8 @@ pub fn select(
             if members.is_empty() {
                 continue;
             }
-            let is_found = |g: &GameId| found.contains(&(d, *g));
+            let is_found = |g: &GameId| found.contains_key(&(d, *g));
+            let incomplete = |g: &GameId| found.get(&(d, *g)).is_some_and(|f| f.incomplete);
             let findable = |g: &GameId| {
                 dat.game(*g)
                     .roms
@@ -472,21 +495,32 @@ pub fn select(
             rank(&mut allowed);
             let left_out: Vec<(GameId, Exclusion)> = members
                 .iter()
-                .filter(|g| is_found(g))
-                .filter_map(|&g| filter.check(dat.game(g)).map(|e| (g, e)))
+                .filter_map(|&g| {
+                    let f = found.get(&(d, g))?;
+                    filter.check_found(dat.game(g), f).map(|e| (g, e))
+                })
                 .collect();
-            let mut found_allowed: Vec<GameId> =
-                allowed.iter().copied().filter(|g| is_found(g)).collect();
+            let mut found_allowed: Vec<GameId> = allowed
+                .iter()
+                .copied()
+                .filter(|g| is_found(g) && left_out.iter().all(|(l, _)| l != g))
+                .collect();
             rank(&mut found_allowed);
+            // A complete version always ranks above one with a part missing
+            // (only found with `--include incomplete`), whatever the order.
+            found_allowed.sort_by_key(|g| incomplete(g));
 
             let (light, chosen, better, not_chosen, decided_by) = match found_allowed.split_first()
             {
                 Some((&chosen, rest)) => {
+                    // A chosen version with a part missing is itself better
+                    // when complete, so it is listed too.
                     let better: Vec<GameId> = allowed
                         .iter()
                         .copied()
                         .filter(|&g| {
                             ranking.compare(dat.game(g), dat.game(chosen)) == Ordering::Less
+                                || (g == chosen && incomplete(&g))
                         })
                         .collect();
                     let light = if better.is_empty() {
@@ -496,7 +530,13 @@ pub fn select(
                     };
                     let decided_by = rest
                         .iter()
-                        .map(|&g| ranking.decided_by(dat.game(g), dat.game(chosen)))
+                        .map(|&g| {
+                            if incomplete(&g) && !incomplete(&chosen) {
+                                Some(Criterion::Complete)
+                            } else {
+                                ranking.decided_by(dat.game(g), dat.game(chosen))
+                            }
+                        })
                         .collect();
                     (light, Some(chosen), better, rest.to_vec(), decided_by)
                 }
@@ -580,6 +620,7 @@ mod tests {
             category: None,
             tags: crate::dat::NameTags::parse(name),
             roms: Vec::new(),
+            discs: Vec::new(),
         }
     }
 
@@ -672,6 +713,8 @@ mod tests {
                     game: GameId(i),
                     roms: Vec::new(),
                     missing_variants: Vec::new(),
+                    generated: Vec::new(),
+                    incomplete: false,
                 };
                 if g.is_bios {
                     report.bios.push(f);

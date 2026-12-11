@@ -148,7 +148,18 @@ pub struct FoundGame {
     /// alternatives, not parts: e.g. No-Intro lists `Bases Loaded (USA)`
     /// with and without its EXP chip. Any one of them is the whole game, so
     /// a found game is complete even if some of these are missing.
+    ///
+    /// On disc-based systems the files of a game are parts instead (a cue
+    /// sheet and its tracks, on every disc), and these are the missing
+    /// parts; see [`FoundGame::incomplete`].
     pub missing_variants: Vec<usize>,
+    /// ROMs with no file that momrom writes itself instead: cue sheets
+    /// checked against the DAT (see [`crate::dat::Rom::generated`]). Only
+    /// on disc-based systems.
+    pub generated: Vec<usize>,
+    /// On a disc-based system, whether a part of the game is missing, so it
+    /// cannot be played. Always `false` on cartridge systems.
+    pub incomplete: bool,
 }
 
 /// A file that matches nothing in the DATs.
@@ -258,15 +269,26 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
     };
     for ((dat, game), roms) in by_game {
         let g = dats[dat].game(game);
-        let missing_variants = (0..g.roms.len())
+        let (generated, missing_variants): (Vec<usize>, Vec<usize>) = (0..g.roms.len())
             .filter(|&r| g.roms[r].status != DumpStatus::NoDump)
             .filter(|&r| roms.iter().all(|m| m.rom != r))
-            .collect();
+            .partition(|&r| {
+                // A cue sheet is only written for a disc that was found.
+                let disc_found = g
+                    .discs
+                    .iter()
+                    .find(|d| d.roms.contains(&r))
+                    .is_some_and(|d| roms.iter().any(|m| d.roms.contains(&m.rom)));
+                dats[dat].system.is_disc() && g.roms[r].generated.is_some() && disc_found
+            });
+        let incomplete = dats[dat].system.is_disc() && !missing_variants.is_empty();
         let found = FoundGame {
             dat,
             game,
             roms,
             missing_variants,
+            generated,
+            incomplete,
         };
         if g.is_bios {
             report.bios.push(found);
