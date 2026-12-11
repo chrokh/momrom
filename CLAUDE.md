@@ -176,7 +176,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M6: v0.1: README polish, first release (real DATs were checked by hand with `check_dats` and real ROMs)
 - [x] M7: disc-based systems (#19): PlayStation from Redump DATs, discs as parts, cue sheets, playlists, `.sbi` files.
 - [x] M8: compressed disc images: CHD and ECM. More disc systems later.
-- [ ] M9: every cartridge system that fits the rule in Systems: 19 more from No-Intro (Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600 and 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision).
+- [x] M9: every cartridge system that fits the rule in Systems: 19 more from No-Intro (Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600 and 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision).
 
 ## README tone
 
