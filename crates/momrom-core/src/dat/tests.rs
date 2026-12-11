@@ -133,6 +133,23 @@ fn rejects_headered_dat() {
 }
 
 #[test]
+fn rejects_byte_swapped_dat() {
+    let header = r#"<header>
+		<name>Nintendo - Nintendo 64 (ByteSwapped) (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>"#;
+    let games = game("0001", None, "Space Game (USA)");
+    let err = Dat::parse_str(&dat_xml(header, &games)).unwrap_err();
+    assert!(matches!(
+        err,
+        DatError::ByteSwapped {
+            system: System::Nintendo64
+        }
+    ));
+    assert!(err.to_string().contains("big-endian"));
+}
+
+#[test]
 fn rejects_non_no_intro_dat() {
     let header = r#"<header>
 		<name>Nintendo - Super Nintendo Entertainment System</name>
@@ -338,7 +355,7 @@ mod loading {
     }
 
     fn unsupported_dat() -> String {
-        let header = r#"<header><name>Nintendo - Nintendo 64 (BigEndian)</name><homepage>No-Intro</homepage></header>"#;
+        let header = r#"<header><name>Nintendo - Virtual Boy (Parent-Clone)</name><homepage>No-Intro</homepage></header>"#;
         dat_xml(header, &game("0001", None, "Space Game (USA)"))
     }
 
@@ -346,7 +363,7 @@ mod loading {
     fn folder_skips_dats_that_are_not_for_momrom() {
         let dir = temp_dir("skip");
         fs::write(dir.join("snes.dat"), snes_dat()).unwrap();
-        fs::write(dir.join("n64.dat"), unsupported_dat()).unwrap();
+        fs::write(dir.join("vb.dat"), unsupported_dat()).unwrap();
         fs::write(dir.join("notes.xml"), "<html></html>").unwrap();
         fs::write(
             dir.join("broken.dat"),
@@ -375,7 +392,7 @@ mod loading {
     #[test]
     fn single_unsupported_file_is_an_error() {
         let dir = temp_dir("single-unsupported");
-        let file = dir.join("n64.dat");
+        let file = dir.join("vb.dat");
         fs::write(&file, unsupported_dat()).unwrap();
         assert!(load(&file).is_err());
         fs::remove_dir_all(&dir).unwrap();
@@ -384,7 +401,7 @@ mod loading {
     #[test]
     fn folder_with_only_unsupported_dats_is_an_error() {
         let dir = temp_dir("only-unsupported");
-        fs::write(dir.join("n64.dat"), unsupported_dat()).unwrap();
+        fs::write(dir.join("vb.dat"), unsupported_dat()).unwrap();
         assert!(matches!(load(&dir), Err(DatError::NoDatsFound { .. })));
         fs::remove_dir_all(&dir).unwrap();
     }

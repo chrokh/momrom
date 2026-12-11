@@ -36,18 +36,24 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
-- **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color and Game Boy Advance.
+- **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance and Nintendo 64.
 
-## Safety promises
+## How momrom treats your files
 
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
+- Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, and a byte-swapped Nintendo 64 file stays a `.v64`. momrom recognizes them by checksum anyway, but never converts them.
+- Files found in zip and 7z archives are unpacked, so each copy is the plain ROM.
 - momrom only writes copies, and only into an **empty or new** output folder.
+- Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
+- There is no sync or update mode. momrom never changes a folder that already has files in it. To get a different result, run it again into a new folder.
+- The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`), and `--no-cache` turns it off.
 - `--dry-run` shows what would happen without writing anything to the output folder.
 
-## What momrom will never do
+## What momrom does not do
 
-momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs.
+- momrom never connects to the internet.
+- momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs.
 
 ## How it relates to other tools
 

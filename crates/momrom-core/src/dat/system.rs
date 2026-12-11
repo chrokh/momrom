@@ -11,17 +11,19 @@ pub enum System {
     GameBoy,
     GameBoyColor,
     GameBoyAdvance,
+    Nintendo64,
 }
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 6] = [
+    pub const ALL: [System; 7] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
         System::GameBoy,
         System::GameBoyColor,
         System::GameBoyAdvance,
+        System::Nintendo64,
     ];
 
     /// The system's name as No-Intro writes it, without suffixes such as
@@ -34,6 +36,7 @@ impl System {
             System::GameBoy => "Nintendo - Game Boy",
             System::GameBoyColor => "Nintendo - Game Boy Color",
             System::GameBoyAdvance => "Nintendo - Game Boy Advance",
+            System::Nintendo64 => "Nintendo - Nintendo 64",
         }
     }
 
@@ -46,6 +49,7 @@ impl System {
             System::GameBoy => "Game Boy",
             System::GameBoyColor => "Game Boy Color",
             System::GameBoyAdvance => "Game Boy Advance",
+            System::Nintendo64 => "Nintendo 64",
         }
     }
 
@@ -116,6 +120,11 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_systems() {
+        assert_eq!(
+            System::from_header_name("Nintendo - Nintendo 64 (BigEndian) (Parent-Clone)"),
+            Some(System::Nintendo64)
+        );
+        assert_eq!(System::from_header_name("Nintendo - Nintendo 64DD"), None);
         assert_eq!(System::from_header_name("Sony - PlayStation"), None);
     }
 }

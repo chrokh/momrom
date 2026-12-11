@@ -39,6 +39,9 @@ pub struct Index {
     /// Size and CRC32 of every ROM, for the quick candidate test.
     crcs: HashSet<(u64, u32)>,
     sizes: HashSet<u64>,
+    /// Sizes of ROMs whose files can come in another byte order (Nintendo
+    /// 64), so a stored CRC32 cannot rule them out.
+    reorderable_sizes: HashSet<u64>,
 }
 
 impl Index {
@@ -70,6 +73,9 @@ impl Index {
                         index.crcs.insert((rom.size, crc));
                     }
                     index.sizes.insert(rom.size);
+                    if dat.system == crate::dat::System::Nintendo64 {
+                        index.reorderable_sizes.insert(rom.size);
+                    }
                 }
             }
         }
@@ -77,13 +83,16 @@ impl Index {
     }
 
     /// Whether a file with this size (and stored CRC32, if known) could
-    /// match a ROM, with or without a copier header (`.smd` included).
+    /// match a ROM, with or without a copier header (`.smd` included), or in
+    /// another byte order (Nintendo 64).
     /// Meant for [`crate::scan::ScanOptions::candidate`].
     pub fn could_match(&self, size: u64, crc32: Option<u32>) -> bool {
         match crc32 {
             // The stored CRC32 covers the whole file, header included, so
             // a headered file can only be ruled out by its size.
             Some(crc) if self.crcs.contains(&(size, crc)) => true,
+            // A Nintendo 64 file in another byte order has another CRC32.
+            Some(_) if self.reorderable_sizes.contains(&size) => true,
             Some(_) => scan::possible_rom_sizes(size)
                 .skip(1)
                 .any(|s| self.sizes.contains(&s)),
