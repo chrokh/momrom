@@ -940,6 +940,24 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
             )
         );
     }
+    // The headered NES DAT's checksums include the iNES header, so files
+    // without one cannot match it.
+    if let Some(d) = loaded
+        .dats
+        .iter()
+        .find(|d| d.form == dat::DatForm::Headered)
+    {
+        println!(
+            "  {}",
+            paint(
+                WARN,
+                format!(
+                    "⚠ {}: this is the headered DAT, so files without a header are not recognized. The headerless DAT recognizes both.",
+                    d.system.short_name()
+                )
+            )
+        );
+    }
 
     if !loaded.skipped.is_empty() {
         println!();

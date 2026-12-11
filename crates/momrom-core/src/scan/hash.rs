@@ -43,6 +43,11 @@ pub enum HeaderKind {
     /// Nintendo 64 in little-endian order (`.n64`): every 4 bytes are
     /// reversed. Hashed like [`HeaderKind::N64ByteSwapped`].
     N64LittleEndian,
+    /// A Nintendo 64 file in big-endian or little-endian order, hashed as
+    /// if it were in byte-swapped (`.v64`) order, which is what No-Intro's
+    /// `(ByteSwapped)` DAT lists (issue #21). The file's own order is in
+    /// its other hashes; see [`n64_order`].
+    N64AsByteSwapped,
     /// An ECM file (`.bin.ecm`): a disc image with its error codes left out.
     /// Its hashes are those of the decoded image, which is what the DAT
     /// lists. Unlike the others, a copy is the decoded image, since
@@ -56,7 +61,10 @@ impl HeaderKind {
         match self {
             HeaderKind::Ines => 16,
             HeaderKind::SnesCopier | HeaderKind::Smd => 512,
-            HeaderKind::N64ByteSwapped | HeaderKind::N64LittleEndian | HeaderKind::Ecm => 0,
+            HeaderKind::N64ByteSwapped
+            | HeaderKind::N64LittleEndian
+            | HeaderKind::N64AsByteSwapped
+            | HeaderKind::Ecm => 0,
         }
     }
 }
@@ -64,17 +72,39 @@ impl HeaderKind {
 /// The first 4 bytes of a Nintendo 64 ROM in big-endian (`.z64`) order.
 const N64_MAGIC: [u8; 4] = [0x80, 0x37, 0x12, 0x40];
 
-/// Hashes Nintendo 64 data in another byte order as big-endian data.
+/// The byte order of a Nintendo 64 file, from the hashes it got: the kind
+/// of its big-endian hashes ([`HeaderKind::N64ByteSwapped`] or
+/// [`HeaderKind::N64LittleEndian`]), or `None` for a file that is already
+/// big-endian (or not a Nintendo 64 file).
+pub fn n64_order(headerless: &[super::Headerless]) -> Option<HeaderKind> {
+    headerless
+        .iter()
+        .map(|h| h.header)
+        .find(|k| matches!(k, HeaderKind::N64ByteSwapped | HeaderKind::N64LittleEndian))
+}
+
+/// How the bytes of each 4-byte word are moved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reorder {
+    /// `b a d c`: between big-endian and byte-swapped.
+    SwapPairs,
+    /// `d c b a`: between big-endian and little-endian.
+    Reverse,
+    /// `c d a b`: from little-endian to byte-swapped.
+    SwapHalves,
+}
+
+/// Hashes Nintendo 64 data as if it were in another byte order.
 struct N64Hasher {
-    little_endian: bool,
+    reorder: Reorder,
     pending: Vec<u8>,
     inner: Hasher,
 }
 
 impl N64Hasher {
-    fn new(kind: HeaderKind) -> N64Hasher {
+    fn new(reorder: Reorder) -> N64Hasher {
         N64Hasher {
-            little_endian: kind == HeaderKind::N64LittleEndian,
+            reorder,
             pending: Vec::new(),
             inner: Hasher::default(),
         }
@@ -101,11 +131,16 @@ impl N64Hasher {
         let mut out = words.to_vec();
         let (words, _) = out.as_chunks_mut::<4>();
         for w in words {
-            if self.little_endian {
-                w.reverse();
-            } else {
-                w.swap(0, 1);
-                w.swap(2, 3);
+            match self.reorder {
+                Reorder::SwapPairs => {
+                    w.swap(0, 1);
+                    w.swap(2, 3);
+                }
+                Reorder::Reverse => w.reverse(),
+                Reorder::SwapHalves => {
+                    w.swap(0, 2);
+                    w.swap(1, 3);
+                }
             }
         }
         self.inner.update(&out);
@@ -236,8 +271,24 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
     } else {
         None
     };
-    let mut n64 = n64_kind.map(N64Hasher::new);
-    if let Some(h) = &mut n64 {
+    let mut n64 = n64_kind.map(|k| {
+        N64Hasher::new(match k {
+            HeaderKind::N64LittleEndian => Reorder::Reverse,
+            _ => Reorder::SwapPairs,
+        })
+    });
+    // Hashes in byte-swapped order, for the `(ByteSwapped)` DAT: from a
+    // big-endian or little-endian file. A byte-swapped file's own hashes
+    // already are.
+    let is_big_endian = n >= 4 && expected_size.is_multiple_of(4) && head[..4] == N64_MAGIC;
+    let mut as_swapped = if is_big_endian {
+        Some(N64Hasher::new(Reorder::SwapPairs))
+    } else if n64_kind == Some(HeaderKind::N64LittleEndian) {
+        Some(N64Hasher::new(Reorder::SwapHalves))
+    } else {
+        None
+    };
+    for h in [&mut n64, &mut as_swapped].into_iter().flatten() {
         h.update(head);
     }
 
@@ -263,7 +314,7 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
         if let Some(h) = &mut smd {
             h.update(&buf[..k]);
         }
-        if let Some(h) = &mut n64 {
+        for h in [&mut n64, &mut as_swapped].into_iter().flatten() {
             h.update(&buf[..k]);
         }
     }
@@ -291,6 +342,12 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
     if let (Some(kind), Some(h)) = (n64_kind, n64.and_then(N64Hasher::finish)) {
         headerless.push(super::Headerless {
             header: kind,
+            hashes: h,
+        });
+    }
+    if let Some(h) = as_swapped.and_then(N64Hasher::finish) {
+        headerless.push(super::Headerless {
+            header: HeaderKind::N64AsByteSwapped,
             hashes: h,
         });
     }
@@ -390,19 +447,55 @@ mod tests {
         let mut want = Hasher::default();
         want.update(&plain);
         let want = want.finish();
-        for (kind, data) in [
-            (HeaderKind::N64ByteSwapped, &swapped),
-            (HeaderKind::N64LittleEndian, &little),
-        ] {
+        for (reorder, data) in [(Reorder::SwapPairs, &swapped), (Reorder::Reverse, &little)] {
             // Chunks that do not end on a word.
-            let mut h = N64Hasher::new(kind);
+            let mut h = N64Hasher::new(reorder);
             for part in data.chunks(7) {
                 h.update(part);
             }
             assert_eq!(h.finish(), Some(want));
         }
-        let mut h = N64Hasher::new(HeaderKind::N64ByteSwapped);
+        let mut h = N64Hasher::new(Reorder::SwapPairs);
         h.update(&swapped[..63]);
         assert_eq!(h.finish(), None);
+    }
+
+    #[test]
+    fn n64_files_in_every_order_get_byte_swapped_hashes_too() {
+        let hashes = |d: &[u8]| {
+            let mut h = Hasher::default();
+            h.update(d);
+            h.finish()
+        };
+        let mut plain = N64_MAGIC.to_vec();
+        plain.extend(4..64u8);
+        let swapped: Vec<u8> = plain.chunks(2).flat_map(|p| [p[1], p[0]]).collect();
+        let little: Vec<u8> = plain
+            .chunks(4)
+            .flat_map(|w| [w[3], w[2], w[1], w[0]])
+            .collect();
+        let as_swapped = |data: &[u8]| {
+            let h = hash_reader(&mut &data[..], data.len() as u64).unwrap();
+            let found = h
+                .headerless
+                .iter()
+                .find(|h| h.header == HeaderKind::N64AsByteSwapped)
+                .map(|h| h.hashes);
+            (h, found)
+        };
+        // Big-endian and little-endian files get them as an extra hash.
+        for data in [&plain, &little] {
+            assert_eq!(as_swapped(data).1, Some(hashes(&swapped)));
+        }
+        // A byte-swapped file's own hashes are already in that order.
+        let (h, found) = as_swapped(&swapped);
+        assert_eq!(found, None);
+        assert_eq!(h.hashes, hashes(&swapped));
+        assert_eq!(n64_order(&h.headerless), Some(HeaderKind::N64ByteSwapped));
+        assert_eq!(n64_order(&as_swapped(&plain).0.headerless), None);
+        assert_eq!(
+            n64_order(&as_swapped(&little).0.headerless),
+            Some(HeaderKind::N64LittleEndian)
+        );
     }
 }
