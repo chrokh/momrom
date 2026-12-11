@@ -428,9 +428,12 @@ fn copy_files(
     // Whether the input could be deleted now (clean only).
     if left_behind > 0 {
         println!(
-            "  {} {} not in the output (use --leftovers to copy them)",
+            "  {} {} not in the output.",
             paint(WARN, "⚠"),
             ui::plural(left_behind, "other file is", "other files are"),
+        );
+        println!(
+            "    To copy them too, run clean again with --leftovers into a new, empty folder."
         );
     } else if choices.is_none() && failed.is_empty() && not_kept.is_empty() {
         let state = if args.dry_run { "would be" } else { "is now" };

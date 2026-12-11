@@ -253,8 +253,10 @@ fn clean_copies_verified_files_with_dat_names() {
         "{files}"
     );
     assert!(
-        run.stdout
-            .contains("1 other file is not in the output (use --leftovers to copy them)"),
+        run.stdout.contains("1 other file is not in the output.")
+            && run
+                .stdout
+                .contains("run clean again with --leftovers into a new, empty folder"),
         "{}",
         run.stdout
     );
