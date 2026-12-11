@@ -49,7 +49,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
    If you leave out `--regions` or `--languages`, momrom lists every region and language in your DATs, so you can pick.
 
-   The first run reads every file, which can take a while for a big collection. momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
+   The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip or 7z, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
 4. **Run it for real** by dropping `--dry-run`. Run `momrom 1g1r --help` for every option.
 
 ## Reports
