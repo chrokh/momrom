@@ -233,12 +233,20 @@ impl Dat {
 
     /// Parse and validate a DAT from XML text.
     pub fn parse_str(xml: &str) -> Result<Dat, DatError> {
-        let raw = if cmp::is_cmp(xml) {
-            cmp::parse_cmp(xml)?
-        } else {
-            parse::parse_xml(xml)?
-        };
-        build(raw)
+        if !cmp::is_cmp(xml) {
+            return build(parse::parse_xml(xml)?);
+        }
+        // The text format is only accepted for Redump's BIOS DATs, which
+        // come in no other format. Game DATs must be XML.
+        let raw = cmp::parse_cmp(xml)?;
+        if !is_bios_images(&raw.name) {
+            return Err(DatError::NotLogiqx);
+        }
+        let dat = build(raw)?;
+        if !dat.bios_only {
+            return Err(DatError::NotLogiqx);
+        }
+        Ok(dat)
     }
 
     /// Parse and validate a DAT file.
