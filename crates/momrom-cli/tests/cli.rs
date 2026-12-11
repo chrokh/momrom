@@ -294,7 +294,7 @@ fn filters_leave_out_versions() {
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 left out · 1 missing"),
+            .contains("snes  0 copied · 1 filtered out · 1 missing"),
         "{}",
         run.stdout
     );
@@ -306,11 +306,27 @@ fn filters_leave_out_versions() {
     let run = clean_run("filter-region", &matching_dat(), &["--regions", "europe"]);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 left out · 1 missing"),
+            .contains("snes  0 copied · 1 filtered out · 1 missing"),
         "{}",
         run.stdout
     );
     assert!(run.stdout.contains("0 files copied"), "{}", run.stdout);
+
+    // Languages are a filter too: the USA version is English.
+    let dat = matching_dat().replace("Space Game (Europe)", "Space Game (Europe) (Fr,De)");
+    let run = clean_run("filter-language", &dat, &["--languages", "fr"]);
+    assert!(
+        run.stdout
+            .contains("snes  0 copied · 1 filtered out · 1 missing"),
+        "{}",
+        run.stdout
+    );
+    let run = clean_run(
+        "filter-language-ok",
+        &matching_dat(),
+        &["--languages", "en"],
+    );
+    assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
 
     let run = clean_run("filter-bad-region", &matching_dat(), &["--regions", "Mars"]);
     assert!(!run.success);

@@ -32,7 +32,9 @@ enum Command {
     /// you actually have.
     #[command(name = "1g1r")]
     OneGameOneRom(OneGameOneRomArgs),
-    /// Copy every verified file into a clean folder.
+    /// Copy every verified file into a clean folder. Every region and
+    /// language is kept unless you filter with --regions or --languages;
+    /// demos, betas and the like are left out unless you --include them.
     Clean(CommonArgs),
 }
 
@@ -304,7 +306,7 @@ fn copy_files(
         let t = Totals::of(outcomes.iter().filter(|o| o.dat == i));
         let mut parts = vec![format!("{} {copied}", ui::count(t.copied))];
         if t.left_out > 0 {
-            parts.push(format!("{} left out", ui::count(t.left_out)));
+            parts.push(format!("{} filtered out", ui::count(t.left_out)));
         }
         if t.failed > 0 {
             parts.push(paint(ERROR, format!("{} failed", ui::count(t.failed))));

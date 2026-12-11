@@ -35,6 +35,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 - **Uses No-Intro Parent/Clone DATs.** You download them yourself from No-Intro. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
+- **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
 - **Supported systems (first version):** NES, SNES, Mega Drive, Game Boy, Game Boy Color and Game Boy Advance.
 
 ## Safety promises
