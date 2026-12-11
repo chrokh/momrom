@@ -37,7 +37,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 ```
 
-- **Identifies files by checksum**, not by filename, inside zip, 7z and rar archives and compressed disc images (CHD, ECM) too.
+- **Identifies files by checksum**, not by filename, inside zip, 7z and rar archives and compressed disc images (CHD, ECM, CSO, ZSO) too.
 - **Uses No-Intro Parent/Clone DATs for cartridges and Redump DATs for discs.** You download them yourself. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
@@ -97,7 +97,7 @@ PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc,
 - **CHD files work as they are.** momrom reads the tracks inside a `.chd` and checks each against the DAT. A disc found as a CHD is copied as that one file, with no cue sheet, since the CHD holds everything the emulator needs.
 - **ECM files are unpacked.** A `.bin.ecm` is a track with its error correction data stripped out to save space. No emulator can read it, so momrom rebuilds the original `.bin`, checks it against the DAT and copies that. You no longer need to run `unecm` first.
 - **`.sbi` files come along.** Some European games need a small `.sbi` file next to the disc, with the same name. If yours has the same name as the disc's files, momrom copies it with the disc, under the new name.
-- **PSP games are one `.iso` each.** They go straight into `roms/psp/`, with no folder of their own and no playlist, since PPSSPP reads the `.iso` directly. For now momrom reads PSP games as `.iso` files, loose or in an archive. Compressed PSP images (`.cso`, or a CHD made from a DVD image) are reported as not recognized or as unreadable, and left out.
+- **PSP games are one `.iso` each.** They go straight into `roms/psp/`, with no folder of their own and no playlist, since PPSSPP reads the `.iso` directly. Compressed images work too: a `.cso` or a `.chd` is checked against the DAT by the `.iso` inside it and copied as it is, since PPSSPP reads both. A `.zso` is unpacked to the `.iso`, since not every front end reads it.
 - **Groups come from the names.** Redump DATs don't say which releases are the same game, so momrom groups them by title, ignoring regions, languages, revisions and the like (`group` in the reports). A game sold under different titles in different regions counts as two games.
 
 `clean --copy-leftovers` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
@@ -114,12 +114,12 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 
 ## How momrom treats your files
 
-- **momrom rescues what it can prove.** It recognizes your files whatever their name, archive, copier header, byte order or compression, and whichever of No-Intro's DAT variants you have, as long as the checksum proves which ROM a file is. Anything it has to write itself (a cue sheet, a decoded ECM image) must match the DAT byte for byte. When it cannot prove something, it doesn't guess: it tells you, and leaves the file out.
+- **momrom rescues what it can prove.** It recognizes your files whatever their name, archive, copier header, byte order or compression, and whichever of No-Intro's DAT variants you have, as long as the checksum proves which ROM a file is. Anything it has to write itself (a cue sheet, a decoded ECM or ZSO image) must match the DAT byte for byte. When it cannot prove something, it doesn't guess: it tells you, and leaves the file out.
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
-- Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD stays a CHD. momrom recognizes them by checksum anyway, but never converts them. The one exception is ECM, which no emulator reads: momrom writes the decoded `.bin`, and only if it matches the DAT.
+- Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD or CSO stays a CHD or CSO. momrom recognizes them by checksum anyway, but never converts them. The exceptions are ECM, which no emulator reads, and ZSO, which not every front end reads: momrom writes the decoded image, and only if it matches the DAT.
 - Files found in zip, 7z and rar archives are unpacked, so each copy is the plain ROM.
-- momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM images that match the DAT byte for byte.
+- momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM and ZSO images that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
 - **A run that stopped can be continued.** If the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The same works after you add files to the input. The reports then cover everything, as if the run had never stopped.
 - If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only files it replaces.

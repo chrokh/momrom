@@ -227,6 +227,9 @@ pub enum CopyKind {
     /// read ECM. The size and hashes of the copy are those of the image,
     /// which the DAT lists, so it is checked like any other copy.
     EcmImage,
+    /// The disc image a ZSO file holds, decoded, since front ends do not
+    /// all read ZSO. Checked like [`CopyKind::EcmImage`].
+    ZsoImage,
 }
 
 /// A found version that the filter left out.
@@ -603,14 +606,16 @@ fn add_game(
             plan.skipped.push(skip(SkipReason::NameTaken(dest)));
             continue;
         }
-        // An ECM file is copied as the image it holds.
-        let (kind, hashes) = match file
-            .headerless
-            .iter()
-            .find(|h| h.header == HeaderKind::Ecm && m.chosen.header == Some(HeaderKind::Ecm))
-        {
-            Some(h) => (CopyKind::EcmImage, h.hashes),
-            None => (CopyKind::AsIs, file.hashes),
+        // An ECM or ZSO file is copied as the image it holds.
+        let decoded = |k| {
+            file.headerless
+                .iter()
+                .find(|h| h.header == k && m.chosen.header == Some(k))
+        };
+        let (kind, hashes) = match (decoded(HeaderKind::Ecm), decoded(HeaderKind::Zso)) {
+            (Some(h), _) => (CopyKind::EcmImage, h.hashes),
+            (_, Some(h)) => (CopyKind::ZsoImage, h.hashes),
+            _ => (CopyKind::AsIs, file.hashes),
         };
         placed.insert(m.rom, dest.clone());
         plan.copies.push(PlannedCopy {
@@ -814,6 +819,7 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
         Some(HeaderKind::Smd) => with_extension(name, "smd"),
         Some(HeaderKind::N64ByteSwapped) => with_extension(name, "v64"),
         Some(HeaderKind::N64LittleEndian) => with_extension(name, "n64"),
+        Some(HeaderKind::Cso) => with_extension(name, "cso"),
         None if dat.system == System::Nintendo64 => with_extension(name, "z64"),
         _ => name.to_string(),
     };
@@ -1260,8 +1266,8 @@ fn write_group(
     results
 }
 
-/// Stream `data` into a new file at the copy's destination (an ECM file
-/// decoded on the way), then check it against the size, CRC32 and SHA1 from
+/// Stream `data` into a new file at the copy's destination (an ECM or ZSO
+/// file decoded on the way), then check it against the size, CRC32 and SHA1 from
 /// the scan. A copy that does not match, or fails part-way, is removed
 /// again, so what is left is byte-identical to what was verified.
 fn write_verified(copy: &PlannedCopy, data: &mut dyn Read, output: &Path) -> Result<(), CopyError> {
@@ -1281,6 +1287,7 @@ fn write_verified(copy: &PlannedCopy, data: &mut dyn Read, output: &Path) -> Res
     let streamed = match copy.kind {
         CopyKind::AsIs => io::copy(&mut data, &mut out).map(|_| ()),
         CopyKind::EcmImage => scan::decode_ecm(&mut data, &mut |chunk| out.write_all(chunk)),
+        CopyKind::ZsoImage => scan::decode_ciso(&mut data, &mut |chunk| out.write_all(chunk)),
     };
     let result = match streamed {
         _ if out.too_large => Err(CopyError::Changed),

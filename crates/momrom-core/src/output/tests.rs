@@ -2334,3 +2334,93 @@ fn psp_1g1r_prefers_the_original_over_a_budget_release() {
     assert_eq!(p.copies[0].dest, Path::new("roms/psp/Quest (USA).iso"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn psp_cso_and_dvd_chd_are_copied_as_they_are_and_zso_is_decoded() {
+    use crate::scan::ciso_build::{Format, file};
+
+    // Images that compress, so the files are smaller than the images.
+    let image = |seed: u8| -> Vec<u8> { (0..2048 * 6).map(|i| (i / 300) as u8 ^ seed).collect() };
+    let iso = |name: &str, seed: u8| -> RedumpGame {
+        (name.to_string(), vec![(format!("{name}.iso"), image(seed))])
+    };
+    let d = [redump_dat_for(
+        "Sony - PlayStation Portable",
+        &[
+            iso("Alpha (Europe)", 1),
+            iso("Beta Quest (USA)", 2),
+            iso("Gamma (Japan)", 3),
+            iso("Delta (Europe)", 4),
+        ],
+    )];
+    let dir = temp_dir("psp-compressed");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let cso = file(&image(1), Format::CsoV1, 2048, 2);
+    fs::write(input.join("alpha.cso"), &cso).unwrap();
+    write_zip(
+        &input.join("beta.zip"),
+        &[("beta.cso", &file(&image(2), Format::CsoV2, 2048, 0))],
+    );
+    fs::write(
+        input.join("gamma.zso"),
+        file(&image(3), Format::Zso, 2048, 0),
+    )
+    .unwrap();
+    crate::scan::write_test_dvd_chd(&input.join("delta.chd"), &image(4));
+    // A CSO whose image no DAT lists is not read past its header.
+    fs::write(
+        input.join("other.cso"),
+        file(&image(9)[..2048 * 5], Format::CsoV1, 2048, 0),
+    )
+    .unwrap();
+
+    let index = Index::new(&d);
+    let sizes: HashSet<u64> = d[0]
+        .games
+        .iter()
+        .flat_map(|g| &g.roms)
+        .map(|r| r.size)
+        .collect();
+    let candidate = |size: u64, _: Option<u32>| sizes.contains(&size);
+    let scan = crate::scan::scan_with(
+        &input,
+        &crate::scan::ScanOptions {
+            threads: 2,
+            candidate: Some(&candidate),
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert!(scan.problems.is_empty(), "{:?}", scan.problems);
+    assert_eq!(scan.unread.len(), 1);
+    assert!(scan.unread[0].source.path().ends_with("other.cso"));
+    let matched = matching::match_files(&d, &index, &scan);
+    let p = plan_clean(&d, &scan, &matched, &Filter::default());
+    assert_eq!(p.copies.len(), 4);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    assert_eq!(
+        files_in(&out),
+        [
+            "roms/psp/Alpha (Europe).cso",
+            "roms/psp/Beta Quest (USA).cso",
+            "roms/psp/Delta (Europe).chd",
+            "roms/psp/Gamma (Japan).iso",
+        ]
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Alpha (Europe).cso")).unwrap(),
+        cso
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Delta (Europe).chd")).unwrap(),
+        fs::read(input.join("delta.chd")).unwrap()
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Gamma (Japan).iso")).unwrap(),
+        image(3)
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
