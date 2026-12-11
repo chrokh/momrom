@@ -491,6 +491,13 @@ const RERELEASES: &[&str] = &[
     "PSone Books",
     "Long Seller",
     "Best Price",
+    "Rerelease",
+    "Major Wave",
+    "Artdink Best Choice",
+    "Best of the Best",
+    "GameVillage The Best",
+    "Culture Publishers",
+    "Fukkokuban",
 ];
 
 /// `Virtual Console`, `Switch Online, Classic Mini`, `3DS Virtual Console`,
@@ -507,6 +514,12 @@ fn is_rerelease(s: &str) -> bool {
             || part.starts_with("Sonic Compilation")
             || part.starts_with("Namco Museum")
             || part.ends_with(" Collector's Series")
+            // Budget lines of disc games, often with the price: `Best Wing 2800`,
+            // `Honkakuha de 1300`, `Fukyuuban 1500`.
+            || part.starts_with("Best Wing")
+            || part.starts_with("Honkakuha de ")
+            || part == "Fukyuuban"
+            || part.starts_with("Fukyuuban ")
     })
 }
 
@@ -538,14 +551,16 @@ fn parse_revision(s: &str) -> Option<Revision> {
 }
 
 /// `Beta`, `Beta 2`, `Proto 1`, `Test Program`, `Enhancement Chip`,
-/// `Beta, Proto`, `Auto Demo`, `Tech Demo`, `Possible Proto`, `Debug`.
+/// `Beta, Proto`, `Auto Demo`, `Tech Demo`, `Trade Demo`, `Possible Proto`,
+/// `Debug`, and the Japanese `Taikenban` (trial version: a demo) and
+/// `Shotenban` (shop version: a kiosk demo).
 ///
 /// Every word of each comma-separated part is checked, so `Kiosk Demo` is
 /// both Kiosk and Demo. A part containing any other word (apart from a
 /// number or a qualifier such as `Possible`) is ignored, so a collection name
 /// that happens to contain `Demo` is not mistaken for a demo.
 fn parse_types(s: &str) -> Vec<ExcludableType> {
-    const QUALIFIERS: [&str; 4] = ["Possible", "Auto", "Tech", "Version"];
+    const QUALIFIERS: [&str; 5] = ["Possible", "Auto", "Tech", "Trade", "Version"];
     let mut found = Vec::new();
     for part in s.split(',') {
         let part = part.trim();
@@ -557,7 +572,8 @@ fn parse_types(s: &str) -> Vec<ExcludableType> {
         let mut only_types = true;
         for word in part.split_whitespace() {
             let ty = match word {
-                "Demo" => ExcludableType::Demo,
+                "Demo" | "Taikenban" => ExcludableType::Demo,
+                "Shotenban" => ExcludableType::Kiosk,
                 "Sample" => ExcludableType::Sample,
                 "Kiosk" => ExcludableType::Kiosk,
                 "Promo" => ExcludableType::Promo,
@@ -775,6 +791,31 @@ mod tests {
             "Vampire Castle (World) (Konami Collector's Series)",
             "Digger II (USA, Europe) (Namco Museum Archives Vol 2)",
             "Hedgehog Game 2 (World) (Rev B) (Sonic Compilation ~ Sonic Classics)",
+        ] {
+            let t = NameTags::parse(name);
+            assert!(t.rerelease, "{name}");
+            assert!(t.other.is_empty(), "{name}: {:?}", t.other);
+        }
+    }
+
+    #[test]
+    fn redump_demos_and_budget_lines_are_recognized() {
+        for (name, ty) in [
+            ("Game (Japan) (Taikenban)", ExcludableType::Demo),
+            ("Game (USA) (Trade Demo)", ExcludableType::Demo),
+            ("Game (Japan) (Shotenban)", ExcludableType::Kiosk),
+        ] {
+            let t = NameTags::parse(name);
+            assert_eq!(t.types, [ty], "{name}");
+            assert!(t.other.is_empty(), "{name}: {:?}", t.other);
+        }
+        for name in [
+            "Game (Japan) (Major Wave)",
+            "Game (Japan) (Best Wing 2800)",
+            "Game (Japan) (Honkakuha de 1300)",
+            "Game (Japan) (Fukyuuban)",
+            "Game (Japan) (Fukyuuban 1500)",
+            "Game (Japan) (Rerelease)",
         ] {
             let t = NameTags::parse(name);
             assert!(t.rerelease, "{name}");

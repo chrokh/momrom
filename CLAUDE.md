@@ -73,7 +73,7 @@ momrom 1g1r  --dat <file|dir> --regions Europe,USA,World  --languages Sv,En  [--
 momrom clean --dat <file|dir> [--regions ...]              [--languages ...]  [--include ...]       [--dry-run] [--no-cache] [--copy-leftovers] [--verbose] <in> <out>
 ```
 - Flags only, with no config file.
-- Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip, Unofficial and Incomplete (discs with a part missing). `--include` turns them back on. Name-tag variants map onto these: `Auto Demo` and `Tech Demo` are Demo, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.
+- Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip, Unofficial and Incomplete (discs with a part missing). `--include` turns them back on. Name-tag variants map onto these: `Auto Demo`, `Tech Demo`, `Trade Demo` and `Taikenban` (Japanese trial version) are Demo, `Shotenban` (shop version) is Kiosk, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.
 - **The word "pirate" never appears in the interface.** Pirate copies are called *unofficial* (`--include unofficial`), following igir, which only filters them under an umbrella term.
 - `(Unl)`, unlicensed games that were sold in stores, are **included** by default. igir also treats them as real releases.
 - `(Aftermarket)`, games made after the console's commercial life (homebrew, often sold on new cartridges), are **included** by default, like igir. There is no flag to exclude them in v0.1.
