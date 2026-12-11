@@ -26,7 +26,7 @@ use super::Headerless;
 use super::hash::{Hashed, Hashes, HeaderKind};
 
 /// Bumped whenever the file format or the meaning of the hashes changes.
-const MAGIC: &[u8] = b"momrom checksum cache v4\n";
+const MAGIC: &[u8] = b"momrom checksum cache v5\n";
 
 /// Checksums of files that were read in earlier runs.
 #[derive(Debug, Default)]
@@ -240,6 +240,7 @@ impl Cache {
                                 HeaderKind::N64ByteSwapped => 4,
                                 HeaderKind::N64LittleEndian => 5,
                                 HeaderKind::Ecm => 6,
+                                HeaderKind::N64AsByteSwapped => 7,
                             });
                             put_hashes(&mut w, &hl.hashes);
                         }
@@ -353,6 +354,7 @@ fn decode(data: &[u8]) -> Option<Cache> {
                                 4 => HeaderKind::N64ByteSwapped,
                                 5 => HeaderKind::N64LittleEndian,
                                 6 => HeaderKind::Ecm,
+                                7 => HeaderKind::N64AsByteSwapped,
                                 _ => return None,
                             },
                             hashes: r.hashes()?,

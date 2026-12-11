@@ -993,24 +993,98 @@ fn n64_rom(seed: u8) -> Vec<u8> {
 
 #[test]
 fn nintendo_64_files_in_any_byte_order_are_copied_unchanged() {
-    let dir = temp_dir("n64");
-    let input = dir.join("in");
-    fs::create_dir_all(&input).unwrap();
+    let swap = |r: &[u8]| -> Vec<u8> { r.chunks(2).flat_map(|p| [p[1], p[0]]).collect() };
     let (a, b, c) = (n64_rom(80), n64_rom(81), n64_rom(82));
-    let swapped: Vec<u8> = b.chunks(2).flat_map(|p| [p[1], p[0]]).collect();
+    let swapped = swap(&b);
     let little: Vec<u8> = c.chunks(4).flat_map(|w| [w[3], w[2], w[1], w[0]]).collect();
-    fs::write(input.join("a.z64"), &a).unwrap();
-    fs::write(input.join("b.v64"), &swapped).unwrap();
-    write_zip(&input.join("c.zip"), &[("c.n64", &little)]);
-    let n64 = Dat::parse_str(&format!(
-        r#"<?xml version="1.0"?>
+    // Both of No-Intro's DATs: checksums of big-endian data (named
+    // `.z64`) or of byte-swapped data (named `.v64`).
+    for (form, ext, as_listed) in [
+        (
+            "BigEndian",
+            "z64",
+            &(|r: &[u8]| r.to_vec()) as &dyn Fn(&[u8]) -> Vec<u8>,
+        ),
+        ("ByteSwapped", "v64", &swap),
+    ] {
+        let dir = temp_dir(&format!("n64-{form}"));
+        let input = dir.join("in");
+        fs::create_dir_all(&input).unwrap();
+        fs::write(input.join("a.z64"), &a).unwrap();
+        fs::write(input.join("b.v64"), &swapped).unwrap();
+        write_zip(&input.join("c.zip"), &[("c.n64", &little)]);
+        let entry = |id: &str, clone_of, name: &str, data: &[u8]| {
+            game(
+                id,
+                clone_of,
+                name,
+                "",
+                &[rom_xml(&format!("{name}.{ext}"), &as_listed(data))],
+            )
+        };
+        let n64 = Dat::parse_str(&format!(
+            r#"<?xml version="1.0"?>
 <datafile>
 	<header>
-		<name>Nintendo - Nintendo 64 (BigEndian) (Parent-Clone)</name>
+		<name>Nintendo - Nintendo 64 ({form}) (Parent-Clone)</name>
 		<homepage>No-Intro</homepage>
 	</header>
 	{}
 	{}
+	{}
+	{}
+</datafile>"#,
+            entry("1", None, "Alpha (USA)", &a),
+            entry("2", None, "Beta (USA)", &b),
+            entry("3", None, "Gamma (USA)", &c),
+            entry("4", Some("1"), "Alpha (Japan)", &n64_rom(83)),
+        ))
+        .unwrap();
+        let (_, p) = plan(&[n64], &input, &Filter::default());
+        let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+        let n = PathBuf::from("roms/n64");
+        // The extension follows each file's own byte order, whatever the
+        // DAT's names say.
+        assert_eq!(
+            dests,
+            [
+                n.join("Alpha (USA).z64"),
+                n.join("Beta (USA).v64"),
+                n.join("Gamma (USA).n64"),
+            ],
+            "{form}"
+        );
+        let out = dir.join("out");
+        write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+        assert_eq!(fs::read(out.join(&dests[0])).unwrap(), a);
+        assert_eq!(fs::read(out.join(&dests[1])).unwrap(), swapped);
+        assert_eq!(fs::read(out.join(&dests[2])).unwrap(), little);
+    }
+}
+
+#[test]
+fn the_headered_nes_dat_recognizes_files_with_a_header() {
+    let dir = temp_dir("nes-headered");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let with_header = |plain: &[u8]| {
+        let mut h = b"NES\x1a".to_vec();
+        h.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        h.extend_from_slice(plain);
+        h
+    };
+    let (a, b) = (rom(8192, 50), rom(8192, 51));
+    fs::write(input.join("a.nes"), with_header(&a)).unwrap();
+    // No header: the headered DAT's checksums include one, so this file
+    // cannot match it.
+    fs::write(input.join("b.nes"), &b).unwrap();
+    let nes = Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Nintendo Entertainment System (Headered) (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
 	{}
 	{}
 </datafile>"#,
@@ -1019,48 +1093,27 @@ fn nintendo_64_files_in_any_byte_order_are_copied_unchanged() {
             None,
             "Alpha (USA)",
             "",
-            &[rom_xml("Alpha (USA).z64", &a)]
+            &[rom_xml("Alpha (USA).nes", &with_header(&a))]
         ),
         game(
             "2",
-            None,
-            "Beta (USA)",
-            "",
-            &[rom_xml("Beta (USA).z64", &b)]
-        ),
-        game(
-            "3",
-            None,
-            "Gamma (USA)",
-            "",
-            &[rom_xml("Gamma (USA).z64", &c)]
-        ),
-        game(
-            "4",
             Some("1"),
-            "Alpha (Japan)",
+            "Alpha (Europe)",
             "",
-            &[rom_xml("Alpha (Japan).z64", &n64_rom(83))]
+            &[rom_xml("Alpha (Europe).nes", &with_header(&b))]
         ),
     ))
     .unwrap();
-    let (_, p) = plan(&[n64], &input, &Filter::default());
+    let d = [nes];
+    let (scan, p) = plan(&d, &input, &Filter::default());
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    let n = PathBuf::from("roms/n64");
-    // The extension follows each file's own byte order.
-    assert_eq!(
-        dests,
-        [
-            n.join("Alpha (USA).z64"),
-            n.join("Beta (USA).v64"),
-            n.join("Gamma (USA).n64"),
-        ]
-    );
+    assert_eq!(dests, [PathBuf::from("roms/nes/Alpha (USA).nes")]);
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    assert_eq!(matched.unknown.len(), 1);
+    assert_eq!(matched.unknown[0].source.file_name(), "b.nes");
     let out = dir.join("out");
     write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
-    assert_eq!(fs::read(out.join(&dests[0])).unwrap(), a);
-    assert_eq!(fs::read(out.join(&dests[1])).unwrap(), swapped);
-    assert_eq!(fs::read(out.join(&dests[2])).unwrap(), little);
+    assert_eq!(fs::read(out.join(&dests[0])).unwrap(), with_header(&a));
 }
 
 #[test]
@@ -2209,4 +2262,48 @@ fn a_track_without_its_data_track_is_reported_and_kept_as_a_leftover() {
     );
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(!games.contains("incomplete"), "{games}");
+}
+
+#[test]
+fn copies_rom_entries_from_a_solid_rar_and_unpacks_its_leftovers() {
+    let dir = temp_dir("write-rar");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let a = rom(4096, 21);
+    let b = rom(70_000, 22);
+    let mut rar = rars::Builder::new(rars::ArchiveVersion::Rar50).solid(true);
+    rar.add_bytes(b"notes.txt".to_vec(), b"hello".to_vec(), None, None)
+        .unwrap();
+    rar.add_bytes(b"a.sfc".to_vec(), a.clone(), None, None)
+        .unwrap();
+    rar.add_bytes(b"sub/b.sfc".to_vec(), b.clone(), None, None)
+        .unwrap();
+    rar.write_to_path(&input.join("Pack.rar"), None).unwrap();
+
+    let d = [dat(&[
+        game("1", None, "A (USA)", "", &[rom_xml("A (USA).sfc", &a)]),
+        game("2", None, "B (USA)", "", &[rom_xml("B (USA).sfc", &b)]),
+    ])];
+    let (scan, _, p) = plan_with_leftovers(&d, &input);
+    assert!(scan.problems.is_empty(), "{:?}", scan.problems);
+    assert_eq!(p.copies.len(), 2);
+    let dests: Vec<_> = p.leftovers.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(dests, [PathBuf::from("leftovers/Pack/notes.txt")]);
+
+    let out = dir.join("out");
+    let report = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert_eq!(report.copied, 2, "{:?}", report.failed);
+    assert!(
+        report.leftovers_failed.is_empty(),
+        "{:?}",
+        report.leftovers_failed
+    );
+    let sys = out.join(SNES);
+    assert_eq!(fs::read(sys.join("A (USA).sfc")).unwrap(), a);
+    assert_eq!(fs::read(sys.join("B (USA).sfc")).unwrap(), b);
+    assert_eq!(
+        fs::read(out.join("leftovers/Pack/notes.txt")).unwrap(),
+        b"hello"
+    );
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -594,7 +594,8 @@ fn add_game(
             });
             continue;
         }
-        let Some(dest) = rom_path(dat, game, &game.roms[m.rom], m.chosen.header) else {
+        let format = file_format(dat, file, m.chosen.header);
+        let Some(dest) = rom_path(dat, game, &game.roms[m.rom], format) else {
             plan.skipped.push(skip(SkipReason::UnsafeName));
             continue;
         };
@@ -740,6 +741,24 @@ fn game_folder(dat: &Dat, game: &Game) -> Option<PathBuf> {
     Some(Path::new(ROMS_FOLDER).join(system_folder(dat)).join(name))
 }
 
+/// The format of a file, for [`rom_path`]: the copier header or byte order
+/// the file has, whichever hashes matched the DAT. A file with an iNES
+/// header matches the `(Headered)` NES DAT with its own hashes, and a
+/// Nintendo 64 file can match the `(ByteSwapped)` DAT in any byte order
+/// (issue #21), so the match alone does not say.
+fn file_format(
+    dat: &Dat,
+    file: &crate::scan::ScannedFile,
+    matched: Option<HeaderKind>,
+) -> Option<HeaderKind> {
+    let has = |k: HeaderKind| file.headerless.iter().any(|h| h.header == k);
+    match dat.system {
+        System::Nintendo64 => crate::scan::n64_order(&file.headerless),
+        System::Nes if matched.is_none() && has(HeaderKind::Ines) => Some(HeaderKind::Ines),
+        _ => matched,
+    }
+}
+
 /// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`.
 /// A BIOS entry goes straight in `bios/`, under the name emulators look for
 /// (`bios/gba_bios.bin`, see [`standard_name`]). The plans leave out a
@@ -753,7 +772,9 @@ fn game_folder(dat: &Dat, game: &Game) -> Option<PathBuf> {
 /// The content is never changed, so the extension follows the file's real
 /// format: a file with an iNES header always gets `.nes`, even where the
 /// DAT names the headerless ROM otherwise (e.g. `.unh`), and an interleaved
-/// Mega Drive file gets `.smd`, so emulators read it correctly.
+/// Mega Drive file gets `.smd`, so emulators read it correctly. A Nintendo
+/// 64 file gets the extension of its byte order (`.z64` when `header` is
+/// `None`).
 ///
 /// `None` if a name from the DAT is not a plain file name.
 pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
@@ -777,6 +798,7 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
         Some(HeaderKind::Smd) => with_extension(name, "smd"),
         Some(HeaderKind::N64ByteSwapped) => with_extension(name, "v64"),
         Some(HeaderKind::N64LittleEndian) => with_extension(name, "n64"),
+        None if dat.system == System::Nintendo64 => with_extension(name, "z64"),
         _ => name.to_string(),
     };
     path.push(name);
