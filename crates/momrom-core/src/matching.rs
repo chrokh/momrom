@@ -281,6 +281,20 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
                     .is_some_and(|d| roms.iter().any(|m| d.roms.contains(&m.rom)));
                 dats[dat].system.is_disc() && g.roms[r].generated.is_some() && disc_found
             });
+        // A disc whose tracks all come from one CHD needs no cue sheet: the
+        // CHD holds what it would say, and is copied whole.
+        let in_chd = |r: usize| {
+            g.discs.iter().any(|d| {
+                d.roms.contains(&r)
+                    && is_cue(&g.roms[r].name)
+                    && chd_of_disc(g, d, &roms, scan).is_some()
+            })
+        };
+        let missing_variants: Vec<usize> = missing_variants
+            .into_iter()
+            .filter(|&r| !in_chd(r))
+            .collect();
+        let generated: Vec<usize> = generated.into_iter().filter(|&r| !in_chd(r)).collect();
         let incomplete = dats[dat].system.is_disc() && !missing_variants.is_empty();
         let found = FoundGame {
             dat,
@@ -297,6 +311,41 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
         }
     }
     report
+}
+
+/// Whether a file name is a cue sheet's.
+fn is_cue(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".cue")
+}
+
+/// The CHD file that every track of `disc` (every file but its cue sheet)
+/// was chosen from, if there is one.
+pub(crate) fn chd_of_disc<'a>(
+    game: &crate::dat::Game,
+    disc: &crate::dat::Disc,
+    roms: &[RomMatch],
+    scan: &'a ScanReport,
+) -> Option<&'a Path> {
+    let mut chd = None;
+    for r in disc.roms.clone().filter(|&r| !is_cue(&game.roms[r].name)) {
+        if game.roms[r].status == DumpStatus::NoDump {
+            continue;
+        }
+        let m = roms.iter().find(|m| m.rom == r)?;
+        let Source::Archived {
+            archive,
+            format: scan::ArchiveFormat::Chd,
+            ..
+        } = &scan.files[m.chosen.file.0].source
+        else {
+            return None;
+        };
+        if chd.is_some_and(|c| c != archive.as_path()) {
+            return None;
+        }
+        chd = Some(archive.as_path());
+    }
+    chd
 }
 
 /// Sort key for files that verify the same ROM. Smaller is better.

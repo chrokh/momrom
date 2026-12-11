@@ -92,6 +92,7 @@ fn loose(path: &str, data: &[u8]) -> ScannedFile {
         },
         hashes: hashes(data),
         headerless: Vec::new(),
+        container: None,
     }
 }
 

@@ -89,6 +89,15 @@ pub fn plan_leftovers(plan: &mut Plan, input: &Path, scan: &ScanReport, matched:
         }
     }
 
+    // CHD files are never unpacked: one that is copied is in the output
+    // whole, and one that is not goes to leftovers whole.
+    let copied_whole: BTreeSet<&Path> = plan
+        .copies
+        .iter()
+        .filter(|c| ArchiveFormat::from_path(c.source.path()) == Some(ArchiveFormat::Chd))
+        .map(|c| c.source.path())
+        .collect();
+
     let mut wanted: BTreeMap<Kept, u64> = BTreeMap::new();
     let left = scan
         .files
@@ -103,6 +112,16 @@ pub fn plan_leftovers(plan: &mut Plan, input: &Path, scan: &ScanReport, matched:
                 wanted.insert(Kept::File(path.clone()), size);
             }
             Source::Archived { archive, .. } if whole.contains(archive.as_path()) => {}
+            Source::Archived {
+                archive,
+                format: ArchiveFormat::Chd,
+                ..
+            } => {
+                if !copied_whole.contains(archive.as_path()) {
+                    let size = fs::metadata(archive).map(|m| m.len()).unwrap_or(0);
+                    wanted.insert(Kept::File(archive.clone()), size);
+                }
+            }
             Source::Archived {
                 archive,
                 format,

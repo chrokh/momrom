@@ -61,7 +61,7 @@ pub(super) fn scan_zip(s: &mut Collected, path: &Path) {
         // The size and CRC32 come from the zip's directory, so nothing is
         // decompressed for entries that cannot match.
         let crc32 = entry.crc32();
-        if !s.is_candidate(size, Some(crc32)) {
+        if !s.is_candidate(&name, size, Some(crc32)) {
             s.skip(UnreadFile {
                 source,
                 size,
@@ -106,7 +106,7 @@ pub(super) fn scan_7z(s: &mut Collected, path: &Path) {
     // in a solid block depend on each other), but only candidates are hashed.
     if !files().any(|e| {
         let (size, crc) = stored(e);
-        s.is_candidate(size, crc)
+        s.is_candidate(e.name(), size, crc)
     }) {
         let unread: Vec<UnreadFile> = files()
             .map(|e| {
@@ -140,7 +140,7 @@ pub(super) fn scan_7z(s: &mut Collected, path: &Path) {
         };
         let (size, crc32) = stored(entry);
         current = Some(name.clone());
-        if !s.is_candidate(size, crc32) {
+        if !s.is_candidate(&name, size, crc32) {
             // The reader still decompresses and checks the data.
             s.skip(UnreadFile {
                 source,
@@ -183,6 +183,7 @@ pub(crate) fn read_entries(
     match format {
         ArchiveFormat::Zip => read_zip_entries(path, wanted),
         ArchiveFormat::SevenZip => read_7z_entries(path, wanted),
+        ArchiveFormat::Chd => Err(not_unpacked()),
     }
 }
 
@@ -317,5 +318,14 @@ pub(crate) fn extract_entries(
                 })
                 .map_err(reason)
         }
+        ArchiveFormat::Chd => Err(not_unpacked()),
+    }
+}
+
+/// CHD files are always copied whole, never unpacked.
+fn not_unpacked() -> ProblemReason {
+    ProblemReason::BadArchive {
+        format: ArchiveFormat::Chd,
+        message: "CHD files are copied whole, not unpacked".to_string(),
     }
 }

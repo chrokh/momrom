@@ -666,3 +666,32 @@ fn a_cache_that_cannot_be_saved_is_reported() {
     assert!(report.cache_error.is_some());
     assert_eq!(report.files.len(), 1);
 }
+
+#[test]
+fn ecm_files_are_read_whatever_their_size() {
+    let dir = temp_dir("ecm-candidates");
+    let mut b = ecm::build::Builder::new();
+    b.mode1([0, 2, 0], &[9u8; 2048]);
+    let (ecm, image) = b.finish();
+    fs::write(dir.join("game.bin.ecm"), &ecm).unwrap();
+    write_zip(&dir.join("zipped.zip"), &[("game.bin.ecm", &ecm)]);
+    write_7z(&dir.join("packed.7z"), &[("game.bin.ecm", &ecm)]);
+    fs::write(dir.join("other.bin"), b"skipped").unwrap();
+    let never: Candidate<'_> = &|_, _| false;
+    for round in 0..2 {
+        // The second round comes from the cache.
+        let mut cache = Cache::default();
+        let mut report = scan_with_cache(&dir, &mut cache, Some(never));
+        if round == 1 {
+            report = scan_with_cache(&dir, &mut cache, Some(never));
+            assert_eq!(report.from_cache, 3);
+        }
+        assert_eq!(report.files.len(), 3, "{report:?}");
+        for f in &report.files {
+            expect_hashes(&f.hashes, &ecm);
+            assert_eq!(f.headerless[0].header, HeaderKind::Ecm);
+            expect_hashes(&f.headerless[0].hashes, &image);
+        }
+        assert_eq!(report.unread.len(), 1);
+    }
+}

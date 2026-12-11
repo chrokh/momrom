@@ -37,7 +37,7 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 ```
 
-- **Identifies files by checksum**, not by filename, inside zip and 7z archives too.
+- **Identifies files by checksum**, not by filename, inside zip and 7z archives and compressed disc images (CHD, ECM) too.
 - **Uses No-Intro Parent/Clone DATs for cartridges and Redump DATs for discs.** You download them yourself. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
@@ -84,6 +84,8 @@ PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc,
 - **Every file is needed.** A disc with a track missing can't be played, so it is left out (and listed as `incomplete`) unless you add `--include incomplete`. `1g1r` always prefers a complete version.
 - **Each game gets its own folder**, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in Knulli and can switch discs.
 - **Missing or renamed cue sheets are fine.** A cue sheet only lists the track files by name, so momrom writes Redump's cue sheet itself, but only if it matches the checksum in the DAT exactly.
+- **CHD files work as they are.** momrom reads the tracks inside a `.chd` and checks each against the DAT. A disc found as a CHD is copied as that one file, with no cue sheet, since the CHD holds everything the emulator needs.
+- **ECM files are unpacked.** A `.bin.ecm` is a track with its error correction data stripped out to save space. No emulator can read it, so momrom rebuilds the original `.bin`, checks it against the DAT and copies that. You no longer need to run `unecm` first.
 - **`.sbi` files come along.** Some European games need a small `.sbi` file next to the disc, with the same name. If yours has the same name as the disc's files, momrom copies it with the disc, under the new name.
 - **Groups come from the names.** Redump DATs don't say which releases are the same game, so momrom groups them by title, ignoring regions, languages, revisions and the like (`group` in the reports). A game sold under different titles in different regions counts as two games.
 
@@ -102,9 +104,9 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
-- Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, and a byte-swapped Nintendo 64 file stays a `.v64`. momrom recognizes them by checksum anyway, but never converts them.
+- Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD stays a CHD. momrom recognizes them by checksum anyway, but never converts them. The one exception is ECM, which no emulator reads: momrom writes the decoded `.bin`, and only if it matches the DAT.
 - Files found in zip and 7z archives are unpacked, so each copy is the plain ROM.
-- momrom only writes copies, and only into an **empty or new** output folder. The only files it writes itself are the reports, playlists for games on several discs, and cue sheets that match the DAT byte for byte.
+- momrom only writes copies, and only into an **empty or new** output folder. The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM images that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
 - There is no sync or update mode. momrom never changes a folder that already has files in it. To get a different result, run it again into a new folder.
 - The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`), and `--no-cache` turns it off.

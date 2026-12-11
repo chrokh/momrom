@@ -1,0 +1,409 @@
+//! Reading CD images in CHD files (MAME's Compressed Hunks of Data).
+//!
+//! A CHD holds a whole disc: every track, and what a cue sheet would say
+//! about them. Redump's DATs list the tracks as `.bin` files, so each track
+//! is decompressed and hashed as the `.bin` file it would be, and becomes
+//! an entry of the CHD (`Track 01.bin`). The CHD itself is what is copied,
+//! as it is, so its own hashes are kept too.
+//!
+//! The track list is in the CHD's metadata (`CHT2`, or the older `CHTR`):
+//! `TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:7 PREGAP:2 PGTYPE:VAUDIO ...`.
+//! Each frame is 2352 bytes of sector data and 96 bytes of subcode, and
+//! each track is padded to a multiple of 4 frames. `FRAMES` counts what the
+//! track's file held, including a pregap stored in it (`PGTYPE` starting
+//! with `V`). Audio is stored with its bytes swapped in pairs, so it is
+//! swapped back.
+
+use std::fs::File;
+use std::io::{BufReader, Read, Seek};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+
+use chd::Chd;
+use chd::metadata::{KnownMetadata, Metadata};
+
+use super::cache::CachedEntry;
+use super::hash::{Hashed, Hasher};
+use super::{ArchiveFormat, Collected, ProblemReason, Source, UnreadFile};
+
+const SECTOR: usize = 2352;
+const FRAME: usize = SECTOR + 96;
+/// Tracks start on a multiple of this many frames.
+const TRACK_PADDING: u64 = 4;
+/// The largest hunk momrom reads: a sanity limit against damaged files.
+const MAX_HUNK: u32 = 1 << 20;
+
+/// One track of a CD image in a CHD.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Track {
+    pub number: u32,
+    pub audio: bool,
+    /// Frames of the track, as its file held them.
+    pub frames: u64,
+    /// Bytes of each frame that belong to the track's file: 2352 for raw
+    /// tracks, fewer for tracks stored without sync and error codes.
+    pub data: usize,
+}
+
+impl Track {
+    /// The size of the track's file.
+    pub fn size(&self) -> u64 {
+        self.frames * self.data as u64
+    }
+
+    /// The entry name the track gets: `Track 01.bin`.
+    pub fn entry(&self) -> String {
+        format!("Track {:02}.bin", self.number)
+    }
+}
+
+fn bad(message: impl Into<String>) -> ProblemReason {
+    ProblemReason::BadArchive {
+        format: ArchiveFormat::Chd,
+        message: message.into(),
+    }
+}
+
+fn chd_error(e: chd::Error) -> ProblemReason {
+    match e {
+        chd::Error::RequiresParent => {
+            bad("it holds only the changes to another CHD, which momrom cannot read")
+        }
+        e => bad(e.to_string()),
+    }
+}
+
+/// The tracks of the CD image in `chd`, in order.
+pub(super) fn tracks<F: Read + Seek>(chd: &mut Chd<F>) -> Result<Vec<Track>, ProblemReason> {
+    let header = chd.header();
+    if header.unit_bytes() != FRAME as u32
+        || header.hunk_size() == 0
+        || header.hunk_size() > MAX_HUNK
+        || !header.hunk_size().is_multiple_of(FRAME as u32)
+    {
+        return Err(bad("not a CD image"));
+    }
+    let logical_bytes = header.logical_bytes();
+    let metadata: Vec<Metadata> = chd.metadata_refs().try_into().map_err(chd_error)?;
+    let mut tracks = Vec::new();
+    for m in &metadata {
+        let tag = m.metatag;
+        if tag == KnownMetadata::GdRomTrack as u32 || tag == KnownMetadata::GdRomOld as u32 {
+            return Err(bad("a GD-ROM image, which momrom does not read"));
+        }
+        if tag != KnownMetadata::CdRomTrack2 as u32 && tag != KnownMetadata::CdRomTrack as u32 {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&m.value);
+        tracks.push(
+            parse_track(text.trim_end_matches('\0'))
+                .ok_or_else(|| bad("its track list cannot be read"))?,
+        );
+    }
+    if tracks.is_empty() {
+        return Err(bad("not a CD image"));
+    }
+    tracks.sort_by_key(|t| t.number);
+    let frames: u64 = tracks
+        .iter()
+        .map(|t| t.frames.div_ceil(TRACK_PADDING) * TRACK_PADDING)
+        .sum();
+    if frames * FRAME as u64 > logical_bytes {
+        return Err(bad("its tracks are larger than the image"));
+    }
+    Ok(tracks)
+}
+
+/// One track from its metadata text.
+fn parse_track(text: &str) -> Option<Track> {
+    let field = |key: &str| {
+        text.split_whitespace()
+            .find_map(|part| part.strip_prefix(key)?.strip_prefix(':'))
+    };
+    let data = match field("TYPE")? {
+        "MODE1" | "MODE2_FORM1" => 2048,
+        "MODE2_FORM2" => 2324,
+        "MODE2" | "MODE2_FORM_MIX" => 2336,
+        "MODE1_RAW" | "MODE2_RAW" | "AUDIO" => SECTOR,
+        _ => return None,
+    };
+    Some(Track {
+        number: field("TRACK")?.parse().ok()?,
+        audio: field("TYPE")? == "AUDIO",
+        frames: field("FRAMES")?.parse().ok()?,
+        data,
+    })
+}
+
+/// Decompress the image and hash each track as its file would be.
+pub(super) fn hash_tracks<F: Read + Seek>(
+    chd: &mut Chd<F>,
+    tracks: &[Track],
+) -> Result<Vec<super::Hashes>, ProblemReason> {
+    let hunk_size = chd.header().hunk_size() as usize;
+    let hunk_count = chd.header().hunk_count();
+    let per_hunk = (hunk_size / FRAME) as u64;
+    let mut hunk = vec![0u8; hunk_size];
+    let mut compressed = Vec::new();
+    let mut loaded: Option<u32> = None;
+    let mut start = 0u64;
+    let mut out = Vec::with_capacity(tracks.len());
+    let mut swapped = [0u8; SECTOR];
+    for track in tracks {
+        let mut h = Hasher::default();
+        for f in 0..track.frames {
+            let at = start + f;
+            let n = u32::try_from(at / per_hunk).map_err(|_| bad("damaged"))?;
+            if n >= hunk_count {
+                return Err(bad("its tracks are larger than the image"));
+            }
+            if loaded != Some(n) {
+                chd.hunk(n)
+                    .and_then(|mut x| x.read_hunk_in(&mut compressed, &mut hunk))
+                    .map_err(chd_error)?;
+                loaded = Some(n);
+            }
+            let offset = (at % per_hunk) as usize * FRAME;
+            let data = &hunk[offset..offset + track.data];
+            if track.audio {
+                for (to, from) in swapped
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(data.as_chunks::<2>().0)
+                {
+                    to[0] = from[1];
+                    to[1] = from[0];
+                }
+                h.update(&swapped[..data.len()]);
+            } else {
+                h.update(data);
+            }
+        }
+        out.push(h.finish());
+        start += track.frames.div_ceil(TRACK_PADDING) * TRACK_PADDING;
+    }
+    Ok(out)
+}
+
+/// Scan a CHD file: each track becomes an entry, judged by its size before
+/// anything is decompressed. If any track could match, the whole image is
+/// decompressed and every track is hashed, and the CHD's own hashes are
+/// kept for copying it.
+pub(super) fn scan_chd(s: &mut Collected, path: &Path) {
+    // A damaged file must not take the scan down, whatever the decoder does.
+    let result = catch_unwind(AssertUnwindSafe(|| read(s, path)));
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => s.problem(path, None, reason),
+        Err(_) => s.problem(path, None, bad("damaged")),
+    }
+}
+
+fn read(s: &mut Collected, path: &Path) -> Result<(), ProblemReason> {
+    let open = || {
+        File::open(path)
+            .map(BufReader::new)
+            .map_err(|e| ProblemReason::Io(e.to_string()))
+    };
+    let mut chd = Chd::open(open()?, None).map_err(chd_error)?;
+    let tracks = tracks(&mut chd)?;
+    let source = |t: &Track| Source::Archived {
+        archive: path.to_path_buf(),
+        format: ArchiveFormat::Chd,
+        entry: t.entry(),
+    };
+    if !tracks
+        .iter()
+        .any(|t| s.is_candidate(&t.entry(), t.size(), None))
+    {
+        for t in &tracks {
+            s.skip(UnreadFile {
+                source: source(t),
+                size: t.size(),
+                crc32: None,
+            });
+        }
+        return Ok(());
+    }
+
+    let hashes = hash_tracks(&mut chd, &tracks)?;
+    let whole = {
+        let mut h = Hasher::default();
+        let mut file = open()?;
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => h.update(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(ProblemReason::Io(e.to_string())),
+            }
+        }
+        h.finish()
+    };
+    s.entries.push(CachedEntry {
+        name: String::new(),
+        size: whole.size,
+        crc32: Some(whole.crc32),
+        hashed: Some(Hashed {
+            hashes: whole,
+            headerless: Vec::new(),
+        }),
+    });
+    for (t, h) in tracks.iter().zip(hashes) {
+        s.found_in_container(
+            source(t),
+            Hashed {
+                hashes: h,
+                headerless: Vec::new(),
+            },
+            whole,
+        );
+    }
+    Ok(())
+}
+
+/// Write a CD image as a CHD file, for tests: each track is raw data
+/// (`MODE2_RAW`) or audio, as its `.bin` file would hold it.
+#[cfg(test)]
+pub(crate) fn write_test_chd(path: &Path, tracks: &[(bool, &[u8])]) {
+    use chd::write::{ChdWriteOptions, ChdWriter};
+    use std::io::Write;
+
+    let mut w = ChdWriter::new(File::create(path).unwrap(), ChdWriteOptions::cd()).unwrap();
+    for (i, (audio, data)) in tracks.iter().enumerate() {
+        let meta = format!(
+            "TRACK:{} TYPE:{} SUBTYPE:NONE FRAMES:{} PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            i + 1,
+            if *audio { "AUDIO" } else { "MODE2_RAW" },
+            data.len() / SECTOR
+        );
+        let meta = std::ffi::CString::new(meta).unwrap();
+        w.add_metadata(KnownMetadata::CdRomTrack2, meta.as_c_str(), true)
+            .unwrap();
+    }
+    for (audio, data) in tracks {
+        let frames = data.len() / SECTOR;
+        for sector in data.as_chunks::<SECTOR>().0 {
+            let mut frame = [0u8; FRAME];
+            frame[..SECTOR].copy_from_slice(sector);
+            if *audio {
+                for pair in frame[..SECTOR].as_chunks_mut::<2>().0 {
+                    pair.swap(0, 1);
+                }
+            }
+            w.write_all(&frame).unwrap();
+        }
+        let padding = (frames as u64).div_ceil(TRACK_PADDING) * TRACK_PADDING - frames as u64;
+        for _ in 0..padding {
+            w.write_all(&[0u8; FRAME]).unwrap();
+        }
+    }
+    w.finish().unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::{Cache, Candidate, ScanOptions, scan, scan_cached};
+
+    fn data(sectors: usize, seed: u32) -> Vec<u8> {
+        (0..sectors * SECTOR)
+            .map(|i| ((i as u32).wrapping_mul(2654435761) ^ seed) as u8)
+            .collect()
+    }
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("momrom-chd-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn each_track_is_hashed_as_its_bin_file() {
+        let dir = temp_dir("tracks");
+        let (t1, t2, t3) = (data(5, 1), data(7, 2), data(3, 3));
+        let path = dir.join("game.chd");
+        write_test_chd(&path, &[(false, &t1), (true, &t2), (true, &t3)]);
+        let report = scan(&dir, |_| {}).unwrap();
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        let whole = std::fs::read(&path).unwrap();
+        assert_eq!(report.files.len(), 3);
+        for (i, (f, t)) in report.files.iter().zip([&t1, &t2, &t3]).enumerate() {
+            assert_eq!(f.hashes.size, t.len() as u64);
+            assert_eq!(f.hashes.crc32, crc32fast::hash(t));
+            assert_eq!(f.source.file_name(), format!("Track {:02}.bin", i + 1));
+            assert_eq!(f.container.unwrap().crc32, crc32fast::hash(&whole));
+            assert_eq!(f.container.unwrap().size, whole.len() as u64);
+        }
+
+        // From the cache, with the same result.
+        let mut cache = Cache::default();
+        let options = ScanOptions {
+            threads: 1,
+            candidate: None,
+        };
+        let first = scan_cached(&dir, &options, &mut cache, None, |_| {}).unwrap();
+        let again = scan_cached(&dir, &options, &mut cache, None, |_| {}).unwrap();
+        assert_eq!(again.from_cache, 3);
+        assert_eq!(again.files, first.files);
+        assert_eq!(first.files, report.files);
+    }
+
+    #[test]
+    fn a_chd_whose_tracks_cannot_match_is_not_decompressed() {
+        let dir = temp_dir("unread");
+        write_test_chd(&dir.join("game.chd"), &[(false, &data(4, 1))]);
+        let never: Candidate<'_> = &|_, _| false;
+        let options = ScanOptions {
+            threads: 1,
+            candidate: Some(never),
+        };
+        let report = crate::scan::scan_with(&dir, &options, |_| {}).unwrap();
+        assert!(report.files.is_empty());
+        assert_eq!(report.unread.len(), 1);
+        assert_eq!(report.unread[0].size, 4 * SECTOR as u64);
+    }
+
+    #[test]
+    fn damaged_chd_files_are_problems() {
+        let dir = temp_dir("damaged");
+        let path = dir.join("game.chd");
+        write_test_chd(&path, &[(false, &data(16, 1))]);
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        std::fs::write(dir.join("junk.chd"), b"not a chd at all").unwrap();
+        let report = scan(&dir, |_| {}).unwrap();
+        assert!(report.files.is_empty(), "{:?}", report.files);
+        assert_eq!(report.problems.len(), 2, "{:?}", report.problems);
+        for p in &report.problems {
+            assert_eq!(p.reason.kind(), "damaged archive");
+        }
+    }
+
+    #[test]
+    fn track_metadata_is_parsed() {
+        let t = parse_track(
+            "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:7 PREGAP:2 PGTYPE:VAUDIO PGSUB:NONE POSTGAP:0",
+        )
+        .unwrap();
+        assert_eq!(
+            t,
+            Track {
+                number: 2,
+                audio: true,
+                frames: 7,
+                data: 2352
+            }
+        );
+        assert_eq!(t.size(), 7 * 2352);
+        assert_eq!(t.entry(), "Track 02.bin");
+        // The older form, without pregap fields.
+        let t = parse_track("TRACK:1 TYPE:MODE1 SUBTYPE:NONE FRAMES:10").unwrap();
+        assert_eq!((t.data, t.audio), (2048, false));
+        assert!(parse_track("TRACK:1 TYPE:SOMETHING FRAMES:10").is_none());
+        assert!(parse_track("TYPE:AUDIO FRAMES:10").is_none());
+    }
+}

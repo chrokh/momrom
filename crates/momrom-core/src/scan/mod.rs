@@ -19,6 +19,8 @@
 
 mod archive;
 mod cache;
+mod chd;
+mod ecm;
 mod hash;
 #[cfg(test)]
 mod tests;
@@ -38,6 +40,28 @@ pub(crate) use archive::{
 pub use cache::{Cache, CacheSaving};
 pub use hash::{Hashes, HeaderKind};
 
+#[cfg(test)]
+pub(crate) use chd::write_test_chd;
+
+/// Builds ECM files for tests.
+#[cfg(test)]
+pub(crate) fn ecm_builder() -> ecm::build::Builder {
+    ecm::build::Builder::new()
+}
+
+/// The disc image an ECM file holds, or `None` if it is not a valid ECM
+/// file.
+pub(crate) fn decode_ecm(data: &[u8]) -> Option<Vec<u8>> {
+    let rest = data.strip_prefix(&ecm::MAGIC)?;
+    let mut image = Vec::new();
+    ecm::decode(&mut &rest[..], &mut |d| {
+        image.extend_from_slice(d);
+        Ok(())
+    })
+    .ok()?;
+    Some(image)
+}
+
 use cache::{CachedEntry, CachedFile, Stamp};
 
 /// One file found in the input, loose or inside an archive.
@@ -50,6 +74,9 @@ pub struct ScannedFile {
     /// data de-interleaved), one per header the file seems to have. Usually
     /// none or one.
     pub headerless: Vec<Headerless>,
+    /// For a track in a CHD file, the hashes of the whole CHD, which is
+    /// what is copied. `None` for every other file.
+    pub container: Option<Hashes>,
 }
 
 /// A file that was found but not read, because the
@@ -112,6 +139,9 @@ impl Source {
 pub enum ArchiveFormat {
     Zip,
     SevenZip,
+    /// A CD image in a CHD file. Its entries are its tracks, named
+    /// `Track 01.bin` and so on. It is never unpacked: it is copied whole.
+    Chd,
 }
 
 impl ArchiveFormat {
@@ -120,6 +150,7 @@ impl ArchiveFormat {
         match ext.as_str() {
             "zip" => Some(ArchiveFormat::Zip),
             "7z" => Some(ArchiveFormat::SevenZip),
+            "chd" => Some(ArchiveFormat::Chd),
             _ => None,
         }
     }
@@ -130,6 +161,7 @@ impl fmt::Display for ArchiveFormat {
         f.write_str(match self {
             ArchiveFormat::Zip => "zip",
             ArchiveFormat::SevenZip => "7z",
+            ArchiveFormat::Chd => "CHD",
         })
     }
 }
@@ -572,14 +604,36 @@ impl Collected<'_> {
     fn replay(&mut self, path: &Path, archive: Option<ArchiveFormat>, cached: &CachedFile) -> bool {
         // Loose files are judged by size alone, as when they are read.
         let stored_crc = |e: &CachedEntry| if archive.is_some() { e.crc32 } else { None };
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let name = |e: &'_ CachedEntry| -> String {
+            if archive.is_some() {
+                e.name.clone()
+            } else {
+                file_name.to_string()
+            }
+        };
         if cached
             .entries
             .iter()
-            .any(|e| e.hashed.is_none() && self.is_candidate(e.size, stored_crc(e)))
+            .any(|e| e.hashed.is_none() && self.is_candidate(&name(e), e.size, stored_crc(e)))
         {
             return false;
         }
+        // A CHD's own hashes are kept as an entry with no name.
+        let is_chd = archive == Some(ArchiveFormat::Chd);
+        let container = cached
+            .entries
+            .iter()
+            .find(|e| is_chd && e.name.is_empty())
+            .and_then(|e| e.hashed.as_ref())
+            .map(|h| h.hashes);
         for e in &cached.entries {
+            if is_chd && e.name.is_empty() {
+                continue;
+            }
             let source = match archive {
                 Some(format) => Source::Archived {
                     archive: path.to_path_buf(),
@@ -591,12 +645,13 @@ impl Collected<'_> {
                 },
             };
             match &e.hashed {
-                Some(h) if self.is_candidate(e.size, stored_crc(e)) => {
+                Some(h) if self.is_candidate(&name(e), e.size, stored_crc(e)) => {
                     self.from_cache += 1;
                     self.files.push(ScannedFile {
                         source,
                         hashes: h.hashes,
                         headerless: h.headerless.clone(),
+                        container,
                     });
                 }
                 _ => self.unread.push(UnreadFile {
@@ -614,12 +669,17 @@ impl Collected<'_> {
             return match format {
                 ArchiveFormat::Zip => archive::scan_zip(self, path),
                 ArchiveFormat::SevenZip => archive::scan_7z(self, path),
+                ArchiveFormat::Chd => chd::scan_chd(self, path),
             };
         }
         let source = || Source::Loose {
             path: path.to_path_buf(),
         };
-        if !self.is_candidate(size, None) {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if !self.is_candidate(name, size, None) {
             return self.skip(UnreadFile {
                 source: source(),
                 size,
@@ -644,8 +704,11 @@ impl Collected<'_> {
         self.unread.push(file);
     }
 
-    fn is_candidate(&self, size: u64, crc32: Option<u32>) -> bool {
-        self.candidate.is_none_or(|c| c(size, crc32))
+    /// Whether a file named `name` (a loose file's name, or an archive
+    /// entry) is worth reading. ECM files always are, since their size says
+    /// nothing about the size of the image they hold.
+    fn is_candidate(&self, name: &str, size: u64, crc32: Option<u32>) -> bool {
+        ecm::is_ecm_name(name) || self.candidate.is_none_or(|c| c(size, crc32))
     }
 
     fn found(&mut self, source: Source, h: hash::Hashed) {
@@ -659,7 +722,17 @@ impl Collected<'_> {
             source,
             hashes: h.hashes,
             headerless: h.headerless,
+            container: None,
         });
+    }
+
+    /// Like [`Collected::found`], for a track of a CHD whose own hashes are
+    /// `container`.
+    fn found_in_container(&mut self, source: Source, h: hash::Hashed, container: Hashes) {
+        self.found(source, h);
+        if let Some(f) = self.files.last_mut() {
+            f.container = Some(container);
+        }
     }
 
     fn problem(&mut self, path: &Path, entry: Option<String>, reason: ProblemReason) {

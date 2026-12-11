@@ -204,6 +204,19 @@ pub struct PlannedCopy {
     pub game: GameId,
     /// Index into [`crate::dat::Game::roms`].
     pub rom: usize,
+    /// What is written: the file as it is, or what it holds.
+    pub kind: CopyKind,
+}
+
+/// What a [`PlannedCopy`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKind {
+    /// The file, byte for byte.
+    AsIs,
+    /// The disc image an ECM file holds, decoded, since emulators cannot
+    /// read ECM. The size and hashes of the copy are those of the image,
+    /// which the DAT lists, so it is checked like any other copy.
+    EcmImage,
 }
 
 /// A found version that the filter left out.
@@ -303,7 +316,21 @@ pub struct Plan {
 impl Plan {
     /// Total bytes to copy.
     pub fn bytes(&self) -> u64 {
-        self.copies.iter().map(|c| c.size).sum()
+        let mut dests = HashSet::new();
+        self.copies
+            .iter()
+            .filter(|c| dests.insert(&c.dest))
+            .map(|c| c.size)
+            .sum()
+    }
+
+    /// Number of files to copy. The tracks of a CHD are one file.
+    pub fn files(&self) -> usize {
+        self.copies
+            .iter()
+            .map(|c| &c.dest)
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     /// Total bytes to copy to [`LEFTOVERS_FOLDER`].
@@ -426,8 +453,16 @@ impl Followers {
     }
 
     /// The follower next to `source` with the same name, if there is one.
+    /// `game.bin.ecm` counts as `game.bin`.
     fn of(&self, source: &Source) -> Option<&(Kept, u64)> {
-        self.by_stem.get(&stem_key(source).0)
+        let (mut stem, ext) = stem_key(source);
+        if ext.eq_ignore_ascii_case("ecm")
+            && let Some((inner, e)) = stem.rsplit_once('.')
+            && !e.contains(['/', '\\', '\0'])
+        {
+            stem = inner.to_string();
+        }
+        self.by_stem.get(&stem)
     }
 }
 
@@ -442,7 +477,13 @@ fn stem_key(source: &Source) -> (String, String) {
         _ => (name.to_string(), String::new()),
     };
     match source {
-        Source::Loose { path } => {
+        // A CHD is one file on disk, whichever track this is.
+        Source::Loose { path }
+        | Source::Archived {
+            archive: path,
+            format: scan::ArchiveFormat::Chd,
+            ..
+        } => {
             let (stem, ext) = split(&path.to_string_lossy());
             (stem.to_lowercase(), ext)
         }
@@ -472,6 +513,22 @@ fn add_game(
     // are parts, and all of them are copied.
     let one_variant = one_variant && !dat.system.is_disc();
     let first = found.roms.iter().map(|m| m.rom).min();
+    // Discs whose tracks all come from one CHD: the CHD is copied whole, as
+    // `<disc name>.chd`, and each track's copy is that file.
+    let mut in_chd: BTreeMap<usize, (PathBuf, PathBuf)> = BTreeMap::new();
+    for disc in &game.discs {
+        let (Some(chd), Some(folder), Some(name)) = (
+            crate::matching::chd_of_disc(game, disc, &found.roms, scan),
+            game_folder(dat, game),
+            safe_name(&disc.name),
+        ) else {
+            continue;
+        };
+        let dest = folder.join(format!("{name}.chd"));
+        for r in disc.roms.clone() {
+            in_chd.insert(r, (chd.to_path_buf(), dest.clone()));
+        }
+    }
     // Where each ROM of the game went, for the playlist.
     let mut placed: BTreeMap<usize, PathBuf> = BTreeMap::new();
     for m in &found.roms {
@@ -484,6 +541,29 @@ fn add_game(
             rom: m.rom,
             reason,
         };
+        let file = &scan.files[m.chosen.file.0];
+        if let (Some((chd, dest)), Some(whole)) = (in_chd.get(&m.rom), file.container) {
+            // Every track goes to the same file, which is written once.
+            let first_track = !placed.values().any(|p| p == dest);
+            if first_track && !taken.insert(dest.to_string_lossy().to_lowercase()) {
+                plan.skipped.push(skip(SkipReason::NameTaken(dest.clone())));
+                continue;
+            }
+            placed.insert(m.rom, dest.clone());
+            plan.copies.push(PlannedCopy {
+                file: m.chosen.file,
+                source: Source::Loose { path: chd.clone() },
+                size: whole.size,
+                crc32: whole.crc32,
+                sha1: whole.sha1,
+                dest: dest.clone(),
+                dat: found.dat,
+                game: found.game,
+                rom: m.rom,
+                kind: CopyKind::AsIs,
+            });
+            continue;
+        }
         let Some(dest) = rom_path(dat, game, &game.roms[m.rom], m.chosen.header) else {
             plan.skipped.push(skip(SkipReason::UnsafeName));
             continue;
@@ -492,18 +572,27 @@ fn add_game(
             plan.skipped.push(skip(SkipReason::NameTaken(dest)));
             continue;
         }
-        let file = &scan.files[m.chosen.file.0];
+        // An ECM file is copied as the image it holds.
+        let (kind, hashes) = match file
+            .headerless
+            .iter()
+            .find(|h| h.header == HeaderKind::Ecm && m.chosen.header == Some(HeaderKind::Ecm))
+        {
+            Some(h) => (CopyKind::EcmImage, h.hashes),
+            None => (CopyKind::AsIs, file.hashes),
+        };
         placed.insert(m.rom, dest.clone());
         plan.copies.push(PlannedCopy {
             file: m.chosen.file,
             source: file.source.clone(),
-            size: file.hashes.size,
-            crc32: file.hashes.crc32,
-            sha1: file.hashes.sha1,
+            size: hashes.size,
+            crc32: hashes.crc32,
+            sha1: hashes.sha1,
             dest,
             dat: found.dat,
             game: found.game,
             rom: m.rom,
+            kind,
         });
     }
     if !dat.system.is_disc() {
@@ -577,7 +666,13 @@ fn add_game(
             .clone()
             .find(|&r| game.roms[r].name.to_ascii_lowercase().ends_with(".cue"))
             .or_else(|| (disc.roms.len() == 1).then_some(disc.roms.start));
-        let Some(file) = main.and_then(|r| placed.get(&r)) else {
+        // A disc copied as a CHD is that one file.
+        let chd = disc
+            .roms
+            .clone()
+            .find_map(|r| in_chd.get(&r).map(|(_, d)| d))
+            .filter(|d| placed.values().any(|p| p == *d));
+        let Some(file) = chd.or_else(|| main.and_then(|r| placed.get(&r))) else {
             return;
         };
         let (Some(folder), Some(name)) =
@@ -764,7 +859,7 @@ pub enum WriteEvent<'a> {
 /// The result of [`write`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WriteReport {
-    /// Number of files copied.
+    /// Number of files copied. The tracks of a CHD are one file.
     pub copied: usize,
     /// Bytes copied.
     pub bytes: u64,
@@ -821,16 +916,36 @@ pub fn write(
     let total = plan.copies.len();
     let mut done = 0;
     let mut report = WriteReport::default();
+    // Copies that share a destination (the tracks of a CHD) write it once.
+    let mut done_dests: BTreeMap<&Path, Result<(), CopyError>> = BTreeMap::new();
     for (path, copies) in groups {
         let data = read_group(path, &copies);
         for copy in copies {
+            if let Some(result) = done_dests.get(copy.dest.as_path()) {
+                if let Err(error) = result {
+                    report.failed.push(CopyFailure {
+                        copy: copy.clone(),
+                        error: error.clone(),
+                    });
+                }
+                done += 1;
+                on_event(WriteEvent::Progress { copy, done, total });
+                continue;
+            }
             let result = match &data {
                 Err(e) => Err(CopyError::Read(e.clone())),
                 Ok(data) => match data.get(entry_of(&copy.source)) {
                     None => Err(CopyError::Changed),
-                    Some(bytes) => write_one(copy, bytes, output),
+                    Some(bytes) => match copy.kind {
+                        CopyKind::AsIs => write_one(copy, bytes, output),
+                        CopyKind::EcmImage => match scan::decode_ecm(bytes) {
+                            Some(image) => write_one(copy, &image, output),
+                            None => Err(CopyError::Changed),
+                        },
+                    },
                 },
             };
+            done_dests.insert(&copy.dest, result.clone());
             match result {
                 Ok(()) => {
                     report.copied += 1;
