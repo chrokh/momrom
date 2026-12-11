@@ -1595,3 +1595,42 @@ fn a_disc_in_a_chd_is_copied_whole_without_a_cue_sheet() {
         "{files}"
     );
 }
+
+#[test]
+fn space_counts_every_copy_once_and_works_before_the_output_exists() {
+    let dir = temp_dir("space");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let a = rom(4096, 90);
+    fs::write(input.join("a.sfc"), &a).unwrap();
+    fs::write(input.join("copy of a.sfc"), &a).unwrap();
+    let d = [dat(&[game(
+        "1",
+        None,
+        "A (USA)",
+        "",
+        &[rom_xml("A (USA).sfc", &a)],
+    )])];
+    let (_, p) = plan(&d, &input, &Filter::default());
+    // A folder that does not exist yet, two levels down.
+    let space = space(&p, &dir.join("out").join("deeper")).unwrap();
+    assert_eq!(space.needed, 4096);
+    assert!(space.available > 0);
+    assert!(space.fits());
+    assert!(
+        !Space {
+            needed: 2,
+            available: 1
+        }
+        .fits()
+    );
+}
+
+#[test]
+fn a_full_disk_is_its_own_error() {
+    let full = CopyError::write(io::Error::from(io::ErrorKind::StorageFull));
+    assert_eq!(full, CopyError::DiskFull);
+    assert_eq!(full.kind(), "disk full");
+    let other = CopyError::write(io::Error::other("broken"));
+    assert_eq!(other.kind(), "write error");
+}

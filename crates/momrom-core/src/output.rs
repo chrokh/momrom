@@ -19,8 +19,11 @@
 //!    filtered out. Nothing is written; a dry run stops here.
 //! 3. For `clean`, optionally [`plan_leftovers`]: add the input files that
 //!    go to `leftovers/`.
-//! 4. [`write`]: perform the plan. It checks the folders again first.
-//! 5. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
+//! 4. [`space`]: whether the output's disk has room for the plan, also for
+//!    a dry run.
+//! 5. [`write`]: perform the plan. It checks the folders again first, and
+//!    stops at the first copy that does not fit on the disk.
+//! 6. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
 //!    and to every input file, written as two CSV files in the root of the
 //!    output folder.
 
@@ -98,6 +101,13 @@ pub enum FolderError {
         output.display()
     )]
     InputInsideOutput { input: PathBuf, output: PathBuf },
+    /// The disk filled up while writing. Copying stopped there; what was
+    /// copied stays, and the copy that did not fit was removed.
+    #[error(
+        "the disk with the output folder {} is full. Copying stopped after {copied} file(s); free up space and run again into a new, empty folder.",
+        path.display()
+    )]
+    DiskFull { path: PathBuf, copied: usize },
 }
 
 /// Check that `output` can be written to, before reading DATs or scanning.
@@ -815,9 +825,21 @@ pub enum CopyError {
     NotAFile,
     #[error("could not write the copy: {0}")]
     Write(String),
+    /// The output's disk is full. [`write`] stops at the first one.
+    #[error("the disk is full")]
+    DiskFull,
 }
 
 impl CopyError {
+    /// A write error: [`CopyError::DiskFull`] if the disk is full.
+    fn write(e: io::Error) -> CopyError {
+        if e.kind() == io::ErrorKind::StorageFull {
+            CopyError::DiskFull
+        } else {
+            CopyError::Write(e.to_string())
+        }
+    }
+
     /// A short fixed string for reports; see [`ProblemReason::kind`].
     pub fn kind(&self) -> &'static str {
         match self {
@@ -827,6 +849,7 @@ impl CopyError {
             CopyError::TooLarge => "larger than expected",
             CopyError::NotAFile => "not a regular file",
             CopyError::Write(_) => "write error",
+            CopyError::DiskFull => "disk full",
         }
     }
 }
@@ -953,6 +976,9 @@ pub fn write(
             done += 1;
             on_event(WriteEvent::Progress { copy, done, total });
         }
+        if report.failed.iter().any(|f| f.error == CopyError::DiskFull) {
+            return Err(disk_full(output, &report));
+        }
     }
 
     for file in &plan.generated {
@@ -964,9 +990,23 @@ pub fn write(
             }),
         }
     }
+    if report
+        .generated_failed
+        .iter()
+        .any(|f| f.error == CopyError::DiskFull)
+    {
+        return Err(disk_full(output, &report));
+    }
     let (copied, _, failed) = leftovers::write_leftovers(&plan.followers, output, |_| {});
     report.followers_copied = copied;
     report.followers_failed = failed;
+    if report
+        .followers_failed
+        .iter()
+        .any(|f| f.error == CopyError::DiskFull)
+    {
+        return Err(disk_full(output, &report));
+    }
 
     let total = plan.leftovers.len();
     let mut done = 0;
@@ -977,7 +1017,72 @@ pub fn write(
     report.leftovers_copied = copied;
     report.leftovers_bytes = bytes;
     report.leftovers_failed = failed;
+    if report
+        .leftovers_failed
+        .iter()
+        .any(|f| f.error == CopyError::DiskFull)
+    {
+        return Err(disk_full(output, &report));
+    }
     Ok(report)
+}
+
+fn disk_full(output: &Path, report: &WriteReport) -> FolderError {
+    FolderError::DiskFull {
+        path: output.to_path_buf(),
+        copied: report.copied
+            + report.generated
+            + report.followers_copied
+            + report.leftovers_copied,
+    }
+}
+
+/// The room a plan needs on the output's disk, and how much is free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    /// Bytes the copies, the files momrom writes itself and the leftovers
+    /// take, not counting the reports.
+    pub needed: u64,
+    /// Bytes free for this user on the disk the output folder is on (or
+    /// would be created on). On macOS this leaves out "purgeable" space,
+    /// which the system may or may not free in time.
+    pub available: u64,
+}
+
+impl Space {
+    pub fn fits(&self) -> bool {
+        self.needed <= self.available
+    }
+}
+
+/// How much room `plan` needs in `output`, and how much there is. Run it
+/// before [`write`], also for a dry run, so a run that would fill the disk
+/// stops before it writes anything.
+pub fn space(plan: &Plan, output: &Path) -> Result<Space, FolderError> {
+    let needed = plan.bytes()
+        + plan.leftovers_bytes()
+        + plan.followers.iter().map(|f| f.size).sum::<u64>()
+        + plan
+            .generated
+            .iter()
+            .map(|g| g.content.len() as u64)
+            .sum::<u64>();
+    // The output may not exist yet: ask about the nearest folder that does.
+    let mut dir = output;
+    while !dir.exists() {
+        match dir.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => dir = parent,
+            _ => {
+                dir = Path::new(".");
+                break;
+            }
+        }
+    }
+    let available = fs4::available_space(dir).map_err(|source| FolderError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    Ok(Space { needed, available })
 }
 
 /// The key a source has in [`read_group`]'s result: the entry name inside
@@ -1007,7 +1112,11 @@ fn write_group(
             for i in todo {
                 let result = leftovers::open_file(path)
                     .and_then(|mut f| write_verified(copies[i], &mut f, output));
+                let full = result == Err(CopyError::DiskFull);
                 results[i] = Some(result);
+                if full {
+                    break;
+                }
             }
         }
         Source::Archived { format, .. } => {
@@ -1022,11 +1131,22 @@ fn write_group(
                     None => rounds.push(BTreeMap::from([(entry, i)])),
                 }
             }
+            // Once the disk is full, nothing more is written.
+            let mut full = false;
             for round in rounds {
+                if full {
+                    break;
+                }
                 let wanted: BTreeSet<&str> = round.keys().copied().collect();
                 let read = scan::extract_archive_entries(path, *format, &wanted, |name, data| {
                     let i = round[name];
-                    results[i] = Some(write_verified(copies[i], data, output));
+                    let result = if full {
+                        Err(CopyError::DiskFull)
+                    } else {
+                        write_verified(copies[i], data, output)
+                    };
+                    full |= result == Err(CopyError::DiskFull);
+                    results[i] = Some(result);
                 });
                 for &i in round.values() {
                     if results[i].is_none() {
@@ -1069,16 +1189,14 @@ fn write_verified(copy: &PlannedCopy, data: &mut dyn Read, output: &Path) -> Res
         Err(e) => Err(match data.error.take() {
             Some(e) => CopyError::Read(ProblemReason::Io(e.to_string())),
             None if e.kind() == io::ErrorKind::InvalidData => CopyError::Changed,
-            None => CopyError::Write(e.to_string()),
+            None => CopyError::write(e),
         }),
         Ok(()) => {
             let sha1: [u8; 20] = out.sha1.finalize().into();
             if out.left != 0 || out.crc.finalize() != copy.crc32 || sha1 != copy.sha1 {
                 Err(CopyError::Changed)
             } else {
-                out.file
-                    .sync_all()
-                    .map_err(|e| CopyError::Write(e.to_string()))
+                out.file.sync_all().map_err(CopyError::write)
             }
         }
     };
@@ -1137,12 +1255,12 @@ impl Read for ReadErrors<'_> {
 /// is never replaced.
 fn create_new(dest: &Path) -> Result<File, CopyError> {
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| CopyError::Write(e.to_string()))?;
+        fs::create_dir_all(parent).map_err(CopyError::write)?;
     }
     match OpenOptions::new().write(true).create_new(true).open(dest) {
         Ok(f) => Ok(f),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(CopyError::Exists),
-        Err(e) => Err(CopyError::Write(e.to_string())),
+        Err(e) => Err(CopyError::write(e)),
     }
 }
 
@@ -1155,7 +1273,7 @@ fn write_new(dest: &Path, data: &[u8]) -> Result<(), CopyError> {
         drop(file);
         // Only the file just created here is removed, never anything else.
         let _ = fs::remove_file(dest);
-        return Err(CopyError::Write(e.to_string()));
+        return Err(CopyError::write(e));
     }
     Ok(())
 }
