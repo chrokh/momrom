@@ -1,4 +1,4 @@
-//! Reading entries from zip and 7z archives.
+//! Reading entries from zip and 7z archives. RAR is in `rar`.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -234,6 +234,7 @@ pub(crate) fn extract_entries(
                 })
                 .map_err(reason)
         }
+        ArchiveFormat::Rar => super::rar::extract_entries(path, wanted, each),
         ArchiveFormat::Chd => Err(not_unpacked()),
     }
 }

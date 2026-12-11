@@ -2117,3 +2117,47 @@ fn a_track_without_its_data_track_is_reported_and_kept_as_a_leftover() {
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(!games.contains("incomplete"), "{games}");
 }
+
+#[test]
+fn copies_rom_entries_from_a_solid_rar_and_unpacks_its_leftovers() {
+    let dir = temp_dir("write-rar");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let a = rom(4096, 21);
+    let b = rom(70_000, 22);
+    let mut rar = rars::Builder::new(rars::ArchiveVersion::Rar50).solid(true);
+    rar.add_bytes(b"notes.txt".to_vec(), b"hello".to_vec(), None, None)
+        .unwrap();
+    rar.add_bytes(b"a.sfc".to_vec(), a.clone(), None, None)
+        .unwrap();
+    rar.add_bytes(b"sub/b.sfc".to_vec(), b.clone(), None, None)
+        .unwrap();
+    rar.write_to_path(&input.join("Pack.rar"), None).unwrap();
+
+    let d = [dat(&[
+        game("1", None, "A (USA)", "", &[rom_xml("A (USA).sfc", &a)]),
+        game("2", None, "B (USA)", "", &[rom_xml("B (USA).sfc", &b)]),
+    ])];
+    let (scan, _, p) = plan_with_leftovers(&d, &input);
+    assert!(scan.problems.is_empty(), "{:?}", scan.problems);
+    assert_eq!(p.copies.len(), 2);
+    let dests: Vec<_> = p.leftovers.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(dests, [PathBuf::from("leftovers/Pack/notes.txt")]);
+
+    let out = dir.join("out");
+    let report = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert_eq!(report.copied, 2, "{:?}", report.failed);
+    assert!(
+        report.leftovers_failed.is_empty(),
+        "{:?}",
+        report.leftovers_failed
+    );
+    let sys = out.join(SNES);
+    assert_eq!(fs::read(sys.join("A (USA).sfc")).unwrap(), a);
+    assert_eq!(fs::read(sys.join("B (USA).sfc")).unwrap(), b);
+    assert_eq!(
+        fs::read(out.join("leftovers/Pack/notes.txt")).unwrap(),
+        b"hello"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
