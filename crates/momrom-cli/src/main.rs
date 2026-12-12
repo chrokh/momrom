@@ -913,10 +913,12 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
     for d in &loaded.dats {
         let file = d
             .source
-            .as_deref()
-            .and_then(|p| p.file_name())
+            .iter()
+            .chain(&d.also_read)
+            .filter_map(|p| p.file_name())
             .map(|f| ui::safe(f.to_string_lossy()))
-            .unwrap_or_default();
+            .collect::<Vec<_>>()
+            .join(" + ");
         let mut line = format!(
             "  {} {}  {:>13}  {:>14}  {}",
             paint(OK, "✓"),

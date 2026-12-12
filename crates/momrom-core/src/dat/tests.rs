@@ -507,6 +507,12 @@ mod loading {
         assert_eq!(dats.len(), 1);
         let dat = &dats[0];
         assert_eq!(dat.form, DatForm::DecryptedAndEncrypted);
+        // Both files are named, the decrypted one first.
+        assert_eq!(
+            dat.source.as_deref(),
+            Some(dir.join("b-decrypted.dat").as_path())
+        );
+        assert_eq!(dat.also_read, [dir.join("a-encrypted.dat")]);
         let space = &dat.games[0];
         assert_eq!(space.roms.len(), 2);
         assert_eq!(space.roms[0].sha1, Some([0xdd; 20]));

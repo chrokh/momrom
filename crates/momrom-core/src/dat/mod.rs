@@ -44,6 +44,9 @@ pub struct Dat {
     pub version: Option<String>,
     /// The file the DAT was read from, if it was read from a file.
     pub source: Option<PathBuf>,
+    /// Other DAT files read along with this one: the system's BIOS DAT, or
+    /// the Nintendo DS DAT of the other form.
+    pub also_read: Vec<PathBuf>,
     pub games: Vec<Game>,
     /// Parent/clone groups. Every game is in exactly one group.
     pub groups: Vec<Group>,
@@ -241,6 +244,8 @@ impl Dat {
         if self.bios_only {
             std::mem::swap(self, &mut other);
         }
+        self.also_read.extend(other.source.take());
+        self.also_read.append(&mut other.also_read);
         let offset = self.games.len();
         let shift = |id: GameId| GameId(id.0 + offset);
         for mut game in other.games {
@@ -265,6 +270,8 @@ impl Dat {
         if self.form == DatForm::Encrypted {
             std::mem::swap(self, &mut other);
         }
+        self.also_read.extend(other.source.take());
+        self.also_read.append(&mut other.also_read);
         let mut by_name: BTreeMap<String, GameId> = self
             .games
             .iter()
@@ -705,6 +712,7 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
     }
 
     Ok(Dat {
+        also_read: Vec::new(),
         system,
         header_name: raw.name,
         version: raw.version,
@@ -809,6 +817,7 @@ fn build_redump(raw: parse::RawDat, system: System) -> Result<Dat, DatError> {
     }
 
     Ok(Dat {
+        also_read: Vec::new(),
         system,
         header_name: raw.name,
         version: raw.version,

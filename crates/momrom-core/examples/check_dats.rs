@@ -201,10 +201,12 @@ fn main() -> ExitCode {
 
 fn file_name(d: &Dat) -> String {
     d.source
-        .as_deref()
-        .and_then(|p| p.file_name())
+        .iter()
+        .chain(&d.also_read)
+        .filter_map(|p| p.file_name())
         .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 fn plural(n: usize, word: &str) -> String {
