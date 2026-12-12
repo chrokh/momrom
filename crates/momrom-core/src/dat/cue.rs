@@ -110,6 +110,7 @@ mod tests {
             sha1: Some(sha1::Sha1::digest(data).into()),
             status: DumpStatus::Good,
             generated: None,
+            other_form_of: None,
         }
     }
 

@@ -105,6 +105,7 @@ const SYSTEM_ALIASES: &[(System, &[&str])] = &[
     ),
     (System::GameBoyAdvance, &["GBA", "Gameboy Advance"]),
     (System::Nintendo64, &["N64"]),
+    (System::NintendoDs, &["DS", "NDS"]),
     (
         System::PlayStation,
         &[
