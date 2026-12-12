@@ -347,7 +347,8 @@ pub struct Loaded {
     pub dats: Vec<Dat>,
     /// Files in a folder that were skipped because they are not for momrom:
     /// not valid XML, not a Logiqx XML DAT, not from No-Intro, or for a
-    /// system that is not supported yet.
+    /// system that is not supported yet. DATs in a zip file are skipped for
+    /// any problem, so one bad DAT in a pack does not stop the others.
     pub skipped: Vec<Skipped>,
     /// DATs in zip files that were not used: No-Intro's daily pack holds
     /// every No-Intro DAT, most of them for systems momrom does not
@@ -372,6 +373,7 @@ impl Skipped {
             DatError::NotLogiqx => "not an XML DAT".to_string(),
             DatError::Xml(_) => "could not be read as XML".to_string(),
             DatError::Zip { .. } => "could not be read as a zip file".to_string(),
+            DatError::NotParentClone { .. } => "no parent/clone information".to_string(),
             other => other.to_string(),
         }
     }
@@ -440,16 +442,14 @@ pub fn load(path: &Path) -> Result<Loaded, DatError> {
                     for (shown, dat) in zip.dats {
                         match dat {
                             Ok(dat) => dats.push(dat),
-                            Err(e) if is_not_for_momrom(&e) => skipped.push(Skipped {
+                            // A pack holds many DATs the user did not pick
+                            // one by one, so one that fails (even for a
+                            // supported system) is listed and the rest are
+                            // still read.
+                            Err(e) => skipped.push(Skipped {
                                 path: shown,
                                 reason: e,
                             }),
-                            Err(e) => {
-                                return Err(DatError::InFile {
-                                    path: shown,
-                                    source: Box::new(e),
-                                });
-                            }
                         }
                     }
                     let (dats, other_forms) = one_form_each(dats)?;
@@ -619,10 +619,14 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
     if raw.games.is_empty() {
         return Err(DatError::Empty);
     }
-    if !raw
-        .games
-        .iter()
-        .any(|g| g.cloneofid.is_some() || g.cloneof.is_some())
+    // A small system can have no clones at all (every game is its own
+    // parent), so a DAT whose name says it is the Parent-Clone set is taken
+    // as one even without them.
+    if !raw.name.contains("(Parent-Clone)")
+        && !raw
+            .games
+            .iter()
+            .any(|g| g.cloneofid.is_some() || g.cloneof.is_some())
     {
         return Err(DatError::NotParentClone { system });
     }

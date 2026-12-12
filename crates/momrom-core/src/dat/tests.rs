@@ -116,6 +116,23 @@ fn rejects_dat_without_parent_clone_info() {
 }
 
 #[test]
+fn a_parent_clone_dat_with_no_clones_is_accepted() {
+    // A small system can have only parents; the name says it is the P/C set.
+    let header = HEADER_SNES.replace(
+        "<name>Nintendo - Super Nintendo Entertainment System</name>",
+        "<name>Nintendo - Super Nintendo Entertainment System (Parent-Clone)</name>",
+    );
+    let games = [
+        game("0001", None, "Space Game (USA)"),
+        game("0002", None, "Ball Game (USA)"),
+    ]
+    .join("\n");
+    let dat = Dat::parse_str(&dat_xml(&header, &games)).unwrap();
+    assert_eq!(dat.system, System::Snes);
+    assert_eq!(dat.groups.len(), 2);
+}
+
+#[test]
 fn accepts_every_form_of_a_dat() {
     for (name, system, form) in [
         (
@@ -573,7 +590,7 @@ mod loading {
     }
 
     #[test]
-    fn a_standard_dat_in_a_zip_names_the_zip_and_asks_for_pc_xml() {
+    fn a_bad_dat_in_a_zip_is_skipped_and_the_others_are_read() {
         let dir = temp_dir("standard-zip");
         let games =
             game("0001", None, "Space Game (USA)") + &game("0002", None, "Space Game (Europe)");
@@ -584,9 +601,14 @@ mod loading {
                 dat_xml(HEADER_SNES, &games),
             )],
         );
-        let err = load(&dir).unwrap_err().to_string();
-        assert!(err.contains("pack.zip"), "{err}");
-        assert!(err.contains("P/C XML"), "{err}");
+        fs::write(dir.join("snes.dat"), snes_dat()).unwrap();
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.dats.len(), 1);
+        assert_eq!(loaded.skipped.len(), 1);
+        let skipped = &loaded.skipped[0];
+        assert!(skipped.path.starts_with(dir.join("pack.zip")));
+        assert!(matches!(skipped.reason, DatError::NotParentClone { .. }));
+        assert_eq!(skipped.short_reason(), "no parent/clone information");
         fs::remove_dir_all(&dir).unwrap();
     }
 
