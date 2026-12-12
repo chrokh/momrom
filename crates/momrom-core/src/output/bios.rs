@@ -31,6 +31,20 @@ const STANDARD_NAMES: &[(System, &str, &str)] = &[
         "[BIOS] Nintendo Game Boy Advance Boot ROM (World)",
         "gba_bios.bin",
     ),
+    // melonDS boots a game the way the console does only with both of the
+    // console's boot ROMs. A firmware image is optional (melonDS builds its
+    // own), and the DATs list many, so none is given the one name
+    // `firmware.bin`.
+    (
+        System::NintendoDs,
+        "[BIOS] Nintendo DS ARM7 Boot ROM (World)",
+        "bios7.bin",
+    ),
+    (
+        System::NintendoDs,
+        "[BIOS] Nintendo DS ARM9 Boot ROM (World)",
+        "bios9.bin",
+    ),
     // Sega CD games are not supported yet, but their BIOS files are in the
     // Mega Drive DAT, and emulators need them.
     (
@@ -78,5 +92,17 @@ mod tests {
             assert!(super::super::safe_name(name).is_some(), "{name}");
             assert!(game.starts_with("[BIOS]") || system.is_disc(), "{game}");
         }
+    }
+
+    #[test]
+    fn nintendo_ds_boot_roms_have_names_but_firmware_does_not() {
+        let ds = System::NintendoDs;
+        let arm7 = "[BIOS] Nintendo DS ARM7 Boot ROM (World)";
+        assert_eq!(standard_name(ds, arm7), Some("bios7.bin"));
+        let arm9 = "[BIOS] Nintendo DS ARM9 Boot ROM (World)";
+        assert_eq!(standard_name(ds, arm9), Some("bios9.bin"));
+        let firmware = "[BIOS] Nintendo DS Firmware (World) (En,Ja,Fr,De,Es,It) (2005-12-07)";
+        assert_eq!(standard_name(ds, firmware), None);
+        assert_eq!(standard_name(System::GameBoyAdvance, arm7), None);
     }
 }
