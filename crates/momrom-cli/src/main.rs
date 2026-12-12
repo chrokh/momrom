@@ -77,8 +77,8 @@ struct OneGameOneRomArgs {
 struct CommonArgs {
     /// A No-Intro Parent/Clone XML DAT (cartridges) or Redump DAT (discs),
     /// or a folder of them; zip files as downloaded work too. Without it,
-    /// momrom uses a DAT folder of its own, and offers to open the download
-    /// pages for the DATs your input needs.
+    /// momrom uses the folder `dats` next to the input folder, and offers to
+    /// open the download pages for the DATs your input needs.
     #[arg(long, value_name = "FILE|DIR")]
     dat: Option<PathBuf>,
 
@@ -144,7 +144,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let Some(mut loaded) = dats::load(args.dat.as_deref(), &args.input) else {
+    let Some(mut loaded) = dats::load(args.dat.as_deref(), &args.input, &args.output) else {
         return ExitCode::FAILURE;
     };
 

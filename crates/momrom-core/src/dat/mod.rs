@@ -25,7 +25,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use download::{DatsNeeded, NO_INTRO_DAILY_URL, Needed, default_dir, needed};
+pub use download::{
+    DatFolderError, DatsNeeded, NO_INTRO_DAILY_URL, Needed, check_dir, default_dir, needed,
+};
 pub use system::{DatGroup, System};
 pub use tags::{ExcludableType, NameTags, Revision, UnknownType};
 

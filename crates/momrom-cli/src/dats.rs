@@ -3,7 +3,7 @@
 //! and the DAT folder, and the user downloads and moves the files.
 
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anstream::{eprintln, print, println};
@@ -15,33 +15,15 @@ use crate::ui::{self, BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 /// Read the DATs, and if the input seems to hold games for systems that
 /// have none, say so and, on a terminal, offer to open the download pages.
 /// `None` after an error has been printed.
-pub fn load(given: Option<&Path>, input: &Path) -> Option<Loaded> {
+pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Loaded> {
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     let path = match given {
         Some(p) => p.to_path_buf(),
-        None => match dat::default_dir() {
-            Some(dir) => dir,
-            None => {
-                eprintln!(
-                    "{} could not find a folder for DATs; give one with --dat",
-                    paint(ERROR, "✗ error:")
-                );
-                return None;
-            }
-        },
+        None => choose_folder(input, output, interactive)?,
     };
-    if given.is_none()
-        && let Err(e) = std::fs::create_dir_all(&path)
-    {
-        eprintln!(
-            "{} could not create the DAT folder {}: {}",
-            paint(ERROR, "✗ error:"),
-            ui::safe(path.display()),
-            ui::safe(e)
-        );
-        return None;
-    }
-    // A folder may be empty for now: the user can fill it below.
-    let is_folder = path.is_dir();
+    // A folder may be empty for now, or not there yet: the user can fill
+    // it below.
+    let is_folder = path.is_dir() || (given.is_none() && !path.exists());
     let mut loaded = match read(&path, is_folder) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -56,8 +38,7 @@ pub fn load(given: Option<&Path>, input: &Path) -> Option<Loaded> {
     if !needed.is_empty() {
         println!();
         print_needed(&guess, &needed);
-        let interactive = is_folder && io::stdin().is_terminal() && io::stdout().is_terminal();
-        if interactive && ask_to_open() {
+        if is_folder && interactive && path.is_dir() && ask_to_open() {
             loaded = guide(&path, &needed, loaded);
         } else {
             println!();
@@ -89,8 +70,87 @@ pub fn load(given: Option<&Path>, input: &Path) -> Option<Loaded> {
     Some(loaded)
 }
 
-/// [`dat::load`], where a folder with no DATs is not an error yet.
+/// The DAT folder when `--dat` is not given: `dats` next to the input. If
+/// it is not there yet, on a terminal, ask (with that path filled in) and
+/// create it; otherwise use it as it is (it may not exist). `None` after an
+/// error has been printed.
+fn choose_folder(input: &Path, output: &Path, interactive: bool) -> Option<PathBuf> {
+    let error = |e: &dyn std::fmt::Display| {
+        eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+    };
+    let Some(suggested) = dat::default_dir(input) else {
+        error(&"the input folder has no folder around it for the DATs; give one with --dat");
+        return None;
+    };
+    let mut path = suggested.clone();
+    if !suggested.is_dir() && interactive {
+        println!(
+            "{}",
+            paint(
+                BOLD,
+                "momrom needs a folder for DATs, the lists of games it checks your files against."
+            )
+        );
+        let answer = prompt_raw(&format!(
+            "  Where should momrom keep them? [{}] ",
+            ui::safe(suggested.display())
+        ));
+        if let Some(typed) = answer.filter(|a| !a.is_empty()) {
+            path = expand_home(&typed);
+        }
+        println!();
+    }
+    if let Err(e) = dat::check_dir(&path, input, output) {
+        error(&e);
+        return None;
+    }
+    if interactive && !path.is_dir() {
+        if let Err(e) = std::fs::create_dir_all(&path) {
+            error(&format!(
+                "could not create the DAT folder {}: {e}",
+                path.display()
+            ));
+            return None;
+        }
+        if path != suggested {
+            println!(
+                "  {}",
+                paint(
+                    DIM,
+                    format!(
+                        "Next time, add --dat {} so momrom finds them there.",
+                        ui::safe(path.display())
+                    )
+                )
+            );
+            println!();
+        }
+    }
+    Some(path)
+}
+
+/// `~/dats` -> `/Users/me/dats`. Other paths as typed.
+fn expand_home(typed: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    match (typed.strip_prefix("~/").or(typed.strip_prefix("~\\")), home) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ if typed == "~" => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default(),
+        _ => PathBuf::from(typed),
+    }
+}
+
+/// [`dat::load`], where a folder with no DATs, or none yet, is not an error
+/// yet.
 fn read(path: &Path, is_folder: bool) -> Result<Loaded, DatError> {
+    if is_folder && !path.exists() {
+        return Ok(Loaded {
+            dats: Vec::new(),
+            skipped: Vec::new(),
+            unused_in_zips: 0,
+        });
+    }
     match dat::load(path) {
         Err(DatError::NoDatsFound { .. }) if is_folder => Ok(Loaded {
             dats: Vec::new(),
@@ -190,14 +250,20 @@ fn ask_to_open() -> bool {
     !matches!(answer.as_deref(), Some("n" | "no"))
 }
 
-/// Print `text`, then read a line. `None` at the end of the input.
+/// Print `text`, then read a line, lowercased. `None` at the end of the
+/// input.
 fn prompt(text: &str) -> Option<String> {
+    prompt_raw(text).map(|a| a.to_ascii_lowercase())
+}
+
+/// Print `text`, then read a line, trimmed. `None` at the end of the input.
+fn prompt_raw(text: &str) -> Option<String> {
     print!("{text}");
     let _ = io::stdout().flush();
     let mut line = String::new();
     match io::stdin().lock().read_line(&mut line) {
         Ok(0) | Err(_) => None,
-        Ok(_) => Some(line.trim().to_ascii_lowercase()),
+        Ok(_) => Some(line.trim().to_string()),
     }
 }
 

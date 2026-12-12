@@ -164,7 +164,7 @@ pub fn check_folders(input: &Path, output: &Path) -> Result<(), FolderError> {
 
 /// The real path of `path`, which may not exist yet: the longest existing
 /// ancestor is resolved, and the rest is added without following anything.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut rest = Vec::new();
     let mut existing = absolute.as_path();

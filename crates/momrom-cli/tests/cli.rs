@@ -15,10 +15,7 @@ fn momrom() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_momrom"));
     cmd.env("XDG_CACHE_HOME", &cache)
         .env("HOME", &cache)
-        .env("LOCALAPPDATA", &cache)
-        // The DAT folder used without --dat.
-        .env("XDG_DATA_HOME", cache.join("data"))
-        .env("APPDATA", cache.join("data"));
+        .env("LOCALAPPDATA", &cache);
     cmd
 }
 
@@ -53,31 +50,21 @@ fn without_dats_the_needed_ones_are_listed_with_their_download_pages() {
     assert!(stdout.contains("redump.org/downloads"), "{stdout}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("run the same command again"), "{stderr}");
+    assert!(stdout.contains("Put them in"), "{stdout}");
+    // Nothing is created without a terminal to ask on.
+    assert!(!dir.join("dats").exists());
     assert!(!dir.join("out").exists());
 }
 
 #[test]
-fn without_dat_the_dat_folder_of_its_own_is_used() {
-    let dir = temp_dir("own-dat-folder");
+fn without_dat_the_dats_folder_next_to_the_input_is_used() {
+    let dir = temp_dir("dats-next-to-input");
     let input = dir.join("in");
     std::fs::create_dir_all(&input).unwrap();
     std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
-    let mut cmd = momrom();
-    // Where momrom() puts the data folder on Linux and Windows.
-    let data = std::env::temp_dir().join(format!(
-        "momrom-cli-cache-{}-{}",
-        std::process::id(),
-        std::thread::current().name().unwrap().replace("::", "-")
-    ));
-    let dats = if cfg!(target_os = "macos") {
-        data.join("Library/Application Support/momrom/dats")
-    } else {
-        data.join("data").join("momrom").join("dats")
-    };
-    let _ = std::fs::remove_dir_all(&data);
-    std::fs::create_dir_all(&dats).unwrap();
-    std::fs::write(dats.join("snes.dat"), matching_dat()).unwrap();
-    let out = cmd
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
+    let out = momrom()
         .args(["clean", "--dry-run"])
         .arg(&input)
         .arg(dir.join("out"))
@@ -90,7 +77,8 @@ fn without_dat_the_dat_folder_of_its_own_is_used() {
         "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout.contains("momrom/dats"), "{stdout}");
+    assert!(stdout.contains("dats"), "{stdout}");
+    assert!(stdout.contains("✓ SNES"), "{stdout}");
     assert!(!stdout.contains("without a DAT"), "{stdout}");
 }
 

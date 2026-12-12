@@ -5,7 +5,7 @@
 //! No-Intro's daily pack has every cartridge DAT in one zip, and Redump's
 //! download page has a link per disc-based system.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{Dat, DatGroup, System};
 
@@ -73,26 +73,53 @@ pub fn needed(systems: impl IntoIterator<Item = System>, dats: &[Dat]) -> DatsNe
     out
 }
 
-/// The DAT folder momrom uses when `--dat` is not given, in the platform's
-/// data folder: `$XDG_DATA_HOME/momrom/dats` or `~/.local/share/momrom/dats`
-/// on Linux, `~/Library/Application Support/momrom/dats` on macOS and
-/// `%APPDATA%\momrom\dats` on Windows. Not the cache folder: the DATs are
-/// the user's downloads, and a cache may be deleted at any time. `None` if
-/// that folder cannot be found.
-pub fn default_dir() -> Option<PathBuf> {
-    let env = |name| {
-        std::env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
+/// The DAT folder momrom suggests when `--dat` is not given: `dats` next
+/// to the input folder (`~/roms` -> `~/dats`), where the user sees it and
+/// the next run finds it again without a setting. `None` if the input has
+/// no parent folder.
+pub fn default_dir(input: &Path) -> Option<PathBuf> {
+    let input = std::fs::canonicalize(input).ok()?;
+    Some(input.parent()?.join("dats"))
+}
+
+/// Why a folder cannot hold the DATs.
+#[derive(Debug, thiserror::Error)]
+pub enum DatFolderError {
+    #[error("the DAT folder {} cannot be inside the input folder {}: momrom would read the DATs as ROMs. Give another one with --dat", dats.display(), input.display())]
+    InsideInput { dats: PathBuf, input: PathBuf },
+    #[error("the DAT folder {} cannot be inside the output folder {}. Give another one with --dat", dats.display(), output.display())]
+    InsideOutput { dats: PathBuf, output: PathBuf },
+    #[error("could not read {}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Check that a DAT folder momrom would create or use is neither the input
+/// or output folder nor inside one of them.
+pub fn check_dir(dats: &Path, input: &Path, output: &Path) -> Result<(), DatFolderError> {
+    let real = |p: &Path| {
+        crate::output::resolve(p).map_err(|source| DatFolderError::Io {
+            path: p.to_path_buf(),
+            source,
+        })
     };
-    let dir = if cfg!(windows) {
-        env("APPDATA")?
-    } else if cfg!(target_os = "macos") {
-        env("HOME")?.join("Library").join("Application Support")
-    } else {
-        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local").join("share")))?
-    };
-    Some(dir.join("momrom").join("dats"))
+    let (dats_real, input_real, output_real) = (real(dats)?, real(input)?, real(output)?);
+    if dats_real.starts_with(&input_real) {
+        return Err(DatFolderError::InsideInput {
+            dats: dats_real,
+            input: input_real,
+        });
+    }
+    if dats_real.starts_with(&output_real) {
+        return Err(DatFolderError::InsideOutput {
+            dats: dats_real,
+            output: output_real,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -149,6 +176,25 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn the_dat_folder_goes_next_to_the_input_and_never_inside_it_or_the_output() {
+        let dir = std::env::temp_dir().join(format!("momrom-datdir-{}", std::process::id()));
+        let input = dir.join("roms");
+        std::fs::create_dir_all(&input).unwrap();
+        let dats = default_dir(&input).unwrap();
+        assert_eq!(dats, std::fs::canonicalize(&dir).unwrap().join("dats"));
+        assert!(check_dir(&dats, &input, &dir.join("out")).is_ok());
+        assert!(matches!(
+            check_dir(&input.join("dats"), &input, &dir.join("out")),
+            Err(DatFolderError::InsideInput { .. })
+        ));
+        assert!(matches!(
+            check_dir(&dats, &input, &dats),
+            Err(DatFolderError::InsideOutput { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
