@@ -891,6 +891,99 @@ fn smd_files_are_copied_unchanged_as_smd() {
     assert_eq!(fs::read(out.join(dest)).unwrap(), smd);
 }
 
+/// A P/C DAT for `system`, as its No-Intro header names it, with one game
+/// and a parent/clone pair nothing matches.
+fn cartridge_dat(system: &str, name: &str, rom_name: &str, data: &[u8]) -> Dat {
+    Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>{system} (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+	{}
+</datafile>"#,
+        game("1", None, name, "", &[rom_xml(rom_name, data)]),
+        game("2", None, "Filler (USA)", "", &[rom_xml("f", &rom(3, 255))]),
+        game(
+            "3",
+            Some("2"),
+            "Filler (Europe)",
+            "",
+            &[rom_xml("f", &rom(3, 255))]
+        ),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn the_newer_cartridge_systems_get_their_own_folders() {
+    let dir = temp_dir("cartridges");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let systems = [
+        ("Sega - Master System - Mark III", "sms", "mastersystem"),
+        ("Sega - Game Gear", "gg", "gamegear"),
+        ("NEC - PC Engine - TurboGrafx-16", "pce", "pcengine"),
+        ("SNK - NeoGeo Pocket", "ngp", "ngp"),
+        ("SNK - NeoGeo Pocket Color", "ngc", "ngpc"),
+        ("Bandai - WonderSwan", "ws", "wswan"),
+        ("Bandai - WonderSwan Color", "wsc", "wswanc"),
+        ("Sega - SG-1000", "bin", "sg1000"),
+        ("Sega - 32X", "bin", "sega32x"),
+        ("NEC - PC Engine SuperGrafx", "bin", "supergrafx"),
+        ("Nintendo - Virtual Boy", "bin", "virtualboy"),
+        ("Nintendo - Pokemon Mini", "bin", "pokemini"),
+        ("Atari - 2600", "bin", "atari2600"),
+        ("Atari - 5200", "bin", "atari5200"),
+        ("Coleco - ColecoVision", "bin", "colecovision"),
+        ("Mattel - Intellivision", "bin", "intellivision"),
+        ("GCE - Vectrex", "bin", "vectrex"),
+        ("Magnavox - Odyssey2", "bin", "odyssey2"),
+        ("Watara - Supervision", "bin", "supervision"),
+    ];
+    let mut dats = Vec::new();
+    let mut expected = Vec::new();
+    for (i, (system, ext, folder)) in systems.iter().enumerate() {
+        let data = rom(8192, 70 + i as u8);
+        let rom_name = format!("Hop Game (Japan).{ext}");
+        fs::write(input.join(format!("hop {i}.{ext}")), &data).unwrap();
+        dats.push(cartridge_dat(system, "Hop Game (Japan)", &rom_name, &data));
+        expected.push(format!("roms/{folder}/{rom_name}"));
+    }
+    let (_, p) = plan(&dats, &input, &Filter::default());
+    let out = dir.join("out");
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    expected.sort();
+    assert_eq!(files_in(&out), expected);
+}
+
+#[test]
+fn a_pc_engine_file_with_a_copier_header_is_copied_unchanged() {
+    let dir = temp_dir("pce-header");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let plain = rom(8192, 90);
+    let mut headered = vec![0u8; 512];
+    headered.extend(&plain);
+    fs::write(input.join("hop.pce"), &headered).unwrap();
+    let pce = cartridge_dat(
+        "NEC - PC Engine - TurboGrafx-16",
+        "Hop Game (Japan)",
+        "Hop Game (Japan).pce",
+        &plain,
+    );
+    let (_, p) = plan(&[pce], &input, &Filter::default());
+    let out = dir.join("out");
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert_eq!(
+        fs::read(out.join("roms/pcengine/Hop Game (Japan).pce")).unwrap(),
+        headered
+    );
+}
+
 /// A synthetic Nintendo 64 ROM in big-endian (`.z64`) order.
 fn n64_rom(seed: u8) -> Vec<u8> {
     let mut r = rom(4096, seed);

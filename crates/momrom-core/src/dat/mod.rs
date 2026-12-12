@@ -165,6 +165,15 @@ pub enum DatWarning {
     ParentCycle { game: String },
 }
 
+/// Every supported system's short name, for messages: `NES, SNES, ... and PlayStation`.
+fn supported_systems() -> String {
+    let names: Vec<&str> = System::ALL.iter().map(|s| s.short_name()).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.join(""),
+    }
+}
+
 /// Why a DAT could not be used.
 #[derive(Debug, thiserror::Error)]
 pub enum DatError {
@@ -199,7 +208,8 @@ pub enum DatError {
     )]
     NotFromNoIntro { system: System },
     #[error(
-        "`{name}` is not supported yet. Supported systems: NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, PlayStation and PSP"
+        "`{name}` is not supported yet. Supported systems: {}",
+        supported_systems()
     )]
     UnsupportedSystem { name: String },
     #[error(
