@@ -53,46 +53,52 @@ impl Guess {
     }
 }
 
-/// Extensions that belong to one supported system only. `.bin`, `.iso`,
-/// `.chd`, `.cue` and `.rom` are used by many systems, so they are not here.
-const EXTENSIONS: &[(&str, System)] = &[
-    ("nes", System::Nes),
-    ("unh", System::Nes),
-    ("sfc", System::Snes),
-    ("smc", System::Snes),
-    ("swc", System::Snes),
-    ("fig", System::Snes),
-    ("md", System::MegaDrive),
-    ("gen", System::MegaDrive),
-    ("smd", System::MegaDrive),
-    ("gb", System::GameBoy),
-    ("gbc", System::GameBoyColor),
-    ("gba", System::GameBoyAdvance),
-    ("z64", System::Nintendo64),
-    ("v64", System::Nintendo64),
-    ("n64", System::Nintendo64),
-    ("sms", System::MasterSystem),
-    ("gg", System::GameGear),
-    ("pce", System::PcEngine),
-    ("sgx", System::SuperGrafx),
-    ("ngp", System::NeoGeoPocket),
-    ("ngc", System::NeoGeoPocketColor),
-    ("ws", System::WonderSwan),
-    ("wsc", System::WonderSwanColor),
-    ("sg", System::Sg1000),
-    ("32x", System::Sega32x),
-    ("vb", System::VirtualBoy),
-    ("min", System::PokemonMini),
-    ("a26", System::Atari2600),
-    ("a52", System::Atari5200),
-    ("col", System::ColecoVision),
-    ("int", System::Intellivision),
-    ("vec", System::Vectrex),
-    ("sv", System::Supervision),
-    ("sbi", System::PlayStation),
-    ("cso", System::Psp),
-    ("zso", System::Psp),
-];
+/// The extensions that belong to `system` alone. `.bin`, `.iso`, `.chd`,
+/// `.cue` and `.rom` are used by many systems, so they are never here (see
+/// [`SHARED_EXTENSIONS`]).
+///
+/// A `match` with no catch-all, so that adding a [`System`] does not
+/// compile until its extensions are decided here.
+pub fn extensions(system: System) -> &'static [&'static str] {
+    match system {
+        System::Nes => &["nes", "unh"],
+        System::Snes => &["sfc", "smc", "swc", "fig"],
+        System::MegaDrive => &["md", "gen", "smd"],
+        System::GameBoy => &["gb"],
+        System::GameBoyColor => &["gbc"],
+        System::GameBoyAdvance => &["gba"],
+        System::Nintendo64 => &["z64", "v64", "n64"],
+        System::MasterSystem => &["sms"],
+        System::GameGear => &["gg"],
+        System::PcEngine => &["pce"],
+        System::SuperGrafx => &["sgx"],
+        System::NeoGeoPocket => &["ngp"],
+        System::NeoGeoPocketColor => &["ngc"],
+        System::WonderSwan => &["ws"],
+        System::WonderSwanColor => &["wsc"],
+        System::Sg1000 => &["sg"],
+        System::Sega32x => &["32x"],
+        System::VirtualBoy => &["vb"],
+        System::PokemonMini => &["min"],
+        System::Atari2600 => &["a26"],
+        System::Atari5200 => &["a52"],
+        System::ColecoVision => &["col"],
+        System::Intellivision => &["int"],
+        System::Vectrex => &["vec"],
+        // No-Intro names Odyssey² ROMs `.bin`: only a folder tells.
+        System::Odyssey2 => &[],
+        System::Supervision => &["sv"],
+        System::PlayStation => &["sbi"],
+        System::Psp => &["cso", "zso"],
+    }
+}
+
+/// The system an extension belongs to alone, if any.
+fn system_of(ext: &str) -> Option<System> {
+    System::ALL
+        .into_iter()
+        .find(|&s| extensions(s).contains(&ext))
+}
 
 /// Extensions of game files that many systems use. They count for a system
 /// only in a folder named after it, and are reported as not placed
@@ -158,7 +164,7 @@ impl Tally {
             return;
         }
         let Some(ext) = extension(name) else { return };
-        if let Some(&(_, system)) = EXTENSIONS.iter().find(|(e, _)| *e == ext) {
+        if let Some(system) = system_of(&ext) {
             *self
                 .by_extension
                 .entry(system)
@@ -299,6 +305,19 @@ mod tests {
         let systems: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
         assert_eq!(systems, [System::Snes, System::PlayStation]);
         fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn no_extension_belongs_to_two_systems() {
+        let mut seen = std::collections::BTreeMap::new();
+        for system in System::ALL {
+            for ext in extensions(system) {
+                assert!(!SHARED_EXTENSIONS.contains(ext), "{ext}");
+                if let Some(other) = seen.insert(*ext, system) {
+                    panic!("{ext} is listed for {other:?} and {system:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -147,9 +147,39 @@ impl System {
 
     /// Whether the system's BIOS files are in a DAT of their own, which is
     /// needed along with the main DAT: Redump's `Sony - PlayStation - BIOS
-    /// Images`.
+    /// Images`. momrom asks the user for that DAT too. A `match` with no
+    /// catch-all, so a new system needs a decision here.
     pub fn has_bios_dat(self) -> bool {
-        self == System::PlayStation
+        match self {
+            System::PlayStation => true,
+            System::Nes
+            | System::Snes
+            | System::MegaDrive
+            | System::GameBoy
+            | System::GameBoyColor
+            | System::GameBoyAdvance
+            | System::Nintendo64
+            | System::MasterSystem
+            | System::GameGear
+            | System::PcEngine
+            | System::NeoGeoPocket
+            | System::NeoGeoPocketColor
+            | System::WonderSwan
+            | System::WonderSwanColor
+            | System::Sg1000
+            | System::Sega32x
+            | System::SuperGrafx
+            | System::VirtualBoy
+            | System::PokemonMini
+            | System::Atari2600
+            | System::Atari5200
+            | System::ColecoVision
+            | System::Intellivision
+            | System::Vectrex
+            | System::Odyssey2
+            | System::Supervision
+            | System::Psp => false,
+        }
     }
 
     /// Whether the system's games come on discs. The files of a disc (a
