@@ -75,6 +75,10 @@ pub enum DatForm {
     /// never decrypts or encrypts anything, so a file is recognized only in
     /// the form it is in.
     Encrypted,
+    /// Nintendo DS from both DATs, read together, so a file in either form
+    /// is recognized. The encrypted ROMs are added to the decrypted DAT's
+    /// games (see [`Rom::other_form_of`]).
+    DecryptedAndEncrypted,
 }
 
 /// Index of a game in [`Dat::games`].
@@ -129,6 +133,11 @@ pub struct Rom {
     /// ROM: a cue sheet that was checked against the DAT (see the `cue`
     /// module). `None` for every other ROM.
     pub generated: Option<Vec<u8>>,
+    /// The same ROM in another form, from a DAT of that form read along
+    /// with this one ([`DatForm::DecryptedAndEncrypted`]): the index in
+    /// [`Game::roms`] of the ROM it stands for. Only one form of a ROM is
+    /// copied.
+    pub other_form_of: Option<usize>,
 }
 
 /// The `status` attribute of a `<rom>`.
@@ -244,6 +253,66 @@ impl Dat {
             self.groups.push(group);
         }
         self.warnings.extend(other.warnings);
+    }
+
+    /// Add the ROMs of the same system's DAT in the other form (Nintendo
+    /// DS, decrypted and encrypted) to this one. Games are matched by name.
+    /// A ROM whose checksums are already in the game (a ROM without a
+    /// secure area is the same in both forms) is not added again. A game
+    /// that is only in the other DAT is added, in the group of its parent
+    /// if this DAT has it.
+    fn add_form(&mut self, mut other: Dat) {
+        if self.form == DatForm::Encrypted {
+            std::mem::swap(self, &mut other);
+        }
+        let mut by_name: BTreeMap<String, GameId> = self
+            .games
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (g.name.clone(), GameId(i)))
+            .collect();
+        let names: Vec<String> = other.games.iter().map(|g| g.name.clone()).collect();
+        for game in other.games {
+            if let Some(&id) = by_name.get(&game.name) {
+                let mine = &mut self.games[id.0];
+                for rom in game.roms {
+                    let same =
+                        |r: &Rom| r.size == rom.size && r.sha1 == rom.sha1 && r.crc32 == rom.crc32;
+                    if mine.roms.iter().any(same) {
+                        continue;
+                    }
+                    let of = mine.roms.iter().position(|r| r.name == rom.name);
+                    mine.roms.push(Rom {
+                        other_form_of: of,
+                        ..rom
+                    });
+                }
+                continue;
+            }
+            let id = GameId(self.games.len());
+            let group = game
+                .parent
+                .and_then(|p| by_name.get(&names[p.0]))
+                .and_then(|p| self.groups.iter().position(|g| g.members.contains(p)));
+            by_name.insert(game.name.clone(), id);
+            let parent = match group {
+                Some(g) => {
+                    self.groups[g].members.push(id);
+                    Some(self.groups[g].parent)
+                }
+                None => {
+                    self.groups.push(Group {
+                        name: game.name.clone(),
+                        parent: id,
+                        members: vec![id],
+                    });
+                    None
+                }
+            };
+            self.games.push(Game { parent, ..game });
+        }
+        self.warnings.extend(other.warnings);
+        self.form = DatForm::DecryptedAndEncrypted;
     }
 
     /// Parse and validate a DAT from XML text.
@@ -418,6 +487,17 @@ pub fn load(path: &Path) -> Result<Loaded, DatError> {
             // A BIOS DAT goes with the system's main DAT, in either order.
             if existing.bios_only != dat.bios_only {
                 existing.add_bios(dat);
+                continue;
+            }
+            // Both Nintendo DS DATs, in either order.
+            if existing.system == System::NintendoDs
+                && !existing.bios_only
+                && matches!(
+                    (existing.form, dat.form),
+                    (DatForm::Plain, DatForm::Encrypted) | (DatForm::Encrypted, DatForm::Plain)
+                )
+            {
+                existing.add_form(dat);
                 continue;
             }
             return Err(DatError::DuplicateSystem {

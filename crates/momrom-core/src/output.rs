@@ -565,6 +565,14 @@ fn add_game(
         if one_variant && Some(m.rom) != first {
             continue;
         }
+        // The same ROM in another form (Nintendo DS, both DATs): only one
+        // form is copied, the one the DAT this was read along with lists.
+        if game.roms[m.rom]
+            .other_form_of
+            .is_some_and(|of| found.roms.iter().any(|f| f.rom == of))
+        {
+            continue;
+        }
         let skip = |reason| SkippedRom {
             dat: found.dat,
             game: found.game,

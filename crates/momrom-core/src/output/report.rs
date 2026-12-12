@@ -25,6 +25,9 @@ pub const TIE: &str = "same rank (DAT order decided)";
 /// 1g1r, other ROM copied: the ROMs of a game are variants (e.g. with and
 /// without a chip), and the first one in the DAT was copied.
 pub const FIRST_ROM_PREFERRED: &str = "first ROM in DAT preferred";
+/// The same ROM in its other form (Nintendo DS, decrypted and encrypted
+/// DATs read together) was copied.
+pub const OTHER_FORM_COPIED: &str = "other form copied";
 /// Files report status: the file is in the collection (`roms/` or `bios/`).
 pub const TAKEN: &str = "taken";
 /// Files report status: the file is not in the collection, for the reason
@@ -684,7 +687,17 @@ fn file_rows(
                 Some(Status::Failed(f)) => push(file, g.dat, g.game, SKIPPED, f.kind, None),
                 _ => match dests.get(&file) {
                     Some(dest) => push(file, g.dat, g.game, TAKEN, VERIFIED, Some(dest)),
-                    None => push(file, g.dat, g.game, SKIPPED, FIRST_ROM_PREFERRED, None),
+                    None => {
+                        let game = dats[g.dat].game(g.game);
+                        let reason = if game.roms[r.rom].other_form_of.is_some()
+                            || game.roms.iter().any(|x| x.other_form_of == Some(r.rom))
+                        {
+                            OTHER_FORM_COPIED
+                        } else {
+                            FIRST_ROM_PREFERRED
+                        };
+                        push(file, g.dat, g.game, SKIPPED, reason, None)
+                    }
                 },
             }
         }

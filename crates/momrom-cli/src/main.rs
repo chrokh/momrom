@@ -959,7 +959,7 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
         );
     }
     // momrom never decrypts anything, so each Nintendo DS DAT recognizes
-    // only files in its own form.
+    // only files in its own form; both together recognize both.
     if let Some(d) = loaded
         .dats
         .iter()
@@ -970,7 +970,7 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
             paint(
                 WARN,
                 format!(
-                    "⚠ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted; the decrypted DAT recognizes those.",
+                    "⚠ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted: put the decrypted DAT next to it to recognize those too.",
                     d.system.short_name()
                 )
             )
