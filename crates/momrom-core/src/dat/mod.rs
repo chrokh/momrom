@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use system::{DatGroup, System};
+pub use system::{DatGroup, Info, Media, NEWEST_RELEASE_YEAR, System};
 pub use tags::{ExcludableType, NameTags, Revision, UnknownType};
 
 /// Where users download No-Intro DATs. momrom only ever *tells* the user
