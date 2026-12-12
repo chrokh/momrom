@@ -85,10 +85,10 @@ momrom takes the user's files as they are and recognizes everything it can **pro
 
 ### Commands
 ```
-momrom 1g1r  --dat <file|dir> --regions Europe,USA,World  --languages Sv,En  [--include beta,demo] [--priority region] [--dry-run] [--no-cache] [--verbose] <in> <out>
+momrom 1g1r  --dat <file|dir> --regions Europe,USA,World  --languages Sv,En  [--include beta,demo] [--priority region] [--games <file>] [--dry-run] [--no-cache] [--verbose] <in> <out>
 momrom clean --dat <file|dir> [--regions ...]              [--languages ...]  [--include ...]       [--dry-run] [--no-cache] [--copy-leftovers] [--verbose] <in> <out>
 ```
-- Flags only, with no config file.
+- Flags only, with no config file. (The game list of `--games` is input, like the DATs, not settings.)
 - Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip, Unofficial and Incomplete (discs with a part missing). `--include` turns them back on. Name-tag variants map onto these: `Auto Demo`, `Tech Demo`, `Trade Demo` and `Taikenban`, `Trial Version`, `Trial Edition`, `Otameshi-ban` and `Yokokuban` (Japanese trial and preview versions) are Demo, `Shotenban` and `Tentou Jitsuenban` (shop versions) are Kiosk, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.
 - **The word "pirate" never appears in the interface.** Pirate copies are called *unofficial* (`--include unofficial`), following igir, which only filters them under an umbrella term.
 - `(Unl)`, unlicensed games that were sold in stores, are **included** by default. igir also treats them as real releases.
@@ -110,6 +110,10 @@ Details (`select::select`):
 - Versions whose ROMs are all `nodump` can never be found, so they never count as better.
 - Groups with no allowed version at all (only betas, only regions the user did not ask for) are left out unless something was found for them (then orange). Nobody is missing a game they did not want.
 - BIOS entries are not part of 1G1R; every found BIOS with a standard name is copied, as in `clean`.
+
+- **Game list** (`1g1r --games <file>`, not `clean`): a small collection, e.g. 20 to 50 games for a handheld (`game_list`). A text file, one title per line, `#` comment lines. `system/Title` limits a line to one system; the text before the first `/` counts as a system only if momrom knows the name (folder name `snes`, DAT name, short name, or a fixed alias such as `Super Nintendo`, `Genesis`, `PS1`, ignoring case and punctuation), otherwise the whole line is the title. A line picks every group with a version whose title is the same, comparing letters and digits only, ignoring case, an English article first or last (`The X`, `X, The`) and pasted tags (`Quest (USA)`). **Never a search for part of a name**: a compilation is a group of its own and is picked only by its own title. A line without a system picks the game on every system; a line that matches several groups picks all of them (a game too many rather than one lost). Lines that match nothing, name a system without a DAT, or an unknown system stop the run before scanning, all at once, with up to three suggestions (titles a few typos away, then titles beginning the same way), and an unknown system gets the closest system name. momrom never picks a suggestion and never rewrites the list.
+  - The DATs are cut down to the picked groups plus every BIOS entry (`game_list::retain`) right after the regions and languages are checked, so the fast path skips other games' files and everything after works unchanged. A picked group with no allowed version and nothing found is red, not left out (`select::select_listed`): the user asked for it. Files that match nothing are reported as `not on game list` instead of `not in DATs` (`Plan::game_list`), since they may be ROMs of other games.
+  - Resume (#35) gives the right behavior by itself: adding lines and running again into the same folder copies only the new games; removing one makes the folder not fit, and the run stops.
 
 The ranking order can be changed with `--priority` (`1g1r` only). It takes a partial list: the listed criteria come first, in the given order, and the rest keep the default order. Criteria: `original`, `region`, `languages`, `revision`, `good-dump`, `no-alt`. For example, `--priority region` ranks region above original vs. re-release. Duplicates are an error.
 
@@ -137,7 +141,7 @@ This is not igir's `--prefer-*`. There, each flag turns a criterion on and the o
       - lost to a better version (`1g1r`), by the criterion on which it lost: `incomplete`, `re-release`, `worse region`, `worse languages`, `older revision`, `bad dump`, `alt dump`, or `same rank (DAT order decided)`
       - another variant of the same version was copied (`1g1r`): `first ROM in DAT preferred`
       - same content as a file that was copied: `duplicate`
-      - not recognized: `not in DATs` (an empty `crc32` means it was not read, because no ROM in the DATs has its size)
+      - not recognized: `not in DATs` (an empty `crc32` means it was not read, because no ROM in the DATs has its size); with `--games`, `not on game list`
       - a track of a disc whose data track was not found: `data track missing` (see Discs)
       - could not be read: `read error`, `damaged archive`, `password protected`, `not a regular file`
       - could not be copied: `unsafe name`, `name taken`, `read error`, `damaged archive`, `password protected`, `file changed`, `already exists`, `larger than expected`, `not a regular file`, `write error`, `disk full`

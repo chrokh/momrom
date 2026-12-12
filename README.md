@@ -87,6 +87,30 @@ momrom recognizes BIOS files in your folder by their checksum, like games, whate
 
 For PlayStation BIOS files, add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
 
+## A handful of games for a handheld
+
+Sometimes you don't want the whole library, just the 30 games you will actually play on the go. Write them in a text file, one title per line, and give it to `1g1r` with `--games`:
+
+```text
+# handheld.txt
+Quest
+The Legend of Rocks
+snes/Ball Game
+```
+
+```sh
+momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En --games handheld.txt ~/roms ~/handheld
+```
+
+momrom picks the best version of each game among your files, exactly as without a list, and leaves everything else out. The reports only list the games on your list, so a game you don't have shows up as `not found`.
+
+- **Write the title without tags.** Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game.
+- **Whole titles only.** `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`: those are games of their own, and come along only if you write their title.
+- **A system is optional.** A line without one picks the game on every system you have a DAT for. `snes/Ball Game` picks only the SNES one. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
+- **Typos stop the run, with suggestions,** before your files are read. momrom never guesses, and it never changes your list.
+- **BIOS files still come along**, so the handheld has what its games need.
+- **Adding games later is easy.** Add lines and run the same command into the same folder: only the new games are copied. Removing a line makes the run stop, since momrom never deletes anything; use a new folder then.
+
 ## Disc games
 
 PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. momrom treats them a little differently from cartridges:
