@@ -112,9 +112,11 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     assert!(!stdout.contains(".sfc"), "{stdout}");
     // What the extension shows, what only a folder name suggests, and the
     // disc-based systems that can't be told apart by name are kept apart.
-    let needed = stdout.find("Needed (").unwrap();
+    let needed = stdout.find("Very likely needed (").unwrap();
     let probable = stdout.find("Probably needed").unwrap();
-    let discs = stdout.find("If you have disc-based games").unwrap();
+    let discs = stdout
+        .find("Maybe needed, if you have disc-based games")
+        .unwrap();
     assert!(needed < probable && probable < discs, "{stdout}");
     assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
     assert!(stdout[discs..].contains("PSP"), "{stdout}");

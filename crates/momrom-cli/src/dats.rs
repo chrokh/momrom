@@ -454,7 +454,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     let sure = of(Tier::Sure);
     if !sure.is_empty() {
         println!();
-        println!("  Needed (file types that only these systems use):");
+        println!("  Very likely needed (file types that only these systems use):");
         for n in sure {
             line(n, color, mark);
         }
@@ -462,7 +462,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     let probable = of(Tier::Probable);
     if !probable.is_empty() {
         println!();
-        println!("  Probably needed (only the folder names point to them):");
+        println!("  Probably needed (folder names point to them):");
         for n in probable {
             line(n, WARN, "?");
         }
@@ -471,7 +471,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     let maybe = of(Tier::Maybe);
     if !maybe.is_empty() {
         println!();
-        println!("  If you have disc-based games:");
+        println!("  Maybe needed, if you have disc-based games:");
         if unplaced > 0 {
             let exts: Vec<String> = guess.unplaced.keys().map(|e| format!(".{e}")).collect();
             println!(
