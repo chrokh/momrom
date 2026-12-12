@@ -713,3 +713,139 @@ fn discs_get_a_game_folder_and_a_cue_sheet_that_matches_the_dat() {
         "FILE \"Disc Game (USA).bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n"
     );
 }
+
+/// A game list for `1g1r --games`, in a folder of its own.
+fn game_list(name: &str, text: &str) -> PathBuf {
+    let dir = temp_dir(&format!("{name}-list"));
+    let path = dir.join("handheld.txt");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+/// [`matching_dat`] plus a game only released in Japan.
+fn dat_with_japan_only_game() -> String {
+    matching_dat().replace(
+        "</datafile>",
+        r#"	<game name="Other Game (Japan)" id="0003">
+		<rom name="Other Game (Japan).sfc" size="8" crc="00000002"/>
+	</game>
+</datafile>"#,
+    )
+}
+
+#[test]
+fn a_game_list_picks_only_the_games_on_it() {
+    let dat = dat_with_japan_only_game();
+    let list = game_list("games-both", "# handheld\nspace game\nsnes/Other Game\n");
+    let run = run_command(
+        "1g1r",
+        "games-both",
+        &dat,
+        &[
+            "--regions",
+            "usa",
+            "--languages",
+            "en",
+            "--games",
+            list.to_str().unwrap(),
+        ],
+    );
+    assert!(run.success, "{}\n{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("2 games picked by 2 lines"),
+        "{}",
+        run.stdout
+    );
+    // Other Game has no allowed version, but it is on the list: red.
+    assert!(
+        run.stdout.contains("🟢 1  🟡 0  🟠 0  🔴 1"),
+        "{}",
+        run.stdout
+    );
+    let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
+    assert!(
+        games.contains("snes,Space Game (USA),Space Game (USA),best match copied,"),
+        "{games}"
+    );
+    assert!(
+        games.contains("snes,Other Game (Japan),Other Game (Japan),not found,"),
+        "{games}"
+    );
+
+    // A list without Space Game: its file is not on the list.
+    let list = game_list("games-other", "Other Game\n");
+    let run = run_command(
+        "1g1r",
+        "games-other",
+        &dat,
+        &[
+            "--regions",
+            "usa",
+            "--languages",
+            "en",
+            "--games",
+            list.to_str().unwrap(),
+        ],
+    );
+    assert!(run.success, "{}\n{}", run.stdout, run.stderr);
+    let out = run.dir.join("out");
+    assert!(!out.join(SNES).join("Space Game (USA).sfc").exists());
+    let files = std::fs::read_to_string(out.join("momrom-files.csv")).unwrap();
+    assert!(files.contains(",skipped,not on game list,"), "{files}");
+    let games = std::fs::read_to_string(out.join("momrom-games.csv")).unwrap();
+    assert!(!games.contains("Space Game"), "{games}");
+}
+
+#[test]
+fn a_game_list_with_unknown_titles_stops_before_scanning() {
+    let list = game_list("games-typo", "Spcae Game\nsnse/Space Game\n");
+    let run = run_command(
+        "1g1r",
+        "games-typo",
+        &matching_dat(),
+        &[
+            "--regions",
+            "usa",
+            "--languages",
+            "en",
+            "--games",
+            list.to_str().unwrap(),
+        ],
+    );
+    assert!(!run.success);
+    assert!(
+        run.stderr
+            .contains("2 lines of the game list match no game"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .contains("line 1: Spcae Game  did you mean: `snes/Space Game`"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .contains("line 2: snse/Space Game  unknown system, did you mean `snes`?"),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stdout.contains("Scanning"), "{}", run.stdout);
+    assert!(
+        !run.dir.join("out").exists()
+            || std::fs::read_dir(run.dir.join("out"))
+                .unwrap()
+                .next()
+                .is_none()
+    );
+}
+
+#[test]
+fn clean_has_no_games_flag() {
+    let out = momrom()
+        .args(["clean", "--dat", "x", "--games", "list.txt", "in", "out"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+}

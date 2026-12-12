@@ -176,7 +176,7 @@ fn rejects_non_no_intro_dat() {
 #[test]
 fn rejects_unsupported_system() {
     let header = r#"<header>
-		<name>Atari - 2600</name>
+		<name>Atari - Lynx</name>
 		<homepage>No-Intro</homepage>
 	</header>"#;
     let games = game("0001", None, "Space Game (USA)");
@@ -391,7 +391,7 @@ mod loading {
     }
 
     fn unsupported_dat() -> String {
-        let header = r#"<header><name>Nintendo - Virtual Boy (Parent-Clone)</name><homepage>No-Intro</homepage></header>"#;
+        let header = r#"<header><name>Atari - Lynx (Parent-Clone)</name><homepage>No-Intro</homepage></header>"#;
         dat_xml(header, &game("0001", None, "Space Game (USA)"))
     }
 

@@ -1,4 +1,10 @@
-//! Reading CD images in CHD files (MAME's Compressed Hunks of Data).
+//! Reading CD and DVD images in CHD files (MAME's Compressed Hunks of
+//! Data).
+//!
+//! A DVD image (`chdman createdvd`, e.g. a PSP disc) is simple: 2048-byte
+//! sectors, nothing else, so its one entry is the `.iso` it was made from,
+//! named after the CHD (`Quest (Europe).chd › Quest (Europe).iso`). The rest
+//! of this is about CD images.
 //!
 //! A CHD holds a whole disc: every track, and what a cue sheet would say
 //! about them. Redump's DATs list the tracks as `.bin` files, so each track
@@ -200,13 +206,115 @@ pub(super) fn scan_chd(s: &mut Collected, path: &Path) {
     }
 }
 
-fn read(s: &mut Collected, path: &Path) -> Result<(), ProblemReason> {
-    let open = || {
-        File::open(path)
-            .map(BufReader::new)
-            .map_err(|e| ProblemReason::Io(e.to_string()))
+fn open(path: &Path) -> Result<BufReader<File>, ProblemReason> {
+    File::open(path)
+        .map(BufReader::new)
+        .map_err(|e| ProblemReason::Io(e.to_string()))
+}
+
+/// The hashes of the CHD file itself, which is what is copied. Kept in
+/// the cache as an entry with no name.
+fn hash_whole(s: &mut Collected, path: &Path) -> Result<super::Hashes, ProblemReason> {
+    let mut h = Hasher::default();
+    let mut file = open(path)?;
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(ProblemReason::Io(e.to_string())),
+        }
+    }
+    let whole = h.finish();
+    s.entries.push(CachedEntry {
+        name: String::new(),
+        size: whole.size,
+        crc32: Some(whole.crc32),
+        hashed: Some(Hashed {
+            hashes: whole,
+            headerless: Vec::new(),
+        }),
+    });
+    Ok(whole)
+}
+
+/// The sector size of a DVD image (`chdman createdvd`), such as a PSP
+/// disc.
+const DVD_SECTOR: u32 = 2048;
+
+/// The entry name of the image in a DVD CHD: the CHD's name with `.iso`,
+/// the form Redump lists (`Quest (Europe).chd` -> `Quest (Europe).iso`).
+fn dvd_entry(path: &Path) -> String {
+    let stem = path.file_stem().map(|s| s.to_string_lossy());
+    format!("{}.iso", stem.as_deref().unwrap_or("image"))
+}
+
+/// Scan a DVD image: one entry, the `.iso` it holds, judged by its size
+/// before anything is decompressed.
+fn read_dvd<F: Read + Seek>(
+    s: &mut Collected,
+    path: &Path,
+    chd: &mut Chd<F>,
+) -> Result<(), ProblemReason> {
+    let header = chd.header();
+    let hunk_size = header.hunk_size();
+    let hunk_count = header.hunk_count();
+    let size = header.logical_bytes();
+    if hunk_size == 0
+        || hunk_size > MAX_HUNK
+        || !hunk_size.is_multiple_of(DVD_SECTOR)
+        || u64::from(hunk_count) * u64::from(hunk_size) < size
+    {
+        return Err(bad("damaged"));
+    }
+    let entry = dvd_entry(path);
+    let source = Source::Archived {
+        archive: path.to_path_buf(),
+        format: ArchiveFormat::Chd,
+        entry: entry.clone(),
     };
-    let mut chd = Chd::open(open()?, None).map_err(chd_error)?;
+    if !s.is_candidate(&entry, size, None) {
+        s.skip(UnreadFile {
+            source,
+            size,
+            crc32: None,
+        });
+        return Ok(());
+    }
+    let mut h = Hasher::default();
+    let mut hunk = vec![0u8; hunk_size as usize];
+    let mut compressed = Vec::new();
+    let mut left = size;
+    for n in 0..hunk_count {
+        if left == 0 {
+            break;
+        }
+        chd.hunk(n)
+            .and_then(|mut x| x.read_hunk_in(&mut compressed, &mut hunk))
+            .map_err(chd_error)?;
+        let take = left.min(u64::from(hunk_size)) as usize;
+        h.update(&hunk[..take]);
+        left -= take as u64;
+    }
+    let image = h.finish();
+    let whole = hash_whole(s, path)?;
+    s.found_in_container(
+        source,
+        Hashed {
+            hashes: image,
+            headerless: Vec::new(),
+        },
+        whole,
+    );
+    Ok(())
+}
+
+fn read(s: &mut Collected, path: &Path) -> Result<(), ProblemReason> {
+    let mut chd = Chd::open(open(path)?, None).map_err(chd_error)?;
+    if chd.header().unit_bytes() == DVD_SECTOR {
+        return read_dvd(s, path, &mut chd);
+    }
     let tracks = tracks(&mut chd)?;
     let source = |t: &Track| Source::Archived {
         archive: path.to_path_buf(),
@@ -228,29 +336,7 @@ fn read(s: &mut Collected, path: &Path) -> Result<(), ProblemReason> {
     }
 
     let hashes = hash_tracks(&mut chd, &tracks)?;
-    let whole = {
-        let mut h = Hasher::default();
-        let mut file = open()?;
-        let mut buf = vec![0u8; 1 << 16];
-        loop {
-            match file.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => h.update(&buf[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(ProblemReason::Io(e.to_string())),
-            }
-        }
-        h.finish()
-    };
-    s.entries.push(CachedEntry {
-        name: String::new(),
-        size: whole.size,
-        crc32: Some(whole.crc32),
-        hashed: Some(Hashed {
-            hashes: whole,
-            headerless: Vec::new(),
-        }),
-    });
+    let whole = hash_whole(s, path)?;
     for (t, h) in tracks.iter().zip(hashes) {
         s.found_in_container(
             source(t),
@@ -300,6 +386,17 @@ pub(crate) fn write_test_chd(path: &Path, tracks: &[(bool, &[u8])]) {
             w.write_all(&[0u8; FRAME]).unwrap();
         }
     }
+    w.finish().unwrap();
+}
+
+/// Write a DVD image as a CHD file, for tests.
+#[cfg(test)]
+pub(crate) fn write_test_dvd_chd(path: &Path, image: &[u8]) {
+    use chd::write::{ChdWriteOptions, ChdWriter};
+    use std::io::Write;
+
+    let mut w = ChdWriter::new(File::create(path).unwrap(), ChdWriteOptions::dvd()).unwrap();
+    w.write_all(image).unwrap();
     w.finish().unwrap();
 }
 

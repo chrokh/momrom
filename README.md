@@ -37,19 +37,19 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 ```
 
-- **Identifies files by checksum**, not by filename, inside zip, 7z and rar archives and compressed disc images (CHD, ECM) too.
+- **Identifies files by checksum**, not by filename, inside zip, 7z and rar archives and compressed disc images (CHD, ECM, CSO, ZSO) too.
 - **Uses No-Intro Parent/Clone DATs for cartridges and Redump DATs for discs.** You download them yourself. momrom tells you which ones you need.
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
 - **`clean --copy-leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
-- **Supported systems:** NES, SNES, Mega Drive, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Nintendo DS and PlayStation.
+- **Supported systems:** NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Nintendo DS, Virtual Boy, Pokémon Mini, Neo Geo Pocket, Neo Geo Pocket Color, WonderSwan, WonderSwan Color, Atari 2600, Atari 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision, PlayStation and PSP.
 
 ## Getting started
 
 1. **Install momrom.** Download the archive for your computer from the [releases page](https://github.com/chrokh/momrom/releases), unpack it, and put `momrom` somewhere on your `PATH`. Or [build it from source](#building-from-source).
    - On macOS the binary is not signed, so the first run is blocked. Run `xattr -d com.apple.quarantine momrom` once, or allow it under System Settings → Privacy & Security.
-2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT, and momrom takes any of them. For NES the headerless one is best: with the headered one, only files that have a header are recognized. For Nintendo DS, the decrypted DAT recognizes decrypted files (the usual kind) and the encrypted DAT encrypted ones. momrom never decrypts anything, so it can't turn one kind into the other, but if you have both kinds, put both DATs in the folder: momrom reads them together and copies one file per game. For PlayStation, get the DAT from [Redump's download page](http://redump.org/downloads/) instead. If you pick the wrong one, momrom tells you which one it needs.
+2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT, and momrom takes any of them. For NES the headerless one is best: with the headered one, only files that have a header are recognized. For Nintendo DS, the decrypted DAT recognizes decrypted files (the usual kind) and the encrypted DAT encrypted ones. momrom never decrypts anything, so it can't turn one kind into the other, but if you have both kinds, put both DATs in the folder: momrom reads them together and copies one file per game. For PlayStation and PSP, get the DAT from [Redump's download page](http://redump.org/downloads/) instead. If you pick the wrong one, momrom tells you which one it needs.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
 
    ```sh
@@ -69,6 +69,7 @@ collection/
 ├── roms/gba/...
 ├── roms/psx/Quest (Europe).m3u
 ├── roms/psx/Quest (Europe)/Quest (Europe) (Disc 1).cue, .bin, ...
+├── roms/psp/Quest (Europe).iso
 ├── bios/gba_bios.bin, scph5501.bin, ...
 ├── leftovers/        clean --copy-leftovers only: everything else, with its original folders
 ├── momrom-games.csv
@@ -86,6 +87,30 @@ momrom recognizes BIOS files in your folder by their checksum, like games, whate
 
 For PlayStation BIOS files, add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
 
+## A handful of games for a handheld
+
+Sometimes you don't want the whole library, just the 30 games you will actually play on the go. Write them in a text file, one title per line, and give it to `1g1r` with `--games`:
+
+```text
+# handheld.txt
+Quest
+The Legend of Rocks
+snes/Ball Game
+```
+
+```sh
+momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En --games handheld.txt ~/roms ~/handheld
+```
+
+momrom picks the best version of each game among your files, exactly as without a list, and leaves everything else out. The reports only list the games on your list, so a game you don't have shows up as `not found`.
+
+- **Write the title without tags.** Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game.
+- **Whole titles only.** `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`: those are games of their own, and come along only if you write their title.
+- **A system is optional.** A line without one picks the game on every system you have a DAT for. `snes/Ball Game` picks only the SNES one. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
+- **Typos stop the run, with suggestions,** before your files are read. momrom never guesses, and it never changes your list.
+- **BIOS files still come along**, so the handheld has what its games need.
+- **Adding games later is easy.** Add lines and run the same command into the same folder: only the new games are copied. Removing a line makes the run stop, since momrom never deletes anything; use a new folder then.
+
 ## Disc games
 
 PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. momrom treats them a little differently from cartridges:
@@ -96,6 +121,7 @@ PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc,
 - **CHD files work as they are.** momrom reads the tracks inside a `.chd` and checks each against the DAT. A disc found as a CHD is copied as that one file, with no cue sheet, since the CHD holds everything the emulator needs.
 - **ECM files are unpacked.** A `.bin.ecm` is a track with its error correction data stripped out to save space. No emulator can read it, so momrom rebuilds the original `.bin`, checks it against the DAT and copies that. You no longer need to run `unecm` first.
 - **`.sbi` files come along.** Some European games need a small `.sbi` file next to the disc, with the same name. If yours has the same name as the disc's files, momrom copies it with the disc, under the new name.
+- **PSP games are one `.iso` each.** They go straight into `roms/psp/`, with no folder of their own and no playlist, since PPSSPP reads the `.iso` directly. Compressed images work too: a `.cso` or a `.chd` is checked against the DAT by the `.iso` inside it and copied as it is, since PPSSPP reads both. A `.zso` is unpacked to the `.iso`, since not every front end reads it.
 - **Groups come from the names.** Redump DATs don't say which releases are the same game, so momrom groups them by title, ignoring regions, languages, revisions and the like (`group` in the reports). A game sold under different titles in different regions counts as two games.
 
 `clean --copy-leftovers` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
@@ -112,13 +138,13 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 
 ## How momrom treats your files
 
-- **momrom rescues what it can prove.** It recognizes your files whatever their name, archive, copier header, byte order or compression, and whichever of No-Intro's DAT variants you have, as long as the checksum proves which ROM a file is. Anything it has to write itself (a cue sheet, a decoded ECM image) must match the DAT byte for byte. When it cannot prove something, it doesn't guess: it tells you, and leaves the file out.
+- **momrom rescues what it can prove.** It recognizes your files whatever their name, archive, copier header, byte order or compression, and whichever of No-Intro's DAT variants you have, as long as the checksum proves which ROM a file is. Anything it has to write itself (a cue sheet, a decoded ECM or ZSO image) must match the DAT byte for byte. When it cannot prove something, it doesn't guess: it tells you, and leaves the file out.
 - **momrom never gets around copy protection.** It doesn't decrypt anything, not even with keys or BIOS files you have. An encrypted file is recognized as it is, against a DAT of encrypted files, and copied unchanged.
 - Your original files are **never** modified, moved or deleted.
 - File contents are never altered. Copies are byte-for-byte identical.
-- Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD stays a CHD. momrom recognizes them by checksum anyway, but never converts them. The one exception is ECM, which no emulator reads: momrom writes the decoded `.bin`, and only if it matches the DAT.
+- Copies keep their own format. A headered NES file stays a `.nes`, an interleaved Mega Drive file stays an `.smd`, a byte-swapped Nintendo 64 file stays a `.v64`, and a CHD or CSO stays a CHD or CSO. momrom recognizes them by checksum anyway, but never converts them. The exceptions are ECM, which no emulator reads, and ZSO, which not every front end reads: momrom writes the decoded image, and only if it matches the DAT.
 - Files found in zip, 7z and rar archives are unpacked, so each copy is the plain ROM.
-- momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM images that match the DAT byte for byte.
+- momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM and ZSO images that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
 - **A run that stopped can be continued.** If the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The same works after you add files to the input. The reports then cover everything, as if the run had never stopped.
 - If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only files it replaces.

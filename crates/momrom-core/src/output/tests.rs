@@ -891,6 +891,99 @@ fn smd_files_are_copied_unchanged_as_smd() {
     assert_eq!(fs::read(out.join(dest)).unwrap(), smd);
 }
 
+/// A P/C DAT for `system`, as its No-Intro header names it, with one game
+/// and a parent/clone pair nothing matches.
+fn cartridge_dat(system: &str, name: &str, rom_name: &str, data: &[u8]) -> Dat {
+    Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>{system} (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+	{}
+</datafile>"#,
+        game("1", None, name, "", &[rom_xml(rom_name, data)]),
+        game("2", None, "Filler (USA)", "", &[rom_xml("f", &rom(3, 255))]),
+        game(
+            "3",
+            Some("2"),
+            "Filler (Europe)",
+            "",
+            &[rom_xml("f", &rom(3, 255))]
+        ),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn the_newer_cartridge_systems_get_their_own_folders() {
+    let dir = temp_dir("cartridges");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let systems = [
+        ("Sega - Master System - Mark III", "sms", "mastersystem"),
+        ("Sega - Game Gear", "gg", "gamegear"),
+        ("NEC - PC Engine - TurboGrafx-16", "pce", "pcengine"),
+        ("SNK - NeoGeo Pocket", "ngp", "ngp"),
+        ("SNK - NeoGeo Pocket Color", "ngc", "ngpc"),
+        ("Bandai - WonderSwan", "ws", "wswan"),
+        ("Bandai - WonderSwan Color", "wsc", "wswanc"),
+        ("Sega - SG-1000", "bin", "sg1000"),
+        ("Sega - 32X", "bin", "sega32x"),
+        ("NEC - PC Engine SuperGrafx", "bin", "supergrafx"),
+        ("Nintendo - Virtual Boy", "bin", "virtualboy"),
+        ("Nintendo - Pokemon Mini", "bin", "pokemini"),
+        ("Atari - 2600", "bin", "atari2600"),
+        ("Atari - 5200", "bin", "atari5200"),
+        ("Coleco - ColecoVision", "bin", "colecovision"),
+        ("Mattel - Intellivision", "bin", "intellivision"),
+        ("GCE - Vectrex", "bin", "vectrex"),
+        ("Magnavox - Odyssey2", "bin", "odyssey2"),
+        ("Watara - Supervision", "bin", "supervision"),
+    ];
+    let mut dats = Vec::new();
+    let mut expected = Vec::new();
+    for (i, (system, ext, folder)) in systems.iter().enumerate() {
+        let data = rom(8192, 70 + i as u8);
+        let rom_name = format!("Hop Game (Japan).{ext}");
+        fs::write(input.join(format!("hop {i}.{ext}")), &data).unwrap();
+        dats.push(cartridge_dat(system, "Hop Game (Japan)", &rom_name, &data));
+        expected.push(format!("roms/{folder}/{rom_name}"));
+    }
+    let (_, p) = plan(&dats, &input, &Filter::default());
+    let out = dir.join("out");
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    expected.sort();
+    assert_eq!(files_in(&out), expected);
+}
+
+#[test]
+fn a_pc_engine_file_with_a_copier_header_is_copied_unchanged() {
+    let dir = temp_dir("pce-header");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let plain = rom(8192, 90);
+    let mut headered = vec![0u8; 512];
+    headered.extend(&plain);
+    fs::write(input.join("hop.pce"), &headered).unwrap();
+    let pce = cartridge_dat(
+        "NEC - PC Engine - TurboGrafx-16",
+        "Hop Game (Japan)",
+        "Hop Game (Japan).pce",
+        &plain,
+    );
+    let (_, p) = plan(&[pce], &input, &Filter::default());
+    let out = dir.join("out");
+    write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert_eq!(
+        fs::read(out.join("roms/pcengine/Hop Game (Japan).pce")).unwrap(),
+        headered
+    );
+}
+
 /// A synthetic Nintendo 64 ROM in big-endian (`.z64`) order.
 fn n64_rom(seed: u8) -> Vec<u8> {
     let mut r = rom(4096, seed);
@@ -1562,6 +1655,11 @@ type RedumpGame = (String, Vec<(String, Vec<u8>)>);
 
 /// A PlayStation Redump DAT.
 fn redump_dat(games: &[RedumpGame]) -> Dat {
+    redump_dat_for("Sony - PlayStation", games)
+}
+
+/// A Redump DAT for the system named `system` in its header.
+fn redump_dat_for(system: &str, games: &[RedumpGame]) -> Dat {
     let body: Vec<String> = games
         .iter()
         .map(|(name, roms)| {
@@ -1573,7 +1671,7 @@ fn redump_dat(games: &[RedumpGame]) -> Dat {
         })
         .collect();
     Dat::parse_str(&format!(
-        r#"<?xml version="1.0"?><datafile><header><name>Sony - PlayStation</name><homepage>redump.org</homepage><url>http://redump.org/</url></header>{}</datafile>"#,
+        r#"<?xml version="1.0"?><datafile><header><name>{system}</name><homepage>redump.org</homepage><url>http://redump.org/</url></header>{}</datafile>"#,
         body.join("")
     ))
     .unwrap()
@@ -2379,6 +2477,211 @@ fn copies_rom_entries_from_a_solid_rar_and_unpacks_its_leftovers() {
     assert_eq!(
         fs::read(out.join("leftovers/Pack/notes.txt")).unwrap(),
         b"hello"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// ----- PSP (Redump DATs, one `.iso` per disc) -----
+
+/// A PSP disc: one `.iso`.
+fn umd(name: &str, seed: u8) -> RedumpGame {
+    (
+        name.to_string(),
+        vec![(format!("{name}.iso"), rom(2048 * 3, seed))],
+    )
+}
+
+fn psp_dat() -> Dat {
+    redump_dat_for(
+        "Sony - PlayStation Portable",
+        &[
+            umd("Quest (Europe)", 1),
+            umd("Quest (USA)", 2),
+            umd("Quest (Europe) (Essentials)", 5),
+            umd("Duo (USA) (Disc 1)", 3),
+            umd("Duo (USA) (Disc 2)", 4),
+        ],
+    )
+}
+
+#[test]
+fn psp_discs_go_straight_in_the_system_folder() {
+    let d = [psp_dat()];
+    assert_eq!(d[0].system, crate::dat::System::Psp);
+    // A budget re-release is a version of the same game.
+    assert_eq!(d[0].groups.len(), 2);
+    let dir = temp_dir("psp");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // Renamed, one in a zip, and a `.sbi` that is no PSP file.
+    fs::write(input.join("quest eu.iso"), rom(2048 * 3, 1)).unwrap();
+    fs::write(input.join("quest eu.sbi"), b"sbi data").unwrap();
+    write_zip(
+        &input.join("duo.zip"),
+        &[
+            ("duo 1.iso", &rom(2048 * 3, 3)),
+            ("duo 2.iso", &rom(2048 * 3, 4)),
+        ],
+    );
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    assert_eq!(p.copies.len(), 3);
+    assert!(p.generated.is_empty() && p.followers.is_empty());
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    // No game folders and no playlist: PPSSPP reads the `.iso` itself.
+    assert_eq!(
+        files_in(&out),
+        [
+            "roms/psp/Duo (USA) (Disc 1).iso",
+            "roms/psp/Duo (USA) (Disc 2).iso",
+            "roms/psp/Quest (Europe).iso",
+        ]
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Quest (Europe).iso")).unwrap(),
+        rom(2048 * 3, 1)
+    );
+
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    assert!(
+        games.contains(&format!(
+            "psp,Quest (Europe),Quest,copied,{},",
+            csv_path(&["roms", "psp", "Quest (Europe).iso"])
+        )),
+        "{games}"
+    );
+    assert!(games.contains("psp,Quest (USA),Quest,missing,,"), "{games}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn psp_1g1r_prefers_the_original_over_a_budget_release() {
+    use crate::TrafficLight;
+    use crate::select::{self, DEFAULT_PRIORITY, Ranking};
+
+    let d = [psp_dat()];
+    let dir = temp_dir("psp-1g1r");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("budget.iso"), rom(2048 * 3, 5)).unwrap();
+    fs::write(input.join("usa.iso"), rom(2048 * 3, 2)).unwrap();
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions: vec!["Europe".to_string(), "USA".to_string()],
+        languages: Vec::new(),
+    };
+    let choices = select::select(&d, &matched, &Filter::default(), &ranking);
+    let quest = choices
+        .iter()
+        .find(|c| {
+            c.chosen
+                .is_some_and(|g| d[0].game(g).name.starts_with("Quest"))
+        })
+        .unwrap();
+    // The original from the USA beats the European re-release, and the
+    // European original is missing.
+    assert_eq!(d[0].game(quest.chosen.unwrap()).name, "Quest (USA)");
+    assert_eq!(quest.light, TrafficLight::Yellow);
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+    assert_eq!(p.copies.len(), 1);
+    assert_eq!(p.copies[0].dest, Path::new("roms/psp/Quest (USA).iso"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn psp_cso_and_dvd_chd_are_copied_as_they_are_and_zso_is_decoded() {
+    use crate::scan::ciso_build::{Format, file};
+
+    // Images that compress, so the files are smaller than the images.
+    let image = |seed: u8| -> Vec<u8> { (0..2048 * 6).map(|i| (i / 300) as u8 ^ seed).collect() };
+    let iso = |name: &str, seed: u8| -> RedumpGame {
+        (name.to_string(), vec![(format!("{name}.iso"), image(seed))])
+    };
+    let d = [redump_dat_for(
+        "Sony - PlayStation Portable",
+        &[
+            iso("Alpha (Europe)", 1),
+            iso("Beta Quest (USA)", 2),
+            iso("Gamma (Japan)", 3),
+            iso("Delta (Europe)", 4),
+        ],
+    )];
+    let dir = temp_dir("psp-compressed");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let cso = file(&image(1), Format::CsoV1, 2048, 2);
+    fs::write(input.join("alpha.cso"), &cso).unwrap();
+    write_zip(
+        &input.join("beta.zip"),
+        &[("beta.cso", &file(&image(2), Format::CsoV2, 2048, 0))],
+    );
+    fs::write(
+        input.join("gamma.zso"),
+        file(&image(3), Format::Zso, 2048, 0),
+    )
+    .unwrap();
+    crate::scan::write_test_dvd_chd(&input.join("delta.chd"), &image(4));
+    // A CSO whose image no DAT lists is not read past its header.
+    fs::write(
+        input.join("other.cso"),
+        file(&image(9)[..2048 * 5], Format::CsoV1, 2048, 0),
+    )
+    .unwrap();
+
+    let index = Index::new(&d);
+    let sizes: HashSet<u64> = d[0]
+        .games
+        .iter()
+        .flat_map(|g| &g.roms)
+        .map(|r| r.size)
+        .collect();
+    let candidate = |size: u64, _: Option<u32>| sizes.contains(&size);
+    let scan = crate::scan::scan_with(
+        &input,
+        &crate::scan::ScanOptions {
+            threads: 2,
+            candidate: Some(&candidate),
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert!(scan.problems.is_empty(), "{:?}", scan.problems);
+    assert_eq!(scan.unread.len(), 1);
+    assert!(scan.unread[0].source.path().ends_with("other.cso"));
+    let matched = matching::match_files(&d, &index, &scan);
+    let p = plan_clean(&d, &scan, &matched, &Filter::default());
+    assert_eq!(p.copies.len(), 4);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    assert_eq!(
+        files_in(&out),
+        [
+            "roms/psp/Alpha (Europe).cso",
+            "roms/psp/Beta Quest (USA).cso",
+            "roms/psp/Delta (Europe).chd",
+            "roms/psp/Gamma (Japan).iso",
+        ]
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Alpha (Europe).cso")).unwrap(),
+        cso
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Delta (Europe).chd")).unwrap(),
+        fs::read(input.join("delta.chd")).unwrap()
+    );
+    assert_eq!(
+        fs::read(out.join("roms/psp/Gamma (Japan).iso")).unwrap(),
+        image(3)
     );
     fs::remove_dir_all(dir).unwrap();
 }

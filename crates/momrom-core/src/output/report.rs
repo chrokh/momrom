@@ -43,6 +43,9 @@ pub const DUPLICATE: &str = "duplicate";
 /// Skipped: the file is not in any DAT. (Whether it was read at
 /// all shows in the CRC32 column.)
 pub const NOT_IN_DATS: &str = "not in DATs";
+/// Like [`NOT_IN_DATS`], for a run with a game list (`1g1r --games`): the
+/// file is not a ROM of a game on the list.
+pub const NOT_ON_LIST: &str = "not on game list";
 /// Skipped: the file is a track of a disc, but the disc's data track was not
 /// found, so the disc does not count as found (see
 /// [`crate::matching::MatchReport::without_data_track`]).
@@ -495,7 +498,16 @@ pub fn write_reports(
         let (status, reason, output) = match (followers.get(&own), follower_failed.get(&own)) {
             (Some(_), Some(kind)) => (SKIPPED, kind.to_string(), String::new()),
             (Some(dest), None) => (TAKEN, FOLLOWS_DISC.to_string(), dest.clone()),
-            (None, _) => (SKIPPED, NOT_IN_DATS.to_string(), kept_dest(&u.source)),
+            (None, _) => (
+                SKIPPED,
+                if plan.game_list {
+                    NOT_ON_LIST
+                } else {
+                    NOT_IN_DATS
+                }
+                .to_string(),
+                kept_dest(&u.source),
+            ),
         };
         rows.push(FileRow {
             file: source(&u.source),

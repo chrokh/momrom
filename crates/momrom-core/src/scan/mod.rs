@@ -20,6 +20,7 @@
 mod archive;
 mod cache;
 mod chd;
+mod ciso;
 mod ecm;
 mod hash;
 mod rar;
@@ -28,7 +29,7 @@ mod tests;
 
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,7 +41,7 @@ pub use cache::{Cache, CacheSaving};
 pub use hash::{Hashes, HeaderKind, n64_order};
 
 #[cfg(test)]
-pub(crate) use chd::write_test_chd;
+pub(crate) use chd::{write_test_chd, write_test_dvd_chd};
 
 /// Builds ECM files for tests.
 #[cfg(test)]
@@ -64,6 +65,19 @@ pub(crate) fn decode_ecm(
     }
     ecm::decode(r, out)
 }
+
+/// Decode the CSO or ZSO file in `r`, passing the disc image it holds to
+/// `out` piece by piece. An error if it is not a valid file.
+pub(crate) fn decode_ciso(
+    r: &mut dyn std::io::Read,
+    out: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    ciso::decode(r, out)
+}
+
+/// Builds CSO and ZSO files for tests.
+#[cfg(test)]
+pub(crate) use ciso::build as ciso_build;
 
 use cache::{CachedEntry, CachedFile, Stamp};
 
@@ -145,8 +159,9 @@ pub enum ArchiveFormat {
     /// Any RAR version, RAR 1.3 to RAR 7. Multi-volume archives are not
     /// read yet.
     Rar,
-    /// A CD image in a CHD file. Its entries are its tracks, named
-    /// `Track 01.bin` and so on. It is never unpacked: it is copied whole.
+    /// A CD or DVD image in a CHD file. A CD image's entries are its
+    /// tracks, named `Track 01.bin` and so on; a DVD image has one entry,
+    /// the `.iso` it holds. It is never unpacked: it is copied whole.
     Chd,
 }
 
@@ -688,7 +703,14 @@ impl Collected<'_> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        if !self.is_candidate(name, size, None) {
+        // A CSO or ZSO file is judged by the size of the image it holds,
+        // from its header.
+        let judged = if ciso::is_ciso_name(name) {
+            ciso_image_size(path).unwrap_or(size)
+        } else {
+            size
+        };
+        if !self.candidate.is_none_or(|c| c(judged, None)) && !ecm::is_ecm_name(name) {
             return self.skip(UnreadFile {
                 source: source(),
                 size,
@@ -714,10 +736,14 @@ impl Collected<'_> {
     }
 
     /// Whether a file named `name` (a loose file's name, or an archive
-    /// entry) is worth reading. ECM files always are, since their size says
-    /// nothing about the size of the image they hold.
+    /// entry) is worth reading. ECM, CSO and ZSO files always are, since
+    /// their size says nothing about the size of the image they hold. (A
+    /// loose CSO or ZSO file is then judged by its header, see
+    /// [`Collected::read`].)
     fn is_candidate(&self, name: &str, size: u64, crc32: Option<u32>) -> bool {
-        ecm::is_ecm_name(name) || self.candidate.is_none_or(|c| c(size, crc32))
+        ecm::is_ecm_name(name)
+            || ciso::is_ciso_name(name)
+            || self.candidate.is_none_or(|c| c(size, crc32))
     }
 
     fn found(&mut self, source: Source, h: hash::Hashed) {
@@ -751,6 +777,14 @@ impl Collected<'_> {
             reason,
         });
     }
+}
+
+/// The size of the image in the CSO or ZSO file at `path`, from its
+/// header. `None` if it has none.
+fn ciso_image_size(path: &Path) -> Option<u64> {
+    let mut head = [0u8; 24];
+    File::open(path).ok()?.read_exact(&mut head).ok()?;
+    ciso::image_size(&head)
 }
 
 /// The name of an archive entry, or `""` for a loose file.

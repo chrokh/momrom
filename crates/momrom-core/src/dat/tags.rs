@@ -487,6 +487,7 @@ const RERELEASES: &[&str] = &[
     // Budget re-releases of disc games (Redump).
     "Greatest Hits",
     "Platinum",
+    "Essentials",
     "The Best",
     "PlayStation the Best",
     "PlayStation the Best for Family",
