@@ -46,7 +46,7 @@ momrom takes the user's files as they are and recognizes everything it can **pro
 ## Product decisions (v0.1)
 
 - **Systems:** NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Virtual Boy, Pokémon Mini, Neo Geo Pocket, Neo Geo Pocket Color, WonderSwan, WonderSwan Color, Atari 2600, Atari 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision, and the disc-based PlayStation and PSP (`Sony - PlayStation Portable`, Redump: one `.iso` per disc). PSP images are read as `.iso`, `.cso`, `.zso` and CHD (see Input).
-- **Which systems momrom supports** (decided 2026-12): a system is added when (1) Batocera has a ROM folder for it, (2) No-Intro has a Parent/Clone DAT for it (or Redump, for discs), and (3) its games are files momrom already reads: plain files, cue/bin, CHD. Such a system is one table row (DAT name, short name, folder) plus a test, and needs no testing with real games beyond running `check_dats` on its DAT once. A system that needs new format code (headers with their own DAT variants such as Lynx or Atari 7800, new compressed image formats (as CSO and ZSO were for the PSP), arcade sets, floppies) is a milestone of its own, decided by the maintainer. A system is never added only because an emulator exists for it.
+- **Which systems momrom supports** (decided 2026-12): a system is added when (1) Batocera has a ROM folder for it, (2) No-Intro has a Parent/Clone DAT for it (or Redump, for discs), and (3) its games are files momrom already reads: plain files, cue/bin, CHD. Such a system is one table row (DAT name, short name, folder) plus a test, and needs no testing with real games beyond running `check_dats` on its DAT once. A system that needs new format code (headers with their own DAT variants such as Lynx or Atari 7800, new compressed image formats (as CSO and ZSO were for the PSP), arcade sets, floppies) is a piece of work of its own, with its own issue, decided by the maintainer. A system is never added only because an emulator exists for it.
 - **DATs:** cartridge systems take **only No-Intro Parent/Clone XML**; disc-based systems take **only Redump DATs** (No-Intro does not dump discs). A DAT from the wrong group for its system is rejected with a link to the right download page. Reject anything else, including DATs without `cloneofid`/`cloneof` information, with a clear message telling the user which DAT to download. Grouping comes from the DAT alone, and we trust it to be correct. No Retool clone lists. Opinionated: we only accept DATs we know contain everything we need.
   - No-Intro publishes NES and Nintendo 64 in more than one **form** (issue #21), and momrom takes **any of them** (`dat::DatForm`), since it recognizes files in every form. At most one DAT per system, so two forms of one system are refused like any two DATs for a system ("Keep only one of them").
     - NES: **headerless** (`Plain`) or **headered** (`Headered`, checksums include the iNES header). With the headered DAT only files with a header can match (their own hashes); the terminal says so, and that the headerless DAT recognizes both.
@@ -166,8 +166,13 @@ crates/momrom-cli    binary `momrom` (clap). Thin: parse flags, call core, print
 
 - **Every change goes to `main` through a pull request**, also the maintainer's. No direct pushes to `main`.
 - **Squash merge.** One PR becomes one commit on `main`, so the PR title and description must read well as a commit message, e.g. "Add zip and 7z scanning".
-- **Small PRs:** one milestone or less per PR, so the squashed commit stays meaningful and easy to revert. A large feature that only makes sense whole (e.g. disc support: `clean`, `1g1r` and playlists) may be one PR, with one commit per step so it can be reviewed.
+- **Small PRs:** one issue or feature per PR, so the squashed commit stays meaningful and easy to revert. A large feature that only makes sense whole (e.g. disc support: `clean`, `1g1r` and playlists) may be one PR, with one commit per step so it can be reviewed.
 - CI must be green before merging.
+
+## Tracking work
+
+- Work is tracked **only in GitHub issues**: open work, ideas, plans and what comes next. CLAUDE.md holds no milestone lists, status or plans.
+- Update CLAUDE.md when a new rule or decision is made, and the README when what momrom supports changes.
 
 ## Testing
 
@@ -175,20 +180,6 @@ crates/momrom-cli    binary `momrom` (clap). Thin: parse flags, call core, print
 - Checks against real DATs use an example program that takes the DAT file or folder as an argument: `cargo run -p momrom-core --example check_dats -- ~/dats`. It prints one line per DAT; `--details` adds notes (e.g. missing parents) and unrecognized name tags. It exits non-zero on problems. It needs no ROMs and only runs on a developer's machine. CI only compiles it.
 
 Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check`.
-
-## Milestones
-
-- [x] M0: skeleton, docs, deny, CI
-- [x] M1: DAT parsing and P/C validation, and name-tag parsing (region, type, revision, BIOS)
-- [x] M2: scanning: loose, zip, 7z, hashing, SNES/NES headers, `.smd` detection
-- [x] M3: matching: verified, duplicates, unknown, BIOS
-- [x] M4: `clean`: copying, empty-output rule, `--dry-run`, filters
-- [x] M5: `1g1r`: selection and traffic lights
-- [x] M6: v0.1: README polish, first release (real DATs were checked by hand with `check_dats` and real ROMs)
-- [x] M7: disc-based systems (#19): PlayStation from Redump DATs, discs as parts, cue sheets, playlists, `.sbi` files.
-- [x] M8: compressed disc images: CHD and ECM. More disc systems later.
-- [x] M9: every cartridge system that fits the rule in Systems: 19 more from No-Intro (Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600 and 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision).
-- [x] M10: PSP from Redump DATs: `.iso`, CSO, ZSO and DVD CHDs.
 
 ## README tone
 
