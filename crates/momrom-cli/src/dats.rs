@@ -487,8 +487,8 @@ fn print_dats(path: &Path, loaded: &Loaded) {
             paint(
                 DIM,
                 format!(
-                    "Ready: DATs for {}.",
-                    ui::plural(loaded.dats.len(), "system", "systems")
+                    "{} ready to use.",
+                    ui::plural(dat_files(loaded), "DAT", "DATs")
                 )
             )
         );
@@ -515,4 +515,14 @@ fn print_dats(path: &Path, loaded: &Loaded) {
             println!("    {}  {}", file, paint(DIM, ui::safe(s.short_reason())));
         }
     }
+}
+
+/// How many DAT files the loaded DATs came from: a system's BIOS DAT is read
+/// into its main DAT, but it is a file of its own.
+fn dat_files(loaded: &Loaded) -> usize {
+    loaded
+        .dats
+        .iter()
+        .map(|d| 1 + usize::from(d.with_bios_dat && !d.bios_only))
+        .sum()
 }
