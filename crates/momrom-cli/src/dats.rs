@@ -347,6 +347,9 @@ fn guide(path: &Path, needed: &DatsNeeded, mut loaded: Loaded) -> Loaded {
     print_pages(needed);
     for (_, url, _) in pages(needed) {
         open(url.as_ref(), false);
+        // A browser that is just starting may take only the first of two
+        // pages opened at once.
+        std::thread::sleep(std::time::Duration::from_millis(700));
     }
     open(path.as_os_str(), true);
     println!();
