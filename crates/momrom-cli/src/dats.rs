@@ -135,6 +135,13 @@ fn print_needed(guess: &Guess, needed: &DatsNeeded) {
             )
         )
     );
+    println!(
+        "  {}",
+        paint(
+            DIM,
+            "momrom recognizes a game by its checksum, so it needs each system's DAT: a list of every known game and its checksums."
+        )
+    );
     let width = needed
         .all()
         .map(|n| needed_name(n).len())
