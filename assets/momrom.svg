@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="momrom">
+  <title>momrom</title>
+  <g transform="translate(60 114) rotate(-22) translate(-21.6 -92) scale(0.8)"><path d="M6 0H44L54 10V70A6 6 0 0 1 48 76H6A6 6 0 0 1 0 70V6A6 6 0 0 1 6 0Z" fill="#D2453B" stroke="#FFFFFF" stroke-width="5" paint-order="stroke"/><rect x="11" y="12" width="32" height="40" rx="6" fill="#FFFFFF" opacity="0.28"/></g>
+  <g transform="translate(60 114) rotate(-7.5) translate(-21.6 -92) scale(0.8)"><path d="M6 0H44L54 10V70A6 6 0 0 1 48 76H6A6 6 0 0 1 0 70V6A6 6 0 0 1 6 0Z" fill="#E07B2A" stroke="#FFFFFF" stroke-width="5" paint-order="stroke"/><rect x="11" y="12" width="32" height="40" rx="6" fill="#FFFFFF" opacity="0.28"/></g>
+  <g transform="translate(60 114) rotate(7.5) translate(-21.6 -92) scale(0.8)"><path d="M6 0H44L54 10V70A6 6 0 0 1 48 76H6A6 6 0 0 1 0 70V6A6 6 0 0 1 6 0Z" fill="#E8B931" stroke="#FFFFFF" stroke-width="5" paint-order="stroke"/><rect x="11" y="12" width="32" height="40" rx="6" fill="#FFFFFF" opacity="0.28"/></g>
+  <g transform="translate(60 114) rotate(22) translate(-21.6 -92) scale(0.8)"><path d="M6 0H44L54 10V70A6 6 0 0 1 48 76H6A6 6 0 0 1 0 70V6A6 6 0 0 1 6 0Z" fill="#2E9E5B" stroke="#FFFFFF" stroke-width="5" paint-order="stroke"/><circle cx="27" cy="38" r="14" fill="#FFFFFF"/><polyline points="20,38 25,43 34,33" fill="none" stroke="#2E9E5B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>
