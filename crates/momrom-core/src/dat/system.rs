@@ -15,6 +15,7 @@ pub enum System {
     GameBoyColor,
     GameBoyAdvance,
     Nintendo64,
+    NintendoDs,
     MasterSystem,
     GameGear,
     PcEngine,
@@ -50,7 +51,7 @@ pub enum DatGroup {
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 28] = [
+    pub const ALL: [System; 29] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
@@ -58,6 +59,7 @@ impl System {
         System::GameBoyColor,
         System::GameBoyAdvance,
         System::Nintendo64,
+        System::NintendoDs,
         System::MasterSystem,
         System::GameGear,
         System::PcEngine,
@@ -92,6 +94,7 @@ impl System {
             System::GameBoyColor => "Nintendo - Game Boy Color",
             System::GameBoyAdvance => "Nintendo - Game Boy Advance",
             System::Nintendo64 => "Nintendo - Nintendo 64",
+            System::NintendoDs => "Nintendo - Nintendo DS",
             System::MasterSystem => "Sega - Master System - Mark III",
             System::GameGear => "Sega - Game Gear",
             System::PcEngine => "NEC - PC Engine - TurboGrafx-16",
@@ -179,6 +182,7 @@ impl System {
             | System::Vectrex
             | System::Odyssey2
             | System::Supervision
+            | System::NintendoDs
             | System::Psp => false,
         }
     }
@@ -208,6 +212,7 @@ impl System {
             System::GameBoyColor => "Game Boy Color",
             System::GameBoyAdvance => "Game Boy Advance",
             System::Nintendo64 => "Nintendo 64",
+            System::NintendoDs => "Nintendo DS",
             System::MasterSystem => "Master System",
             System::GameGear => "Game Gear",
             System::PcEngine => "PC Engine",
@@ -234,9 +239,18 @@ impl System {
 
     /// Identify a system from a DAT header name. Trailing parenthesized
     /// suffixes are ignored, e.g. `Nintendo - Nintendo Entertainment System
-    /// (Headered) (Parent-Clone)` is NES.
+    /// (Headered) (Parent-Clone)` is NES, except those that name another
+    /// set of files under the system's name, such as `Nintendo - Nintendo
+    /// DS (Download Play)`: those are not supported.
     pub fn from_header_name(name: &str) -> Option<System> {
         let base = strip_paren_suffixes(name);
+        if name[base.len()..]
+            .split(['(', ')'])
+            .map(str::trim)
+            .any(|suffix| OTHER_SETS.iter().any(|s| s.eq_ignore_ascii_case(suffix)))
+        {
+            return None;
+        }
         System::ALL.into_iter().find(|s| {
             s.dat_name().eq_ignore_ascii_case(base)
                 || s.other_dat_names()
@@ -251,6 +265,17 @@ impl fmt::Display for System {
         f.write_str(self.dat_name())
     }
 }
+
+/// DAT header suffixes that name a set of files other than the system's
+/// games, e.g. `Nintendo - Nintendo DS (Download Play)` (games sent to a
+/// console without a cartridge) or `Nintendo - Game Boy Advance (Video)`.
+const OTHER_SETS: &[&str] = &[
+    "Download Play",
+    "Multiboot",
+    "e-Reader",
+    "Play-Yan",
+    "Video",
+];
 
 /// `"Foo (A) (B)"` -> `"Foo"`.
 fn strip_paren_suffixes(mut s: &str) -> &str {
@@ -371,6 +396,29 @@ mod tests {
         assert_eq!(
             System::from_header_name("Sony - PlayStation Portable"),
             Some(System::Psp)
+        );
+    }
+
+    #[test]
+    fn identifies_both_ds_forms_but_not_other_sets() {
+        for name in [
+            "Nintendo - Nintendo DS (Decrypted) (Parent-Clone)",
+            "Nintendo - Nintendo DS (Encrypted) (Parent-Clone)",
+            "Nintendo - Nintendo DS",
+        ] {
+            assert_eq!(System::from_header_name(name), Some(System::NintendoDs));
+        }
+        assert_eq!(
+            System::from_header_name("Nintendo - Nintendo DSi (Decrypted)"),
+            None
+        );
+        assert_eq!(
+            System::from_header_name("Nintendo - Nintendo DS (Download Play) (Parent-Clone)"),
+            None
+        );
+        assert_eq!(
+            System::from_header_name("Nintendo - Game Boy Advance (Multiboot) (Parent-Clone)"),
+            None
         );
     }
 }

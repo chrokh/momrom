@@ -132,6 +132,7 @@ mod tests {
             header_name: system.dat_name().to_string(),
             version: None,
             source: None,
+            also_read: Vec::new(),
             games: Vec::new(),
             groups: Vec::new(),
             warnings: Vec::new(),

@@ -730,12 +730,16 @@ fn print_dats(path: &Path, loaded: &Loaded) {
         .max()
         .unwrap_or(0);
     for d in &loaded.dats {
-        let file = d
+        let mut files: Vec<String> = d
             .source
-            .as_deref()
-            .and_then(|p| p.file_name())
+            .iter()
+            .chain(&d.also_read)
+            .filter_map(|p| p.file_name())
             .map(|f| ui::safe(f.to_string_lossy()))
-            .unwrap_or_default();
+            .collect();
+        // DATs from one zip all name the zip.
+        files.dedup();
+        let file = files.join(" + ");
         let mut line = format!(
             "  {} {}  {:>13}  {:>14}  {}",
             paint(OK, "✓"),
@@ -772,6 +776,24 @@ fn print_dats(path: &Path, loaded: &Loaded) {
                 WARN,
                 format!(
                     "⚠ {}: this is the headered DAT, so files without a header are not recognized. The headerless DAT recognizes both.",
+                    d.system.short_name()
+                )
+            )
+        );
+    }
+    // momrom never decrypts anything, so each Nintendo DS DAT recognizes
+    // only files in its own form; both together recognize both.
+    if let Some(d) = loaded
+        .dats
+        .iter()
+        .find(|d| d.form == dat::DatForm::Encrypted)
+    {
+        println!(
+            "  {}",
+            paint(
+                WARN,
+                format!(
+                    "⚠ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted: put the decrypted DAT next to it to recognize those too.",
                     d.system.short_name()
                 )
             )
@@ -820,9 +842,5 @@ fn print_dats(path: &Path, loaded: &Loaded) {
 /// How many DAT files the loaded DATs came from: a system's BIOS DAT is read
 /// into its main DAT, but it is a file of its own.
 fn dat_files(loaded: &Loaded) -> usize {
-    loaded
-        .dats
-        .iter()
-        .map(|d| 1 + usize::from(d.with_bios_dat && !d.bios_only))
-        .sum()
+    loaded.dats.iter().map(|d| 1 + d.also_read.len()).sum()
 }

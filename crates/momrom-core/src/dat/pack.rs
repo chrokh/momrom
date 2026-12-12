@@ -133,8 +133,10 @@ fn only_known_tags(rest: &str) -> bool {
 }
 
 fn is_known_tag(tag: &str) -> bool {
-    const KNOWN: [&str; 5] = [
+    const KNOWN: [&str; 7] = [
         "Parent-Clone",
+        "Decrypted",
+        "Encrypted",
         "Headered",
         "Headerless",
         "BigEndian",
@@ -168,6 +170,8 @@ mod tests {
             "Nintendo - Nintendo Entertainment System (Headered) (Parent-Clone) (20261201-101010)",
             "Nintendo - Nintendo 64 (ByteSwapped) (20261201-101010)",
             "Atari - Atari 2600 (20261201-101010)",
+            "Nintendo - Nintendo DS (Decrypted) (Parent-Clone) (20261201-101010)",
+            "Nintendo - Nintendo DS (Encrypted) (Parent-Clone) (20261201-101010)",
             "Sony - PlayStation - Datfile (10870) (2026-12-01 12-34-56)",
             "Sony - PlayStation - BIOS Images - Datfile (8) (2026-12-01 12-34-56)",
             "Sony - PlayStation Portable - Datfile (2000) (2026-12-01 12-34-56)",

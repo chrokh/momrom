@@ -66,6 +66,7 @@ pub fn extensions(system: System) -> &'static [&'static str] {
         System::GameBoyColor => &["gbc"],
         System::GameBoyAdvance => &["gba"],
         System::Nintendo64 => &["z64", "v64", "n64"],
+        System::NintendoDs => &["nds"],
         System::MasterSystem => &["sms"],
         System::GameGear => &["gg"],
         System::PcEngine => &["pce"],

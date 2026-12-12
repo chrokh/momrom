@@ -155,6 +155,16 @@ fn accepts_every_form_of_a_dat() {
             System::Nintendo64,
             DatForm::ByteSwapped,
         ),
+        (
+            "Nintendo - Nintendo DS (Decrypted) (Parent-Clone)",
+            System::NintendoDs,
+            DatForm::Plain,
+        ),
+        (
+            "Nintendo - Nintendo DS (Encrypted) (Parent-Clone)",
+            System::NintendoDs,
+            DatForm::Encrypted,
+        ),
     ] {
         let header = format!(
             r#"<header>
@@ -474,6 +484,82 @@ mod loading {
     }
 
     #[test]
+    fn the_two_ds_dats_are_read_together_in_either_order() {
+        let dir = temp_dir("nds-forms");
+        let ds = |form: &str, sha1: &str, extra: &str| {
+            let header = format!(
+                "<header><name>Nintendo - Nintendo DS ({form}) (Parent-Clone)</name><homepage>No-Intro</homepage></header>"
+            );
+            let rom = |name: &str, sha1: &str| {
+                format!(
+                    r#"<game name="{name}" id="{name}"><description>{name}</description><rom name="{name}.nds" size="1024" crc="0badf00d" sha1="{sha1}"/></game>"#
+                )
+            };
+            let games = rom("Space Game (Europe)", sha1)
+                + &rom("Moon Game (Europe)", &"1".repeat(40))
+                + extra;
+            dat_xml(
+                &header,
+                &format!(
+                    r#"{games}<game name="Clone (Japan)" id="c" cloneofid="Moon Game (Europe)"><rom name="c.nds" size="1" crc="00000001"/></game>"#
+                ),
+            )
+        };
+        // The encrypted DAT sorts first, and has a game the other lacks.
+        fs::write(
+            dir.join("a-encrypted.dat"),
+            ds(
+                "Encrypted",
+                &"e".repeat(40),
+                r#"<game name="Star Game (Japan)" id="s" cloneofid="Moon Game (Europe)"><rom name="s.nds" size="2" crc="00000002"/></game>"#,
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("b-decrypted.dat"),
+            ds("Decrypted", &"d".repeat(40), ""),
+        )
+        .unwrap();
+        let dats = load(&dir).unwrap().dats;
+        assert_eq!(dats.len(), 1);
+        let dat = &dats[0];
+        assert_eq!(dat.form, DatForm::DecryptedAndEncrypted);
+        // Both files are named, the decrypted one first.
+        assert_eq!(
+            dat.source.as_deref(),
+            Some(dir.join("b-decrypted.dat").as_path())
+        );
+        assert_eq!(dat.also_read, [dir.join("a-encrypted.dat")]);
+        let space = &dat.games[0];
+        assert_eq!(space.roms.len(), 2);
+        assert_eq!(space.roms[0].sha1, Some([0xdd; 20]));
+        assert_eq!(space.roms[1].sha1, Some([0xee; 20]));
+        assert_eq!(space.roms[1].other_form_of, Some(0));
+        // The same in both: not added twice.
+        assert_eq!(dat.games[1].roms.len(), 1);
+        // A game only one DAT has joins its parent's group.
+        let star = dat
+            .games
+            .iter()
+            .position(|g| g.name == "Star Game (Japan)")
+            .unwrap();
+        assert_eq!(dat.games[star].parent, Some(GameId(1)));
+        assert!(
+            dat.groups
+                .iter()
+                .any(|g| g.parent == GameId(1) && g.members.contains(&GameId(star)))
+        );
+        // A third DS DAT is still refused.
+        fs::write(
+            dir.join("c-decrypted.dat"),
+            ds("Decrypted", &"d".repeat(40), ""),
+        )
+        .unwrap();
+        assert!(matches!(load(&dir), Err(DatError::DuplicateSystem { .. })));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn empty_folder_is_an_error() {
         let dir = temp_dir("empty");
         let err = load(&dir).unwrap_err();
@@ -555,6 +641,32 @@ mod loading {
         assert!(loaded.skipped.is_empty());
         let source = loaded.dats[0].source.as_deref().unwrap();
         assert!(source.to_string_lossy().contains("(Headerless)"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn both_nintendo_ds_dats_in_a_pack_are_read_together() {
+        let dir = temp_dir("pack-ds");
+        let ds = "Nintendo - Nintendo DS";
+        write_zip(
+            &dir.join("pack.zip"),
+            &[
+                (
+                    "No-Intro/Nintendo - Nintendo DS (Decrypted) (20261212-000000).dat",
+                    headed(&format!("{ds} (Decrypted) (Parent-Clone)")),
+                ),
+                (
+                    "No-Intro/Nintendo - Nintendo DS (Encrypted) (20261212-000000).dat",
+                    headed(&format!("{ds} (Encrypted) (Parent-Clone)")),
+                ),
+            ],
+        );
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.dats.len(), 1);
+        assert_eq!(loaded.dats[0].system, System::NintendoDs);
+        assert_eq!(loaded.dats[0].form, DatForm::DecryptedAndEncrypted);
+        assert_eq!(loaded.dats[0].also_read.len(), 1);
+        assert_eq!(loaded.unused_in_zips, 0);
         fs::remove_dir_all(&dir).unwrap();
     }
 
