@@ -389,8 +389,6 @@ fn pages(needed: &DatsNeeded, which: Pages) -> Vec<(String, &'static str, Vec<St
             vec![
                 "Accept the terms if the site asks.".to_string(),
                 "Choose the type \"P/C\", press \"Request\", then \"Download\".".to_string(),
-                "The other boxes can stay as they are: momrom only uses the main No-Intro DATs."
-                    .to_string(),
             ],
         ));
     }
