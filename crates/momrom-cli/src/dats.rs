@@ -24,9 +24,8 @@ fn interactive() -> bool {
     io::stdin().is_terminal() && io::stdout().is_terminal()
 }
 
-/// Read the DATs. With none at all (the first run), say why momrom needs
-/// them and, on a terminal, offer to open the download pages and wait for
-/// them. `None` after an error has been printed.
+/// Read the DATs. A DAT folder with none yet is not an error: see
+/// [`first_run`]. `None` after an error has been printed.
 pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     let interactive = interactive();
     let path = match given {
@@ -36,7 +35,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     // A folder may be empty for now, or not there yet: the user can fill
     // it below.
     let is_folder = path.is_dir() || (given.is_none() && !path.exists());
-    let mut loaded = match read(&path, is_folder) {
+    let loaded = match read(&path, is_folder) {
         Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
@@ -45,48 +44,142 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     };
     print_dats(&path, &loaded);
 
-    if loaded.dats.is_empty() && is_folder {
-        // Which systems the input holds is not known before the scan, and
-        // No-Intro's pack has every cartridge DAT anyway: offer them all.
-        let every = dat::needed(System::ALL, &[]);
-        println!();
-        println!(
-            "{}",
-            paint(BOLD, "momrom needs DATs to recognize your games.")
+    // A folder with no DATs yet is the first run: the caller looks at the
+    // input first, then calls `first_run`.
+    if loaded.dats.is_empty() && !is_folder {
+        eprintln!(
+            "{} {}",
+            paint(ERROR, "✗ error:"),
+            ui::safe(DatError::NoDatsFound { dir: path })
         );
-        println!("  {}", paint(DIM, WHY_DATS));
-        if interactive && path.is_dir() {
-            let open = ask_to_open();
-            loaded = guide(&path, &every, Pages::Every, loaded, Wait::ForAny, open);
-        } else {
-            println!();
-            print_pages(&every, Pages::Every);
-            println!(
-                "  {}",
-                paint(DIM, format!("Put them in {}.", ui::safe(path.display())))
-            );
-        }
-    }
-    if loaded.dats.is_empty() {
-        if is_folder {
-            eprintln!(
-                "{} no DATs to work with yet. Download them into {}, then run the same command again.",
-                paint(ERROR, "✗ error:"),
-                ui::safe(path.display())
-            );
-        } else {
-            eprintln!(
-                "{} {}",
-                paint(ERROR, "✗ error:"),
-                ui::safe(DatError::NoDatsFound { dir: path })
-            );
-        }
         return None;
     }
     Some(Dats {
         loaded,
         folder: is_folder.then_some(path),
     })
+}
+
+/// The first run, with no DATs: the input has been scanned (nothing could
+/// be recognized, so only names were looked at). Say which systems it
+/// seems to hold and, on a terminal, offer the download pages and wait for
+/// DATs. Returns the DATs once there are some; `None` after telling the
+/// user to run the same command again.
+pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
+    let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
+    let mut systems: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
+    let discs_placed = systems
+        .iter()
+        .any(|s| s.dat_group() == dat::DatGroup::Redump);
+    // Disc images that no folder places could be for any disc-based system.
+    let unplaced_discs = guess
+        .unplaced
+        .keys()
+        .any(|e| DISC_EXTENSIONS.contains(&e.as_str()));
+    if unplaced_discs {
+        systems.extend(
+            System::ALL
+                .into_iter()
+                .filter(|s| s.dat_group() == dat::DatGroup::Redump),
+        );
+    }
+    // Nothing placed at all: offer everything.
+    let (needed, which) = if systems.is_empty() {
+        (dat::needed(System::ALL, &[]), Pages::Every)
+    } else {
+        let which = if unplaced_discs && !discs_placed {
+            Pages::NeededMaybeDiscs
+        } else {
+            Pages::Needed
+        };
+        (dat::needed(systems, &[]), which)
+    };
+    println!();
+    println!(
+        "{}",
+        paint(BOLD, "momrom needs DATs to recognize your games.")
+    );
+    println!("  {}", paint(DIM, WHY_DATS));
+    print_guess(&guess);
+    let folder = dats.folder.as_deref()?;
+    if interactive() {
+        if !folder.is_dir() {
+            return None;
+        }
+        let open = ask_to_open();
+        let loaded = guide(
+            folder,
+            &needed,
+            which,
+            Loaded {
+                dats: Vec::new(),
+                skipped: Vec::new(),
+                unused_in_zips: 0,
+            },
+            Wait::ForAny,
+            open,
+        );
+        if !loaded.dats.is_empty() {
+            return Some(loaded);
+        }
+    } else {
+        println!();
+        print_pages(&needed, which);
+    }
+    eprintln!(
+        "{} no DATs to work with yet. Download them into {}, then run the same command again.",
+        paint(ERROR, "✗ error:"),
+        ui::safe(folder.display())
+    );
+    None
+}
+
+/// Extensions of disc images (see `guess`): unplaced, they could be for
+/// any disc-based system.
+const DISC_EXTENSIONS: &[&str] = &["bin", "cue", "iso", "chd", "img", "ecm"];
+
+/// What the first run found in the input, system by system.
+fn print_guess(guess: &Guess) {
+    if guess.systems.is_empty() && guess.unplaced.is_empty() {
+        return;
+    }
+    println!();
+    println!("  Your input seems to have games for:");
+    let width = guess
+        .systems
+        .iter()
+        .map(|f| f.system.short_name().len())
+        .max()
+        .unwrap_or(0);
+    for found in &guess.systems {
+        println!(
+            "  {} {}  {}",
+            paint(INFO, "•"),
+            paint(BOLD, format!("{:<width$}", found.system.short_name())),
+            paint(DIM, why(guess, found.system))
+        );
+    }
+    print_unplaced(guess);
+}
+
+/// `412 files (.bin, .iso) could be for any system...`
+fn print_unplaced(guess: &Guess) {
+    if guess.unplaced.is_empty() {
+        return;
+    }
+    let files: usize = guess.unplaced.values().sum();
+    let exts: Vec<String> = guess.unplaced.keys().map(|e| format!(".{e}")).collect();
+    println!(
+        "  {}",
+        paint(
+            DIM,
+            format!(
+                "{} ({}) could be for any system. In a folder named after their system (e.g. psx/), momrom can tell which DAT they need.",
+                ui::plural(files, "file", "files"),
+                ui::safe(exts.join(", "))
+            )
+        )
+    );
 }
 
 const WHY_DATS: &str = "momrom recognizes a game by its checksum, so it needs each system's DAT: a list of every known game and its checksums.";
@@ -308,21 +401,7 @@ fn print_needed(guess: &Guess, needed: &DatsNeeded) {
             paint(DIM, why)
         );
     }
-    if !guess.unplaced.is_empty() {
-        let files: usize = guess.unplaced.values().sum();
-        let exts: Vec<String> = guess.unplaced.keys().map(|e| format!(".{e}")).collect();
-        println!(
-            "  {}",
-            paint(
-                DIM,
-                format!(
-                    "{} not recognized ({}) could be for any system. In a folder named after their system (e.g. psx/), momrom can tell which DAT they need.",
-                    ui::plural(files, "file", "files"),
-                    ui::safe(exts.join(", "))
-                )
-            )
-        );
-    }
+    print_unplaced(guess);
 }
 
 /// `Open the download pages? [Y/n]`. Anything but `n`/`no` is yes.
@@ -361,6 +440,9 @@ fn prompt_raw(text: &str) -> Option<String> {
 enum Pages {
     Every,
     Needed,
+    /// The ones found missing, where the disc-based systems come only from
+    /// disc images that no folder places, so they may not be needed.
+    NeededMaybeDiscs,
 }
 
 /// What [`guide`] waits for.
@@ -378,7 +460,7 @@ fn pages(needed: &DatsNeeded, which: Pages) -> Vec<(String, &'static str, Vec<St
     if !needed.no_intro.is_empty() {
         let title = match which {
             Pages::Every => "No-Intro, every cartridge DAT in one zip".to_string(),
-            Pages::Needed => {
+            Pages::Needed | Pages::NeededMaybeDiscs => {
                 let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
                 format!(
                     "No-Intro, every cartridge DAT in one zip ({})",
@@ -407,7 +489,7 @@ fn pages(needed: &DatsNeeded, which: Pages) -> Vec<(String, &'static str, Vec<St
                 }
             })
             .collect();
-        if which == Pages::Every {
+        if matches!(which, Pages::Every | Pages::NeededMaybeDiscs) {
             steps.insert(0, "Only if you have disc-based games:".to_string());
         }
         pages.push((

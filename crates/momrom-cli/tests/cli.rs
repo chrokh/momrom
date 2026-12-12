@@ -29,11 +29,12 @@ fn help_lists_both_commands() {
 }
 
 #[test]
-fn without_dats_every_download_page_is_listed() {
+fn without_dats_the_input_is_looked_at_and_its_pages_listed() {
     let dir = temp_dir("no-dats");
     let input = dir.join("in");
-    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(input.join("psx")).unwrap();
     std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("psx").join("Quest (USA).cue"), b"x").unwrap();
     let out = momrom()
         .arg("clean")
         .arg(&input)
@@ -44,22 +45,43 @@ fn without_dats_every_download_page_is_listed() {
     assert!(!out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("needs DATs"), "{stdout}");
+    assert!(stdout.contains("SNES"), "{stdout}");
+    assert!(stdout.contains("1 file: in psx/"), "{stdout}");
     assert!(stdout.contains("op=daily"), "{stdout}");
     assert!(stdout.contains("redump.org/downloads"), "{stdout}");
     assert!(
-        stdout.contains("Only if you have disc-based games"),
+        stdout.contains("BIOS DAT for Sony - PlayStation."),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("BIOS DAT for Sony - PlayStation"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("Put them in"), "{stdout}");
+    assert!(!stdout.contains("Portable"), "{stdout}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("run the same command again"), "{stderr}");
     // Nothing is created without a terminal to ask on.
     assert!(!dir.join("dats").exists());
     assert!(!dir.join("out").exists());
+}
+
+#[test]
+fn without_dats_and_nothing_placed_every_page_is_listed() {
+    let dir = temp_dir("no-dats-unplaced");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("notes.txt"), b"x").unwrap();
+    let out = momrom()
+        .arg("clean")
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("op=daily"), "{stdout}");
+    assert!(
+        stdout.contains("Only if you have disc-based games"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Sony - PlayStation Portable"), "{stdout}");
 }
 
 #[test]

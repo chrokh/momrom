@@ -156,6 +156,28 @@ fn main() -> ExitCode {
             unused_in_zips: 0,
         };
 
+        // The first run, with no DATs yet: look at the input (names only,
+        // since nothing can be recognized), so the pages offered fit it.
+        if loaded.dats.is_empty() {
+            let index = Index::new(&[]);
+            println!();
+            let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
+                Ok(report) => report,
+                Err(e) => {
+                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let matched = matching::match_files(&[], &index, &report);
+            match dats::first_run(&dats, &args.input, &matched) {
+                Some(new) => {
+                    dats.loaded = new;
+                    continue;
+                }
+                None => return ExitCode::FAILURE,
+            }
+        }
+
         // 1g1r ranks by region and language, and which come first is the
         // user's call: there are no defaults. Checked once the DATs are read,
         // so the error can list what they contain, but before scanning.
