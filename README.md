@@ -56,11 +56,11 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 1. **Install momrom.** Download the archive for your computer from the [releases page](https://github.com/chrokh/momrom/releases), unpack it, and put `momrom` somewhere on your `PATH`. Or [build it from source](#building-from-source).
    - On macOS the binary is not signed, so the first run is blocked. Run `xattr -d com.apple.quarantine momrom` once, or allow it under System Settings → Privacy & Security.
-2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT, and momrom takes any of them. For NES the headerless one is best: with the headered one, only files that have a header are recognized. For Nintendo DS, the decrypted DAT recognizes decrypted files (the usual kind) and the encrypted DAT encrypted ones. momrom never decrypts anything, so it can't turn one kind into the other, but if you have both kinds, put both DATs in the folder: momrom reads them together and copies one file per game. For PlayStation and PSP, get the DAT from [Redump's download page](http://redump.org/downloads/) instead. If you pick the wrong one, momrom tells you which one it needs.
+2. **Get the DATs.** momrom needs a DAT for each system: a list of every known game with its checksums. Cartridge systems use No-Intro's Parent/Clone XML DATs, PlayStation and PSP use Redump's. You download them yourself, and momrom helps: run it without `--dat`, and the first time it looks at the names in your folder, tells you which systems it found, and offers to open their download pages and a folder for the DATs, `dats` next to your ROM folder (`~/roms` gets `~/dats`; it asks first, and you can pick another). No-Intro's daily pack has every cartridge DAT in one zip (choose the type "P/C", then Request and Download); on Redump's page you download the DAT for each disc-based system. Drop the files in the folder, zipped as they are, and press Enter. Later, if files momrom did not recognize look like games for a system you have no DAT for (by their names, e.g. `.sg` or a `psx/` folder), it says so and offers the pages again. It keeps apart what it knows (a file type only one system uses) from what it guesses (a folder name), and since disc images can't be told apart by name, it reminds you of the disc-based systems you may want DATs for. For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT, and momrom takes any of them; the daily pack picks the best by itself. For NES the headerless one is best: with the headered one, only files that have a header are recognized. For Nintendo DS, the decrypted DAT recognizes decrypted files (the usual kind) and the encrypted DAT encrypted ones. momrom never decrypts anything, so it can't turn one kind into the other, but if you have both kinds, use both DATs: momrom reads them together (also from the daily pack) and copies one file per game. If you pick the wrong one, momrom tells you which one it needs. You can also keep DATs in a folder of your own and pass it with `--dat ~/dats`.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
 
    ```sh
-   momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages En --dry-run ~/messy-roms ~/collection
+   momrom 1g1r --regions Europe,USA,World --languages En --dry-run ~/messy-roms ~/collection
    ```
 
    If you leave out `--regions` or `--languages`, momrom lists every region and language in your DATs, so you can pick.
@@ -162,7 +162,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 ## What momrom does not do
 
 - momrom never connects to the internet.
-- momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs.
+- momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs. It can open the DAT download pages for you, but the download is yours, and it never looks in your download folder.
 
 ## How it relates to other tools
 

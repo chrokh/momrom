@@ -116,6 +116,23 @@ fn rejects_dat_without_parent_clone_info() {
 }
 
 #[test]
+fn a_parent_clone_dat_with_no_clones_is_accepted() {
+    // A small system can have only parents; the name says it is the P/C set.
+    let header = HEADER_SNES.replace(
+        "<name>Nintendo - Super Nintendo Entertainment System</name>",
+        "<name>Nintendo - Super Nintendo Entertainment System (Parent-Clone)</name>",
+    );
+    let games = [
+        game("0001", None, "Space Game (USA)"),
+        game("0002", None, "Ball Game (USA)"),
+    ]
+    .join("\n");
+    let dat = Dat::parse_str(&dat_xml(&header, &games)).unwrap();
+    assert_eq!(dat.system, System::Snes);
+    assert_eq!(dat.groups.len(), 2);
+}
+
+#[test]
 fn accepts_every_form_of_a_dat() {
     for (name, system, form) in [
         (
@@ -547,6 +564,174 @@ mod loading {
         let dir = temp_dir("empty");
         let err = load(&dir).unwrap_err();
         assert!(matches!(err, DatError::NoDatsFound { .. }));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn headed(name: &str) -> String {
+        let header = format!("<header><name>{name}</name><homepage>No-Intro</homepage></header>");
+        let games = game("0001", None, "Space Game (USA)")
+            + &game("0002", Some("0001"), "Space Game (Europe)");
+        dat_xml(&header, &games)
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, String)]) {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, text) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn reads_a_daily_pack_and_takes_one_form_per_system() {
+        let dir = temp_dir("pack");
+        let nes = "Nintendo - Nintendo Entertainment System";
+        let n64 = "Nintendo - Nintendo 64";
+        write_zip(
+            &dir.join("No-Intro Love Pack (PC XML) (2026-12-12).zip"),
+            &[
+                (
+                    "No-Intro/Nintendo - Nintendo Entertainment System (Headered) (20261212-000000).dat",
+                    headed(&format!("{nes} (Headered) (Parent-Clone)")),
+                ),
+                (
+                    "No-Intro/Nintendo - Nintendo Entertainment System (Headerless) (20261212-000000).dat",
+                    headed(&format!("{nes} (Headerless) (Parent-Clone)")),
+                ),
+                (
+                    "No-Intro/Nintendo - Nintendo 64 (ByteSwapped) (20261212-000000).dat",
+                    headed(&format!("{n64} (ByteSwapped) (Parent-Clone)")),
+                ),
+                (
+                    "No-Intro/Nintendo - Nintendo 64 (BigEndian) (20261212-000000).dat",
+                    headed(&format!("{n64} (BigEndian) (Parent-Clone)")),
+                ),
+                (
+                    "No-Intro/Nintendo - Game Boy Advance (20261212-000000).dat",
+                    headed("Nintendo - Game Boy Advance (Parent-Clone)"),
+                ),
+                // Another set under a supported system's name: not read.
+                (
+                    "No-Intro/Nintendo - Game Boy Advance (Multiboot) (20261212-000000).dat",
+                    headed("Nintendo - Game Boy Advance (Multiboot) (Parent-Clone)"),
+                ),
+                // Systems momrom does not support: not read either.
+                (
+                    "No-Intro/Atari - Lynx (20261212-000000).dat",
+                    "not even XML".to_string(),
+                ),
+                ("No-Intro/readme.txt", "hello".to_string()),
+            ],
+        );
+        let loaded = load(&dir).unwrap();
+        let got: Vec<(System, DatForm)> = loaded.dats.iter().map(|d| (d.system, d.form)).collect();
+        assert_eq!(
+            got,
+            [
+                (System::Nes, DatForm::Plain),
+                (System::GameBoyAdvance, DatForm::Plain),
+                (System::Nintendo64, DatForm::Plain),
+            ]
+        );
+        // The Multiboot set, Lynx, and the two other forms.
+        assert_eq!(loaded.unused_in_zips, 4);
+        assert!(loaded.skipped.is_empty());
+        let source = loaded.dats[0].source.as_deref().unwrap();
+        assert!(source.to_string_lossy().contains("(Headerless)"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn both_nintendo_ds_dats_in_a_pack_are_read_together() {
+        let dir = temp_dir("pack-ds");
+        let ds = "Nintendo - Nintendo DS";
+        write_zip(
+            &dir.join("pack.zip"),
+            &[
+                (
+                    "No-Intro/Nintendo - Nintendo DS (Decrypted) (20261212-000000).dat",
+                    headed(&format!("{ds} (Decrypted) (Parent-Clone)")),
+                ),
+                (
+                    "No-Intro/Nintendo - Nintendo DS (Encrypted) (20261212-000000).dat",
+                    headed(&format!("{ds} (Encrypted) (Parent-Clone)")),
+                ),
+            ],
+        );
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.dats.len(), 1);
+        assert_eq!(loaded.dats[0].system, System::NintendoDs);
+        assert_eq!(loaded.dats[0].form, DatForm::DecryptedAndEncrypted);
+        assert_eq!(loaded.dats[0].also_read.len(), 1);
+        assert_eq!(loaded.unused_in_zips, 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_zip_is_read_alone_too() {
+        let dir = temp_dir("one-zip");
+        let file = dir.join("snes.zip");
+        write_zip(
+            &file,
+            &[(
+                "Nintendo - Super Nintendo Entertainment System (20261212-000000).dat",
+                snes_dat(),
+            )],
+        );
+        assert_eq!(load(&file).unwrap().dats[0].system, System::Snes);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_dat_in_a_zip_and_a_loose_one_for_the_same_system_are_two_dats() {
+        let dir = temp_dir("zip-and-loose");
+        write_zip(
+            &dir.join("snes.zip"),
+            &[(
+                "Nintendo - Super Nintendo Entertainment System (1).dat",
+                snes_dat(),
+            )],
+        );
+        fs::write(dir.join("snes.dat"), snes_dat()).unwrap();
+        let err = load(&dir).unwrap_err();
+        assert!(matches!(err, DatError::DuplicateSystem { .. }));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bad_dat_in_a_zip_is_skipped_and_the_others_are_read() {
+        let dir = temp_dir("standard-zip");
+        let games =
+            game("0001", None, "Space Game (USA)") + &game("0002", None, "Space Game (Europe)");
+        write_zip(
+            &dir.join("pack.zip"),
+            &[(
+                "Nintendo - Super Nintendo Entertainment System (1).dat",
+                dat_xml(HEADER_SNES, &games),
+            )],
+        );
+        fs::write(dir.join("snes.dat"), snes_dat()).unwrap();
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.dats.len(), 1);
+        assert_eq!(loaded.skipped.len(), 1);
+        let skipped = &loaded.skipped[0];
+        assert!(skipped.path.starts_with(dir.join("pack.zip")));
+        assert!(matches!(skipped.reason, DatError::NotParentClone { .. }));
+        assert_eq!(skipped.short_reason(), "no parent/clone information");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_zip_is_skipped() {
+        let dir = temp_dir("bad-zip");
+        fs::write(dir.join("snes.dat"), snes_dat()).unwrap();
+        fs::write(dir.join("broken.zip"), "not a zip").unwrap();
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.dats.len(), 1);
+        assert!(matches!(loaded.skipped[0].reason, DatError::Zip { .. }));
         fs::remove_dir_all(&dir).unwrap();
     }
 

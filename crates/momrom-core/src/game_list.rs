@@ -147,6 +147,29 @@ pub fn system_from_name(name: &str) -> Option<System> {
         .find(|&s| system_names(s).iter().any(|n| squash(n) == wanted))
 }
 
+/// The system a folder is named after, more strictly than
+/// [`system_from_name`]: spaces, `-`, `_` and `.` count as one separator
+/// rather than nothing, so an alphabetical folder such as `P - S` is not
+/// the short name `PS`. Case is ignored.
+pub(crate) fn system_from_folder_name(name: &str) -> Option<System> {
+    let wanted = words(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    System::ALL
+        .into_iter()
+        .find(|&s| system_names(s).iter().any(|n| words(n) == wanted))
+}
+
+/// Lower case, with runs of spaces and `-_.` made one space.
+fn words(s: &str) -> String {
+    s.split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '.'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The closest system name to `name`, for a suggestion.
 fn closest_system(name: &str) -> Option<&'static str> {
     let wanted = squash(name);

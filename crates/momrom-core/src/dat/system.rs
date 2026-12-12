@@ -119,6 +119,14 @@ impl System {
         }
     }
 
+    /// Every DAT header name accepted for this system: [`System::dat_name`]
+    /// first, then other spellings.
+    pub fn dat_names(self) -> Vec<&'static str> {
+        let mut names = vec![self.dat_name()];
+        names.extend(self.other_dat_names());
+        names
+    }
+
     /// Other names the DAT header may use for this system: No-Intro has
     /// renamed some systems over the years.
     fn other_dat_names(self) -> &'static [&'static str] {
@@ -127,6 +135,7 @@ impl System {
             System::Atari5200 => &["Atari - Atari 5200"],
             System::Odyssey2 => &["Magnavox - Odyssey 2", "Magnavox - Odyssey^2"],
             System::PokemonMini => &["Nintendo - Pok\u{e9}mon Mini"],
+            System::Sg1000 => &["Sega - SG-1000 - SC-3000"],
             _ => &[],
         }
     }
@@ -137,6 +146,44 @@ impl System {
             DatGroup::Redump
         } else {
             DatGroup::NoIntro
+        }
+    }
+
+    /// Whether the system's BIOS files are in a DAT of their own, which is
+    /// needed along with the main DAT: Redump's `Sony - PlayStation - BIOS
+    /// Images`. momrom asks the user for that DAT too. A `match` with no
+    /// catch-all, so a new system needs a decision here.
+    pub fn has_bios_dat(self) -> bool {
+        match self {
+            System::PlayStation => true,
+            System::Nes
+            | System::Snes
+            | System::MegaDrive
+            | System::GameBoy
+            | System::GameBoyColor
+            | System::GameBoyAdvance
+            | System::Nintendo64
+            | System::MasterSystem
+            | System::GameGear
+            | System::PcEngine
+            | System::NeoGeoPocket
+            | System::NeoGeoPocketColor
+            | System::WonderSwan
+            | System::WonderSwanColor
+            | System::Sg1000
+            | System::Sega32x
+            | System::SuperGrafx
+            | System::VirtualBoy
+            | System::PokemonMini
+            | System::Atari2600
+            | System::Atari5200
+            | System::ColecoVision
+            | System::Intellivision
+            | System::Vectrex
+            | System::Odyssey2
+            | System::Supervision
+            | System::NintendoDs
+            | System::Psp => false,
         }
     }
 
@@ -322,6 +369,7 @@ mod tests {
             ("Magnavox - Odyssey2 (Parent-Clone)", System::Odyssey2),
             ("Watara - Supervision (Parent-Clone)", System::Supervision),
             ("Atari - Atari 2600 (Parent-Clone)", System::Atari2600),
+            ("Sega - SG-1000 - SC-3000 (Parent-Clone)", System::Sg1000),
             ("Magnavox - Odyssey 2 (Parent-Clone)", System::Odyssey2),
         ] {
             assert_eq!(System::from_header_name(name), Some(system), "{name}");
