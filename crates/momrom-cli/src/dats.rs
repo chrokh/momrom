@@ -270,18 +270,32 @@ fn choose_folder(input: &Path, output: &Path, interactive: bool) -> Option<PathB
         return None;
     };
     let mut path = suggested.clone();
-    if !suggested.is_dir() && interactive {
-        println!(
-            "{}",
-            paint(
-                BOLD,
-                "momrom needs a folder for DATs, the lists of games it checks your files against."
-            )
-        );
-        let answer = prompt_raw(&format!(
-            "  Where should momrom keep them? [{}] ",
-            ui::safe(suggested.display())
-        ));
+    if interactive {
+        // Also when the folder is there: the user confirms which DATs
+        // momrom uses.
+        let question = if suggested.is_dir() {
+            println!(
+                "{}",
+                paint(
+                    BOLD,
+                    format!(
+                        "Found a DAT folder (DATs are the lists of games momrom checks your files against): {}",
+                        ui::safe(suggested.display())
+                    )
+                )
+            );
+            "  Which DAT folder should momrom use?"
+        } else {
+            println!(
+                "{}",
+                paint(
+                    BOLD,
+                    "momrom needs a folder for DATs, the lists of games it checks your files against."
+                )
+            );
+            "  Where should momrom keep them?"
+        };
+        let answer = prompt_raw(&format!("{question} [{}] ", ui::safe(suggested.display())));
         if let Some(typed) = answer.filter(|a| !a.is_empty()) {
             path = expand_home(&typed);
         }
@@ -291,27 +305,28 @@ fn choose_folder(input: &Path, output: &Path, interactive: bool) -> Option<PathB
         error(&e);
         return None;
     }
-    if interactive && !path.is_dir() {
-        if let Err(e) = std::fs::create_dir_all(&path) {
-            error(&format!(
-                "could not create the DAT folder {}: {e}",
-                path.display()
-            ));
-            return None;
-        }
-        if path != suggested {
-            println!(
-                "  {}",
-                paint(
-                    DIM,
-                    format!(
-                        "Next time, add --dat {} so momrom finds them there.",
-                        ui::safe(path.display())
-                    )
+    if interactive
+        && !path.is_dir()
+        && let Err(e) = std::fs::create_dir_all(&path)
+    {
+        error(&format!(
+            "could not create the DAT folder {}: {e}",
+            path.display()
+        ));
+        return None;
+    }
+    if interactive && path != suggested {
+        println!(
+            "  {}",
+            paint(
+                DIM,
+                format!(
+                    "Next time, add --dat {} to skip this question.",
+                    ui::safe(path.display())
                 )
-            );
-            println!();
-        }
+            )
+        );
+        println!();
     }
     Some(path)
 }
