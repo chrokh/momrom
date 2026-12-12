@@ -144,7 +144,12 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let Some(mut loaded) = dats::load(args.dat.as_deref(), &args.input, &args.output) else {
+    let Some(mut loaded) = dats::load(
+        args.dat.as_deref(),
+        &args.input,
+        &args.output,
+        !args.no_cache,
+    ) else {
         return ExitCode::FAILURE;
     };
 

@@ -183,6 +183,14 @@ impl Cache {
         self.files.get(key)
     }
 
+    /// The names of the entries of the archive at `path`, if the cache holds
+    /// it as it is on disk now (same stamp).
+    pub(crate) fn archive_names(&self, path: &Path, meta: &fs::Metadata) -> Option<Vec<String>> {
+        let cached = self.files.get(&key_of(path)?)?;
+        (cached.archive && Some(cached.stamp) == Stamp::of(meta))
+            .then(|| cached.entries.iter().map(|e| e.name.clone()).collect())
+    }
+
     /// Store what one scan of `root` found, and forget files under `root`
     /// that are gone or could not be read.
     pub(super) fn update(&mut self, root: &Path, found: Vec<(String, CachedFile)>) {

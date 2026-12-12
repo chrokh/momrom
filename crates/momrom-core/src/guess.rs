@@ -17,7 +17,7 @@ use std::path::Path;
 
 use crate::dat::System;
 use crate::game_list::system_from_name;
-use crate::scan::{archive_names, is_os_clutter};
+use crate::scan::{Cache, archive_names, is_os_clutter};
 
 /// What [`systems_in`] found.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -109,30 +109,51 @@ const SHARED_EXTENSIONS: &[&str] = &["bin", "iso", "chd", "cue", "rom", "img", "
 /// Folders are walked recursively; linked folders are not followed, and
 /// folders and archives that cannot be read are passed over.
 pub fn systems_in(root: &Path) -> Guess {
-    let mut tally = Tally::default();
+    systems_in_with(root, None, |_| {})
+}
+
+/// [`systems_in`], taking the names in archives from the checksum `cache`
+/// where it knows the archive as it is now, so they are not opened again,
+/// and calling `on_file` with each file on disk as it is looked at, for a
+/// progress line.
+pub fn systems_in_with(
+    root: &Path,
+    cache: Option<&Cache>,
+    mut on_file: impl FnMut(&Path),
+) -> Guess {
+    let mut tally = Tally {
+        cache,
+        ..Tally::default()
+    };
     // The root's own name counts too: `momrom ... ~/roms/snes out`.
     let folder = root
         .file_name()
         .and_then(|n| n.to_str())
         .and_then(|n| system_from_name(n).map(|s| (s, n.to_string())));
     if root.is_dir() {
-        walk(root, folder, &mut tally);
+        walk(root, folder, &mut tally, &mut on_file);
     } else {
+        on_file(root);
         tally.file(root, folder.as_ref());
     }
     tally.into_guess()
 }
 
 #[derive(Default)]
-struct Tally {
+struct Tally<'a> {
+    cache: Option<&'a Cache>,
     by_extension: BTreeMap<System, BTreeMap<String, usize>>,
     by_folder: BTreeMap<System, BTreeMap<String, usize>>,
     unplaced: BTreeMap<String, usize>,
 }
 
-impl Tally {
+impl Tally<'_> {
     fn file(&mut self, path: &Path, folder: Option<&(System, String)>) {
-        if let Some(names) = archive_names(path) {
+        let cached = self
+            .cache
+            .zip(fs::metadata(path).ok())
+            .and_then(|(cache, meta)| cache.archive_names(path, &meta));
+        if let Some(names) = cached.or_else(|| archive_names(path)) {
             for name in names {
                 let file = name.rsplit(['/', '\\']).next().unwrap_or(&name);
                 self.name(file, folder);
@@ -214,7 +235,12 @@ fn extension(name: &str) -> Option<String> {
     (!stem.is_empty()).then(|| ext.to_ascii_lowercase())
 }
 
-fn walk(dir: &Path, folder: Option<(System, String)>, tally: &mut Tally) {
+fn walk(
+    dir: &Path,
+    folder: Option<(System, String)>,
+    tally: &mut Tally<'_>,
+    on_file: &mut impl FnMut(&Path),
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -233,8 +259,9 @@ fn walk(dir: &Path, folder: Option<(System, String)>, tally: &mut Tally) {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| system_from_name(n).map(|s| (s, n.to_string())));
-            walk(&path, own.or_else(|| folder.clone()), tally);
+            walk(&path, own.or_else(|| folder.clone()), tally, on_file);
         } else if path.is_file() {
+            on_file(&path);
             tally.file(&path, folder.as_ref());
         }
     }

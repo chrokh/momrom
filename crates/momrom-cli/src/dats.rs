@@ -9,13 +9,14 @@ use std::process::{Command, Stdio};
 use anstream::{eprintln, print, println};
 use momrom_core::dat::{self, DatError, DatsNeeded, Loaded, Needed, System};
 use momrom_core::guess::{self, Guess};
+use momrom_core::scan::Cache;
 
 use crate::ui::{self, BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
 /// Read the DATs, and if the input seems to hold games for systems that
 /// have none, say so and, on a terminal, offer to open the download pages.
 /// `None` after an error has been printed.
-pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Loaded> {
+pub fn load(given: Option<&Path>, input: &Path, output: &Path, use_cache: bool) -> Option<Loaded> {
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     let path = match given {
         Some(p) => p.to_path_buf(),
@@ -33,7 +34,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Loaded>
     };
     print_dats(&path, &loaded);
 
-    let guess = guess::systems_in(input);
+    let guess = guess_systems(input, use_cache);
     let needed = dat::needed(guess.systems.iter().map(|f| f.system), &loaded.dats);
     if !needed.is_empty() {
         println!();
@@ -139,6 +140,28 @@ fn expand_home(typed: &str) -> PathBuf {
             .unwrap_or_default(),
         _ => PathBuf::from(typed),
     }
+}
+
+/// Guess the systems in the input, with a progress line. Names in archives
+/// come from the checksum cache where it knows the archive.
+fn guess_systems(input: &Path, use_cache: bool) -> Guess {
+    let cache = use_cache
+        .then(Cache::default_path)
+        .flatten()
+        .and_then(|p| Cache::load(&p).ok());
+    let mut progress = ui::ProgressLine::new();
+    let mut files = 0usize;
+    let guess = guess::systems_in_with(input, cache.as_ref(), |path| {
+        files += 1;
+        let shown = path.strip_prefix(input).unwrap_or(path);
+        progress.show(&format!(
+            "  Looking at names in your input · {} · {}",
+            ui::plural(files, "file", "files"),
+            ui::safe(shown.display())
+        ));
+    });
+    progress.clear();
+    guess
 }
 
 /// [`dat::load`], where a folder with no DATs, or none yet, is not an error
