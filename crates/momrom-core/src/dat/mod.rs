@@ -15,6 +15,8 @@
 
 mod cmp;
 pub(crate) mod cue;
+mod download;
+mod pack;
 mod parse;
 mod system;
 mod tags;
@@ -23,6 +25,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub use download::{
+    DatFolderError, DatsNeeded, NO_INTRO_DAILY_URL, Needed, check_dir, default_dir, needed,
+};
 pub use system::{DatGroup, Info, Media, NEWEST_RELEASE_YEAR, System};
 pub use tags::{ExcludableType, NameTags, Revision, UnknownType};
 
@@ -55,6 +60,9 @@ pub struct Dat {
     /// A DAT of BIOS files only, such as Redump's `Sony - PlayStation -
     /// BIOS Images`. It goes with the system's main DAT (see [`load`]).
     pub bios_only: bool,
+    /// Whether the system's BIOS DAT was read along with this one (see
+    /// [`System::has_bios_dat`]), or this is that DAT.
+    pub with_bios_dat: bool,
     /// Which form of the files the DAT's checksums describe.
     pub form: DatForm,
 }
@@ -243,6 +251,8 @@ pub enum DatError {
         first: PathBuf,
         second: PathBuf,
     },
+    #[error("could not read {} as a zip file: {message}", path.display())]
+    Zip { path: PathBuf, message: String },
     #[error("no usable DAT files found in {}. Download the \"P/C XML\" DATs you need from No-Intro: {NO_INTRO_DOWNLOAD_URL}", dir.display())]
     NoDatsFound { dir: PathBuf },
 }
@@ -268,6 +278,7 @@ impl Dat {
             self.groups.push(group);
         }
         self.warnings.extend(other.warnings);
+        self.with_bios_dat = true;
     }
 
     /// Add the ROMs of the same system's DAT in the other form (Nintendo
@@ -417,8 +428,13 @@ pub struct Loaded {
     pub dats: Vec<Dat>,
     /// Files in a folder that were skipped because they are not for momrom:
     /// not valid XML, not a Logiqx XML DAT, not from No-Intro, or for a
-    /// system that is not supported yet.
+    /// system that is not supported yet. DATs in a zip file are skipped for
+    /// any problem, so one bad DAT in a pack does not stop the others.
     pub skipped: Vec<Skipped>,
+    /// DATs in zip files that were not used: No-Intro's daily pack holds
+    /// every No-Intro DAT, most of them for systems momrom does not
+    /// support, other sets (`(Multiboot)`) and other forms of a system.
+    pub unused_in_zips: usize,
 }
 
 /// A DAT file in a folder that was skipped, and why.
@@ -437,49 +453,58 @@ impl Skipped {
             DatError::NotNoIntro => "not a No-Intro or Redump DAT".to_string(),
             DatError::NotLogiqx => "not an XML DAT".to_string(),
             DatError::Xml(_) => "could not be read as XML".to_string(),
+            DatError::Zip { .. } => "could not be read as a zip file".to_string(),
+            DatError::NotParentClone { .. } => "no parent/clone information".to_string(),
             other => other.to_string(),
         }
     }
 }
 
-/// Load one DAT file, or every `.dat`/`.xml` file in a folder (not recursive).
+/// Load one DAT file, or every `.dat`/`.xml` file in a folder (not
+/// recursive). DATs inside `.zip` files are read too, as downloaded from
+/// Dat-o-Matic or Redump (see [`pack`]).
 ///
 /// A single file must be a valid DAT for a supported system. In a folder,
 /// files that are not for momrom (see [`Loaded::skipped`]) are skipped, but a
 /// DAT for a supported system must be valid, for example a P/C DAT and not a
-/// standard one. At most one DAT per system is allowed.
+/// standard one. At most one DAT per system is allowed, except that from a
+/// zip that holds several forms of one system, such as No-Intro's daily
+/// pack, momrom takes the plain one (headerless NES, big-endian Nintendo 64)
+/// by itself.
 pub fn load(path: &Path) -> Result<Loaded, DatError> {
     let meta = fs::metadata(path).map_err(|source| DatError::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    if meta.is_file() {
+    let is_zip = |p: &Path| has_extension(p, &["zip"]);
+    if meta.is_file() && !is_zip(path) {
         return Ok(Loaded {
             dats: vec![Dat::from_path(path)?],
             skipped: Vec::new(),
+            unused_in_zips: 0,
         });
     }
 
-    let entries = fs::read_dir(path).map_err(|source| DatError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
     let mut files = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| DatError::Io {
+    if meta.is_file() {
+        files.push(path.to_path_buf());
+    } else {
+        let entries = fs::read_dir(path).map_err(|source| DatError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-        let p = entry.path();
-        let is_dat = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("dat") || e.eq_ignore_ascii_case("xml"));
-        if is_dat && p.is_file() {
-            files.push(p);
+        for entry in entries {
+            let entry = entry.map_err(|source| DatError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+            let p = entry.path();
+            if has_extension(&p, &["dat", "xml", "zip"]) && p.is_file() {
+                files.push(p);
+            }
         }
+        files.sort();
     }
-    files.sort();
     if files.is_empty() {
         return Err(DatError::NoDatsFound {
             dir: path.to_path_buf(),
@@ -488,42 +513,55 @@ pub fn load(path: &Path) -> Result<Loaded, DatError> {
 
     let mut by_system: BTreeMap<System, Dat> = BTreeMap::new();
     let mut skipped = Vec::new();
+    let mut unused_in_zips = 0;
     for file in files {
-        let dat = match Dat::from_path(&file) {
-            Ok(dat) => dat,
-            Err(DatError::InFile { source, .. }) if is_not_for_momrom(&source) => {
-                skipped.push(Skipped {
-                    path: file,
-                    reason: *source,
-                });
-                continue;
+        let found = if is_zip(&file) {
+            match pack::read_zip(&file) {
+                Ok(zip) => {
+                    unused_in_zips += zip.unused;
+                    let mut dats = Vec::new();
+                    for (shown, dat) in zip.dats {
+                        match dat {
+                            Ok(dat) => dats.push(dat),
+                            // A pack holds many DATs the user did not pick
+                            // one by one, so one that fails (even for a
+                            // supported system) is listed and the rest are
+                            // still read.
+                            Err(e) => skipped.push(Skipped {
+                                path: shown,
+                                reason: e,
+                            }),
+                        }
+                    }
+                    let (dats, other_forms) = one_form_each(dats)?;
+                    unused_in_zips += other_forms;
+                    dats
+                }
+                Err(e) if is_not_for_momrom(&e) => {
+                    skipped.push(Skipped {
+                        path: file,
+                        reason: e,
+                    });
+                    continue;
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
+        } else {
+            match Dat::from_path(&file) {
+                Ok(dat) => vec![dat],
+                Err(DatError::InFile { source, .. }) if is_not_for_momrom(&source) => {
+                    skipped.push(Skipped {
+                        path: file,
+                        reason: *source,
+                    });
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
         };
-        if let Some(existing) = by_system.get_mut(&dat.system) {
-            // A BIOS DAT goes with the system's main DAT, in either order.
-            if existing.bios_only != dat.bios_only {
-                existing.add_bios(dat);
-                continue;
-            }
-            // Both Nintendo DS DATs, in either order.
-            if existing.system == System::NintendoDs
-                && !existing.bios_only
-                && matches!(
-                    (existing.form, dat.form),
-                    (DatForm::Plain, DatForm::Encrypted) | (DatForm::Encrypted, DatForm::Plain)
-                )
-            {
-                existing.add_form(dat);
-                continue;
-            }
-            return Err(DatError::DuplicateSystem {
-                system: dat.system,
-                first: existing.source.clone().unwrap_or_default(),
-                second: file,
-            });
+        for dat in found {
+            add(&mut by_system, dat)?;
         }
-        by_system.insert(dat.system, dat);
     }
     if by_system.is_empty() {
         return Err(DatError::NoDatsFound {
@@ -533,7 +571,85 @@ pub fn load(path: &Path) -> Result<Loaded, DatError> {
     Ok(Loaded {
         dats: by_system.into_values().collect(),
         skipped,
+        unused_in_zips,
     })
+}
+
+/// Add a DAT to the ones loaded: at most one per system, except that a
+/// BIOS DAT goes with the system's main DAT, in either order.
+fn add(by_system: &mut BTreeMap<System, Dat>, dat: Dat) -> Result<(), DatError> {
+    if let Some(existing) = by_system.get_mut(&dat.system) {
+        if existing.bios_only != dat.bios_only {
+            existing.add_bios(dat);
+            return Ok(());
+        }
+        // Both Nintendo DS DATs, in either order.
+        if existing.system == System::NintendoDs
+            && !existing.bios_only
+            && matches!(
+                (existing.form, dat.form),
+                (DatForm::Plain, DatForm::Encrypted) | (DatForm::Encrypted, DatForm::Plain)
+            )
+        {
+            existing.add_form(dat);
+            return Ok(());
+        }
+        return Err(DatError::DuplicateSystem {
+            system: dat.system,
+            first: existing.source.clone().unwrap_or_default(),
+            second: dat.source.clone().unwrap_or_default(),
+        });
+    }
+    by_system.insert(dat.system, dat);
+    Ok(())
+}
+
+/// The DATs of one zip, with one form per system: where a zip holds more
+/// than one form of a system (No-Intro's daily pack has NES headered and
+/// headerless, Nintendo 64 big-endian and byte-swapped), the plain form is
+/// taken. Returns the DATs and how many were left out.
+fn one_form_each(dats: Vec<Dat>) -> Result<(Vec<Dat>, usize), DatError> {
+    let mut kept: Vec<Dat> = Vec::new();
+    let mut left_out = 0;
+    for dat in dats {
+        let same = kept
+            .iter()
+            .position(|k| k.system == dat.system && k.bios_only == dat.bios_only);
+        match same {
+            None => kept.push(dat),
+            // Both Nintendo DS DATs are used together.
+            Some(i)
+                if dat.system == System::NintendoDs
+                    && matches!(
+                        (kept[i].form, dat.form),
+                        (DatForm::Plain, DatForm::Encrypted) | (DatForm::Encrypted, DatForm::Plain)
+                    ) =>
+            {
+                kept[i].add_form(dat);
+            }
+            Some(i) if kept[i].form != DatForm::Plain && dat.form == DatForm::Plain => {
+                kept[i] = dat;
+                left_out += 1;
+            }
+            Some(i) if kept[i].form == DatForm::Plain && dat.form != DatForm::Plain => {
+                left_out += 1;
+            }
+            Some(i) => {
+                return Err(DatError::DuplicateSystem {
+                    system: dat.system,
+                    first: kept[i].source.clone().unwrap_or_default(),
+                    second: dat.source.clone().unwrap_or_default(),
+                });
+            }
+        }
+    }
+    Ok((kept, left_out))
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// Errors that mean "this file is simply not something momrom uses", as
@@ -542,6 +658,7 @@ fn is_not_for_momrom(e: &DatError) -> bool {
     matches!(
         e,
         DatError::Xml(_)
+            | DatError::Zip { .. }
             | DatError::NotLogiqx
             | DatError::NotNoIntro
             | DatError::UnsupportedSystem { .. }
@@ -586,6 +703,7 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         let mut dat = build_redump(raw, system)?;
         if bios_only {
             dat.bios_only = true;
+            dat.with_bios_dat = true;
             for game in &mut dat.games {
                 game.is_bios = true;
             }
@@ -605,10 +723,14 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
     if raw.games.is_empty() {
         return Err(DatError::Empty);
     }
-    if !raw
-        .games
-        .iter()
-        .any(|g| g.cloneofid.is_some() || g.cloneof.is_some())
+    // A small system can have no clones at all (every game is its own
+    // parent), so a DAT whose name says it is the Parent-Clone set is taken
+    // as one even without them.
+    if !raw.name.contains("(Parent-Clone)")
+        && !raw
+            .games
+            .iter()
+            .any(|g| g.cloneofid.is_some() || g.cloneof.is_some())
     {
         return Err(DatError::NotParentClone { system });
     }
@@ -731,6 +853,7 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         groups,
         warnings,
         bios_only: false,
+        with_bios_dat: false,
         form,
     })
 }
@@ -836,6 +959,7 @@ fn build_redump(raw: parse::RawDat, system: System) -> Result<Dat, DatError> {
         groups,
         warnings: Vec::new(),
         bios_only: false,
+        with_bios_dat: false,
         form: DatForm::Plain,
     })
 }
