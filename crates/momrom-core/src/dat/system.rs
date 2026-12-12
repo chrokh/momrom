@@ -132,6 +132,7 @@ impl System {
             System::Atari5200 => &["Atari - Atari 5200"],
             System::Odyssey2 => &["Magnavox - Odyssey 2", "Magnavox - Odyssey^2"],
             System::PokemonMini => &["Nintendo - Pok\u{e9}mon Mini"],
+            System::Sg1000 => &["Sega - SG-1000 - SC-3000"],
             _ => &[],
         }
     }
@@ -343,6 +344,7 @@ mod tests {
             ("Magnavox - Odyssey2 (Parent-Clone)", System::Odyssey2),
             ("Watara - Supervision (Parent-Clone)", System::Supervision),
             ("Atari - Atari 2600 (Parent-Clone)", System::Atari2600),
+            ("Sega - SG-1000 - SC-3000 (Parent-Clone)", System::Sg1000),
             ("Magnavox - Odyssey 2 (Parent-Clone)", System::Odyssey2),
         ] {
             assert_eq!(System::from_header_name(name), Some(system), "{name}");

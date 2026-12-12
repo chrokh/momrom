@@ -164,6 +164,7 @@ mod tests {
         for name in [
             "Nintendo - Game Boy (20261201-101010)",
             "Nintendo - Game Boy (Parent-Clone) (20261201-101010)",
+            "Sega - SG-1000 - SC-3000 (Parent-Clone) (20231205-110448)",
             "Nintendo - Nintendo Entertainment System (Headered) (Parent-Clone) (20261201-101010)",
             "Nintendo - Nintendo 64 (ByteSwapped) (20261201-101010)",
             "Atari - Atari 2600 (20261201-101010)",
@@ -181,6 +182,7 @@ mod tests {
             "Sony - PlayStation 2 - Datfile (12000) (2026-12-01 12-34-56)",
             "Nintendo - Game Boy Color (Private)",
             "Unofficial - Nintendo - Game Boy",
+            "._Sega - SG-1000 - SC-3000 (Parent-Clone) (20231205-110448)",
             "readme",
         ] {
             assert!(!is_main_set(name), "{name}");
