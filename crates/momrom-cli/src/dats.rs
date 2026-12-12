@@ -77,7 +77,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     if !offer.every {
         println!();
         println!(
-            "  momrom guessed which DATs you need from the names of your files only: their file types and the folders they are in."
+            "  momrom only looked at the names of your files (their file types and folders) to guess which DATs you need."
         );
         print_offer(&guess, &offer, INFO, "•");
     }
@@ -235,7 +235,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         paint(
             WARN,
             format!(
-                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom guessed which DATs you may need from your files' names only: their file types and the folders they are in.",
+                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom only looked at the names of your files (their file types and folders) to guess which DATs you may need.",
                 ui::plural(matched.unknown.len(), "file was", "files were")
             )
         )
@@ -509,6 +509,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
 
 /// `Open the download pages? [Y/n]`. Anything but `n`/`no` is yes.
 fn ask_to_open() -> bool {
+    println!();
     println!(
         "  {}",
         paint(
@@ -552,11 +553,11 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
     let mut pages = Vec::new();
     if !needed.no_intro.is_empty() {
         let title = if offer.every {
-            "No-Intro, every cartridge DAT in one zip".to_string()
+            "No-Intro: one zip with the DATs of every cartridge system".to_string()
         } else {
             let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
             format!(
-                "No-Intro, every cartridge DAT in one zip ({})",
+                "No-Intro: one zip with the DATs of every cartridge system, {} included",
                 systems.join(", ")
             )
         };
@@ -564,6 +565,7 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
             title,
             dat::NO_INTRO_DAILY_URL,
             vec![
+                "You only need this one zip for all cartridge systems.".to_string(),
                 "Accept the terms if the site asks.".to_string(),
                 "Choose the type \"P/C\", press \"Request\", then \"Download\".".to_string(),
             ],
@@ -590,7 +592,7 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
             })
             .collect();
         pages.push((
-            "Redump, one DAT per disc-based system".to_string(),
+            "Redump: one DAT per disc-based system".to_string(),
             dat::REDUMP_DOWNLOAD_URL,
             steps,
         ));
