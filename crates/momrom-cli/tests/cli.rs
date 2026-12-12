@@ -77,10 +77,7 @@ fn without_dats_and_nothing_placed_every_page_is_listed() {
     assert!(!out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("op=daily"), "{stdout}");
-    assert!(
-        stdout.contains("Only if you have disc-based games"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("If you have PSP games"), "{stdout}");
     assert!(stdout.contains("Sony - PlayStation Portable"), "{stdout}");
 }
 
@@ -106,7 +103,7 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
         "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout.contains("without a DAT (1 missing)"), "{stdout}");
+    assert!(stdout.contains("no DAT for"), "{stdout}");
     assert!(stdout.contains("SG-1000"), "{stdout}");
     assert!(stdout.contains("1 file: .sg"), "{stdout}");
     assert!(!stdout.contains(".sfc"), "{stdout}");

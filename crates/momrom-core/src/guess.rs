@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::dat::System;
-use crate::game_list::system_from_name;
+use crate::game_list::system_from_folder_name;
 use crate::scan::{Source, is_os_clutter};
 
 /// What [`systems_of`] found.
@@ -131,7 +131,7 @@ pub fn systems_of<'a>(root: &Path, files: impl IntoIterator<Item = &'a Source>) 
         let folder = folders
             .iter()
             .rev()
-            .find_map(|f| system_from_name(f).map(|s| (s, f.to_string())));
+            .find_map(|f| system_from_folder_name(f).map(|s| (s, f.to_string())));
         tally.name(name, folder.as_ref());
     }
     tally.into_guess()
@@ -264,6 +264,17 @@ mod tests {
         let guess = systems_of(root, &files);
         let systems: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
         assert_eq!(systems, [System::Snes, System::PlayStation]);
+    }
+
+    #[test]
+    fn alphabetical_folders_are_not_system_names() {
+        let guess = systems_of(
+            Path::new("/in"),
+            &[loose("P - S/Quest.bin"), loose("Mega_Drive/Racer.bin")],
+        );
+        let systems: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
+        assert_eq!(systems, [System::MegaDrive]);
+        assert_eq!(guess.unplaced.get("bin"), Some(&1));
     }
 
     #[test]

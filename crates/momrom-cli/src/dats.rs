@@ -67,40 +67,18 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
 /// user to run the same command again.
 pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
     let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
-    let mut systems: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
-    let discs_placed = systems
-        .iter()
-        .any(|s| s.dat_group() == dat::DatGroup::Redump);
-    // Disc images that no folder places could be for any disc-based system.
-    let unplaced_discs = guess
-        .unplaced
-        .keys()
-        .any(|e| DISC_EXTENSIONS.contains(&e.as_str()));
-    if unplaced_discs {
-        systems.extend(
-            System::ALL
-                .into_iter()
-                .filter(|s| s.dat_group() == dat::DatGroup::Redump),
-        );
-    }
-    // Nothing placed at all: offer everything.
-    let (needed, which) = if systems.is_empty() {
-        (dat::needed(System::ALL, &[]), Pages::Every)
-    } else {
-        let which = if unplaced_discs && !discs_placed {
-            Pages::NeededMaybeDiscs
-        } else {
-            Pages::Needed
-        };
-        (dat::needed(systems, &[]), which)
-    };
+    let offer = Offer::new(&guess, &[]);
     println!();
     println!(
         "{}",
         paint(BOLD, "momrom needs DATs to recognize your games.")
     );
     println!("  {}", paint(DIM, WHY_DATS));
-    print_guess(&guess);
+    if !offer.every {
+        println!();
+        println!("  Your input seems to have games for:");
+        print_offer(&guess, &offer, INFO, "•");
+    }
     let folder = dats.folder.as_deref()?;
     if interactive() {
         if !folder.is_dir() {
@@ -109,8 +87,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
         let open = ask_to_open();
         let loaded = guide(
             folder,
-            &needed,
-            which,
+            &offer,
             Loaded {
                 dats: Vec::new(),
                 skipped: Vec::new(),
@@ -124,7 +101,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
         }
     } else {
         println!();
-        print_pages(&needed, which);
+        print_pages(&offer);
     }
     eprintln!(
         "{} no DATs to work with yet. Download them into {}, then run the same command again.",
@@ -134,33 +111,64 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     None
 }
 
+/// The DATs to offer, from a guess: those missing for the systems found,
+/// and, where disc images could not be placed, those of every disc-based
+/// system without a DAT, as "maybe".
+struct Offer {
+    needed: DatsNeeded,
+    /// Disc-based systems offered only because of disc images that no
+    /// folder places.
+    maybe: Vec<System>,
+    /// Nothing was placed at all (the first run): every page is offered.
+    every: bool,
+}
+
+impl Offer {
+    fn new(guess: &Guess, dats: &[dat::Dat]) -> Offer {
+        let found: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
+        // A system with a DAT but not its BIOS DAT needs that one too,
+        // whatever the files say.
+        let mut systems: Vec<System> = found
+            .iter()
+            .copied()
+            .chain(dats.iter().map(|d| d.system))
+            .collect();
+        let unplaced_discs = guess
+            .unplaced
+            .keys()
+            .any(|e| DISC_EXTENSIONS.contains(&e.as_str()));
+        let mut maybe = Vec::new();
+        if unplaced_discs {
+            maybe = System::ALL
+                .into_iter()
+                .filter(|s| s.dat_group() == dat::DatGroup::Redump)
+                .filter(|s| !found.contains(s) && !dats.iter().any(|d| d.system == *s))
+                .collect();
+            systems.extend(&maybe);
+        }
+        let every = dats.is_empty() && found.is_empty();
+        if every {
+            systems = System::ALL.to_vec();
+            maybe = System::ALL
+                .into_iter()
+                .filter(|s| s.dat_group() == dat::DatGroup::Redump)
+                .collect();
+        }
+        Offer {
+            needed: dat::needed(systems, dats),
+            maybe,
+            every,
+        }
+    }
+
+    fn is_maybe(&self, system: System) -> bool {
+        self.maybe.contains(&system)
+    }
+}
+
 /// Extensions of disc images (see `guess`): unplaced, they could be for
 /// any disc-based system.
 const DISC_EXTENSIONS: &[&str] = &["bin", "cue", "iso", "chd", "img", "ecm"];
-
-/// What the first run found in the input, system by system.
-fn print_guess(guess: &Guess) {
-    if guess.systems.is_empty() && guess.unplaced.is_empty() {
-        return;
-    }
-    println!();
-    println!("  Your input seems to have games for:");
-    let width = guess
-        .systems
-        .iter()
-        .map(|f| f.system.short_name().len())
-        .max()
-        .unwrap_or(0);
-    for found in &guess.systems {
-        println!(
-            "  {} {}  {}",
-            paint(INFO, "•"),
-            paint(BOLD, format!("{:<width$}", found.system.short_name())),
-            paint(DIM, why(guess, found.system))
-        );
-    }
-    print_unplaced(guess);
-}
 
 /// `412 files (.bin, .iso) could be for any system...`
 fn print_unplaced(guess: &Guess) {
@@ -190,19 +198,23 @@ const WHY_DATS: &str = "momrom recognizes a game by its checksum, so it needs ea
 /// so the run can start over with them (nothing has been written yet).
 pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
     let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
-    // A system with a DAT but not its BIOS DAT needs that one too, whatever
-    // the files say.
-    let systems = guess
-        .systems
-        .iter()
-        .map(|f| f.system)
-        .chain(dats.loaded.dats.iter().map(|d| d.system));
-    let needed = dat::needed(systems, &dats.loaded.dats);
-    if needed.is_empty() {
+    let offer = Offer::new(&guess, &dats.loaded.dats);
+    if offer.needed.is_empty() {
         return None;
     }
     println!();
-    print_needed(&guess, &needed);
+    println!(
+        "{}",
+        paint(
+            WARN,
+            format!(
+                "⚠ {} not recognized. Some seem to be games for systems you have no DAT for:",
+                ui::plural(matched.unknown.len(), "file was", "files were")
+            )
+        )
+    );
+    println!("  {}", paint(DIM, WHY_DATS));
+    print_offer(&guess, &offer, WARN, "✗");
     let folder = dats.folder.as_deref().filter(|f| f.is_dir());
     match folder {
         Some(folder) if interactive() => {
@@ -210,8 +222,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
             let before = dat_files(&dats.loaded);
             let loaded = guide(
                 folder,
-                &needed,
-                Pages::Needed,
+                &offer,
                 Loaded {
                     dats: dats.loaded.dats.clone(),
                     skipped: Vec::new(),
@@ -235,7 +246,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         }
         _ => {
             println!();
-            print_pages(&needed, Pages::Needed);
+            print_pages(&offer);
             match folder {
                 Some(f) => println!(
                     "  {}",
@@ -385,38 +396,36 @@ fn why(guess: &Guess, system: System) -> String {
     )
 }
 
-fn print_needed(guess: &Guess, needed: &DatsNeeded) {
-    let count = needed.all().count();
-    println!(
-        "{}",
-        paint(
-            WARN,
-            format!(
-                "⚠ Files momrom did not recognize seem to be for systems without a DAT ({} missing):",
-                ui::count(count)
-            )
-        )
-    );
-    println!("  {}", paint(DIM, WHY_DATS));
-    let width = needed
+/// One line per DAT offered, with the files that point to it; then the
+/// disc images that could not be placed.
+fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) {
+    let width = offer
+        .needed
         .all()
         .map(|n| needed_name(n).len())
         .max()
         .unwrap_or(0);
-    for n in needed.all() {
+    let unplaced: usize = guess.unplaced.values().sum();
+    for n in offer.needed.all() {
+        let maybe = offer.is_maybe(n.system);
         let why = if n.bios {
-            "needed along with its main DAT".to_string()
+            format!("needed along with the {} DAT", n.system.short_name())
+        } else if maybe {
+            "maybe: only if some of the disc images below are its games".to_string()
         } else {
             why(guess, n.system)
         };
+        let (color, mark) = if maybe { (DIM, "?") } else { (color, mark) };
         println!(
             "  {} {}  {}",
-            paint(WARN, "✗"),
+            paint(color, mark),
             paint(BOLD, format!("{:<width$}", needed_name(n))),
             paint(DIM, why)
         );
     }
-    print_unplaced(guess);
+    if unplaced > 0 {
+        print_unplaced(guess);
+    }
 }
 
 /// `Open the download pages? [Y/n]`. Anything but `n`/`no` is yes.
@@ -449,17 +458,6 @@ fn prompt_raw(text: &str) -> Option<String> {
     }
 }
 
-/// Which pages to show: every DAT momrom can use (the first run, when the
-/// systems are not known yet), or the ones found missing.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pages {
-    Every,
-    Needed,
-    /// The ones found missing, where the disc-based systems come only from
-    /// disc images that no folder places, so they may not be needed.
-    NeededMaybeDiscs,
-}
-
 /// What [`guide`] waits for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wait {
@@ -470,18 +468,18 @@ enum Wait {
 }
 
 /// The pages to open, and what to do on each.
-fn pages(needed: &DatsNeeded, which: Pages) -> Vec<(String, &'static str, Vec<String>)> {
+fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
+    let needed = &offer.needed;
     let mut pages = Vec::new();
     if !needed.no_intro.is_empty() {
-        let title = match which {
-            Pages::Every => "No-Intro, every cartridge DAT in one zip".to_string(),
-            Pages::Needed | Pages::NeededMaybeDiscs => {
-                let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
-                format!(
-                    "No-Intro, every cartridge DAT in one zip ({})",
-                    systems.join(", ")
-                )
-            }
+        let title = if offer.every {
+            "No-Intro, every cartridge DAT in one zip".to_string()
+        } else {
+            let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
+            format!(
+                "No-Intro, every cartridge DAT in one zip ({})",
+                systems.join(", ")
+            )
         };
         pages.push((
             title,
@@ -493,20 +491,25 @@ fn pages(needed: &DatsNeeded, which: Pages) -> Vec<(String, &'static str, Vec<St
         ));
     }
     if !needed.redump.is_empty() {
-        let mut steps: Vec<String> = needed
+        let steps: Vec<String> = needed
             .redump
             .iter()
             .map(|n| {
-                if n.bios {
-                    format!("Download the BIOS DAT for {}.", n.system.dat_name())
+                let what = if n.bios {
+                    format!("the BIOS DAT for {}", n.system.dat_name())
                 } else {
-                    format!("Download the DAT for {}.", n.system.dat_name())
+                    format!("the DAT for {}", n.system.dat_name())
+                };
+                if offer.is_maybe(n.system) {
+                    format!(
+                        "If you have {} games: download {what}.",
+                        n.system.short_name()
+                    )
+                } else {
+                    format!("Download {what}.")
                 }
             })
             .collect();
-        if matches!(which, Pages::Every | Pages::NeededMaybeDiscs) {
-            steps.insert(0, "Only if you have disc-based games:".to_string());
-        }
         pages.push((
             "Redump, one DAT per disc-based system".to_string(),
             dat::REDUMP_DOWNLOAD_URL,
@@ -516,9 +519,9 @@ fn pages(needed: &DatsNeeded, which: Pages) -> Vec<(String, &'static str, Vec<St
     pages
 }
 
-fn print_pages(needed: &DatsNeeded, which: Pages) {
+fn print_pages(offer: &Offer) {
     println!("  Download them here:");
-    for (i, (what, url, steps)) in pages(needed, which).iter().enumerate() {
+    for (i, (what, url, steps)) in pages(offer).iter().enumerate() {
         println!("  {}. {}", i + 1, paint(BOLD, what));
         println!("     {}", paint(INFO, url));
         for step in steps {
@@ -532,18 +535,11 @@ fn print_pages(needed: &DatsNeeded, which: Pages) {
 /// user goes on without it.
 /// With `open_pages`, the pages and the folder are opened; otherwise they
 /// are only printed, and the user may still add DATs while momrom waits.
-fn guide(
-    path: &Path,
-    needed: &DatsNeeded,
-    which: Pages,
-    mut loaded: Loaded,
-    wait: Wait,
-    open_pages: bool,
-) -> Loaded {
+fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait, open_pages: bool) -> Loaded {
     println!();
-    print_pages(needed, which);
+    print_pages(offer);
     if open_pages {
-        for (_, url, _) in pages(needed, which) {
+        for (_, url, _) in pages(offer) {
             open(url.as_ref(), false);
             // A browser that is just starting may take only the first of
             // two pages opened at once.
@@ -557,7 +553,13 @@ fn guide(
         paint(BOLD, ui::safe(path.display())),
         if open_pages { " (opened for you)" } else { "" }
     );
-    let systems: Vec<System> = needed.all().map(|n| n.system).collect();
+    // Only the DATs that the files point to are waited for, not "maybe".
+    let systems: Vec<System> = offer
+        .needed
+        .all()
+        .map(|n| n.system)
+        .filter(|&s| !offer.is_maybe(s))
+        .collect();
     loop {
         let answer = prompt(match wait {
             Wait::ForAny => "  Press Enter when they are there (s = stop) ",
