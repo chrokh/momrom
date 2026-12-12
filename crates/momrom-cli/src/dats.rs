@@ -77,7 +77,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     if !offer.every {
         println!();
         println!(
-            "  momrom only looked at the names of your files (their file types and folders) to guess which DATs you need."
+            "  momrom guessed which DATs you need from the names of your files (their file types and folders) and, for file types that many systems share, from the first bytes of the files."
         );
         print_offer(&guess, &offer, INFO, "•");
     }
@@ -128,8 +128,8 @@ struct Offer {
 /// How sure momrom is that a DAT is needed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tier {
-    /// Files have an extension that only this system uses (or the
-    /// system's main DAT is there and its BIOS DAT is not).
+    /// Files have an extension or content that only this system uses (or
+    /// the system's main DAT is there and its BIOS DAT is not).
     Sure,
     /// Only the names of the folders files are in point to it.
     Probable,
@@ -143,7 +143,7 @@ impl Offer {
         let probable: Vec<System> = guess
             .systems
             .iter()
-            .filter(|f| f.by_extension.is_empty())
+            .filter(|f| !f.is_sure())
             .map(|f| f.system)
             .collect();
         // A system with a DAT but not its BIOS DAT needs that one too,
@@ -235,7 +235,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         paint(
             WARN,
             format!(
-                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom only looked at the names of your files (their file types and folders) to guess which DATs you may need.",
+                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom guessed which DATs you may need from the names of your files (their file types and folders) and, for file types that many systems share, from the first bytes of the files.",
                 ui::plural(matched.unknown.len(), "file was", "files were")
             )
         )
@@ -409,12 +409,17 @@ fn needed_name(n: &Needed) -> String {
     }
 }
 
-/// `412 files: .sfc, .smc` or `37 files in PS1/`.
+/// `412 files: .sfc, .smc`, `12 files: .bin, .cue (by content)` or
+/// `37 files in PS1/`.
 fn why(guess: &Guess, system: System) -> String {
     let Some(found) = guess.systems.iter().find(|f| f.system == system) else {
         return String::new();
     };
     let mut parts: Vec<String> = found.by_extension.keys().map(|e| format!(".{e}")).collect();
+    if !found.by_content.is_empty() {
+        let exts: Vec<String> = found.by_content.keys().map(|e| format!(".{e}")).collect();
+        parts.push(format!("{} (by content)", exts.join(", ")));
+    }
     parts.extend(found.by_folder.keys().map(|f| format!("in {f}/")));
     format!(
         "{}: {}",
@@ -457,7 +462,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     if !sure.is_empty() {
         println!();
         println!(
-            "  Very likely needed (some of your files have a file type that only these systems use):"
+            "  Very likely needed (some of your files have a file type or content that only these systems use):"
         );
         for n in sure {
             line(n, color, mark);
@@ -485,7 +490,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
                 paint(
                     DIM,
                     format!(
-                        "momrom can't tell from their names which system your disc images are for ({}: {}).",
+                        "momrom can't tell from their names or content which system your disc images are for ({}: {}).",
                         ui::plural(unplaced, "file", "files"),
                         ui::safe(exts.join(", "))
                     )
