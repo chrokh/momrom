@@ -216,11 +216,11 @@ fn pages(needed: &DatsNeeded) -> Vec<(String, &'static str, Vec<String>)> {
             .redump
             .iter()
             .map(|n| {
-                let column = if n.bios { "BIOS Datfile" } else { "Datfile" };
-                format!(
-                    "In the row \"{}\", click \"{column}\".",
-                    n.system.dat_name()
-                )
+                if n.bios {
+                    format!("Download the BIOS DAT for {}.", n.system.dat_name())
+                } else {
+                    format!("Download the DAT for {}.", n.system.dat_name())
+                }
             })
             .collect();
         pages.push((
