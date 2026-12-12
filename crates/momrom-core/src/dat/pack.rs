@@ -176,14 +176,17 @@ mod tests {
             "Sony - PlayStation - BIOS Images - Datfile (8) (2026-12-01 12-34-56)",
             "Sony - PlayStation Portable - Datfile (2000) (2026-12-01 12-34-56)",
             "Nintendo - Super Nintendo Entertainment System",
+            "Nintendo - Nintendo 64DD (20261201-101010)",
+            "Sony - PlayStation 2 - Datfile (12000) (2026-12-01 12-34-56)",
+            "Sega - Mega CD & Sega CD - Datfile (600) (2026-12-01 12-34-56)",
         ] {
             assert!(is_main_set(name), "{name}");
         }
         for name in [
             "Nintendo - Game Boy Advance (Multiboot) (20261201-101010)",
             "Nintendo - Game Boy Advance (Video) (Parent-Clone) (20261201-101010)",
-            "Nintendo - Nintendo 64DD (20261201-101010)",
-            "Sony - PlayStation 2 - Datfile (12000) (2026-12-01 12-34-56)",
+            "Sony - PlayStation 3 - Datfile (4000) (2026-12-01 12-34-56)",
+            "Nintendo - Wii - Datfile (3000) (2026-12-01 12-34-56)",
             "Nintendo - Game Boy Color (Private)",
             "Unofficial - Nintendo - Game Boy",
             "._Sega - SG-1000 - SC-3000 (Parent-Clone) (20231205-110448)",

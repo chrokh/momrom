@@ -76,49 +76,6 @@ impl GameList {
     }
 }
 
-/// Names momrom accepts for a system in a game list, besides its folder
-/// name, its DAT name and its short name. Compared ignoring case, spaces
-/// and punctuation.
-const SYSTEM_ALIASES: &[(System, &[&str])] = &[
-    (
-        System::Nes,
-        &["Nintendo Entertainment System", "Famicom", "FC"],
-    ),
-    (
-        System::Snes,
-        &["Super Nintendo", "Super NES", "Super Famicom", "SFC"],
-    ),
-    (
-        System::MegaDrive,
-        &[
-            "Genesis",
-            "Sega Genesis",
-            "Sega Mega Drive",
-            "MD",
-            "Mega Drive - Genesis",
-        ],
-    ),
-    (System::GameBoy, &["GB", "Gameboy"]),
-    (
-        System::GameBoyColor,
-        &["GBC", "Gameboy Color", "Game Boy Colour", "Gameboy Colour"],
-    ),
-    (System::GameBoyAdvance, &["GBA", "Gameboy Advance"]),
-    (System::Nintendo64, &["N64"]),
-    (System::NintendoDs, &["DS", "NDS"]),
-    (
-        System::PlayStation,
-        &[
-            "PSX",
-            "PS1",
-            "PS",
-            "PSOne",
-            "PlayStation 1",
-            "Sony PlayStation",
-        ],
-    ),
-];
-
 /// Every name momrom accepts for `system` in a game list: its output folder
 /// name first (`snes`), then its DAT name, short name and aliases.
 pub fn system_names(system: System) -> Vec<&'static str> {
@@ -127,9 +84,7 @@ pub fn system_names(system: System) -> Vec<&'static str> {
         system.dat_name(),
         system.short_name(),
     ];
-    if let Some((_, aliases)) = SYSTEM_ALIASES.iter().find(|(s, _)| *s == system) {
-        names.extend(aliases.iter().copied());
-    }
+    names.extend(system.info().aliases.iter().copied());
     names
 }
 

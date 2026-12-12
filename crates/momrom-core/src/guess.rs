@@ -55,41 +55,9 @@ impl Guess {
 /// `.cue` and `.rom` are used by many systems, so they are never here (see
 /// [`SHARED_EXTENSIONS`]).
 ///
-/// A `match` with no catch-all, so that adding a [`System`] does not
-/// compile until its extensions are decided here.
+/// They are a column of the system table ([`crate::dat::Info::extensions`]).
 pub fn extensions(system: System) -> &'static [&'static str] {
-    match system {
-        System::Nes => &["nes", "unh"],
-        System::Snes => &["sfc", "smc", "swc", "fig"],
-        System::MegaDrive => &["md", "gen", "smd"],
-        System::GameBoy => &["gb"],
-        System::GameBoyColor => &["gbc"],
-        System::GameBoyAdvance => &["gba"],
-        System::Nintendo64 => &["z64", "v64", "n64"],
-        System::NintendoDs => &["nds"],
-        System::MasterSystem => &["sms"],
-        System::GameGear => &["gg"],
-        System::PcEngine => &["pce"],
-        System::SuperGrafx => &["sgx"],
-        System::NeoGeoPocket => &["ngp"],
-        System::NeoGeoPocketColor => &["ngc"],
-        System::WonderSwan => &["ws"],
-        System::WonderSwanColor => &["wsc"],
-        System::Sg1000 => &["sg"],
-        System::Sega32x => &["32x"],
-        System::VirtualBoy => &["vb"],
-        System::PokemonMini => &["min"],
-        System::Atari2600 => &["a26"],
-        System::Atari5200 => &["a52"],
-        System::ColecoVision => &["col"],
-        System::Intellivision => &["int"],
-        System::Vectrex => &["vec"],
-        // No-Intro names Odyssey² ROMs `.bin`: only a folder tells.
-        System::Odyssey2 => &[],
-        System::Supervision => &["sv"],
-        System::PlayStation => &["sbi"],
-        System::Psp => &["cso", "zso"],
-    }
+    system.info().extensions
 }
 
 /// The system an extension belongs to alone, if any.

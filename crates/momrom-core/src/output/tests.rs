@@ -919,45 +919,110 @@ fn cartridge_dat(system: &str, name: &str, rom_name: &str, data: &[u8]) -> Dat {
 }
 
 #[test]
-fn the_newer_cartridge_systems_get_their_own_folders() {
+fn every_cartridge_system_gets_its_own_folder() {
     let dir = temp_dir("cartridges");
     let input = dir.join("in");
     fs::create_dir_all(&input).unwrap();
-    let systems = [
-        ("Sega - Master System - Mark III", "sms", "mastersystem"),
-        ("Sega - Game Gear", "gg", "gamegear"),
-        ("NEC - PC Engine - TurboGrafx-16", "pce", "pcengine"),
-        ("SNK - NeoGeo Pocket", "ngp", "ngp"),
-        ("SNK - NeoGeo Pocket Color", "ngc", "ngpc"),
-        ("Bandai - WonderSwan", "ws", "wswan"),
-        ("Bandai - WonderSwan Color", "wsc", "wswanc"),
-        ("Sega - SG-1000", "bin", "sg1000"),
-        ("Sega - 32X", "bin", "sega32x"),
-        ("NEC - PC Engine SuperGrafx", "bin", "supergrafx"),
-        ("Nintendo - Virtual Boy", "bin", "virtualboy"),
-        ("Nintendo - Pokemon Mini", "bin", "pokemini"),
-        ("Atari - 2600", "bin", "atari2600"),
-        ("Atari - 5200", "bin", "atari5200"),
-        ("Coleco - ColecoVision", "bin", "colecovision"),
-        ("Mattel - Intellivision", "bin", "intellivision"),
-        ("GCE - Vectrex", "bin", "vectrex"),
-        ("Magnavox - Odyssey2", "bin", "odyssey2"),
-        ("Watara - Supervision", "bin", "supervision"),
-    ];
     let mut dats = Vec::new();
     let mut expected = Vec::new();
-    for (i, (system, ext, folder)) in systems.iter().enumerate() {
+    // Nintendo 64 copies are named by their byte order, see its own test.
+    let systems = crate::dat::System::ALL
+        .into_iter()
+        .filter(|s| !s.is_disc() && *s != crate::dat::System::Nintendo64);
+    for (i, system) in systems.enumerate() {
         let data = rom(8192, 70 + i as u8);
-        let rom_name = format!("Hop Game (Japan).{ext}");
-        fs::write(input.join(format!("hop {i}.{ext}")), &data).unwrap();
-        dats.push(cartridge_dat(system, "Hop Game (Japan)", &rom_name, &data));
-        expected.push(format!("roms/{folder}/{rom_name}"));
+        let rom_name = "Hop Game (Japan).bin";
+        fs::write(input.join(format!("hop {i}.bin")), &data).unwrap();
+        let d = cartridge_dat(system.dat_name(), "Hop Game (Japan)", rom_name, &data);
+        assert_eq!(d.system, system);
+        dats.push(d);
+        expected.push(format!("roms/{}/{rom_name}", system.info().folder));
     }
+    assert!(dats.len() > 40);
     let (_, p) = plan(&dats, &input, &Filter::default());
     let out = dir.join("out");
     write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     expected.sort();
     assert_eq!(files_in(&out), expected);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_folders_are_batoceras() {
+    use crate::dat::System;
+    for (system, folder) in [
+        (System::MasterSystem, "mastersystem"),
+        (System::NeoGeoPocketColor, "ngpc"),
+        (System::AdventureVision, "advision"),
+        (System::CreatiVision, "crvision"),
+        (System::SuperAcan, "supracan"),
+        (System::GameMaster, "gmaster"),
+        (System::PlayStation, "psx"),
+        (System::MegaCd, "megacd"),
+        (System::PcEngineCd, "pcenginecd"),
+        (System::PlayStation2, "ps2"),
+        (System::GameCube, "gamecube"),
+    ] {
+        assert_eq!(folder_of(system), folder);
+    }
+}
+
+#[test]
+fn every_disc_system_places_its_discs_the_same_way() {
+    let dir = temp_dir("disc-systems");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let mut dats = Vec::new();
+    let mut expected = Vec::new();
+    let systems = crate::dat::System::ALL.into_iter().filter(|s| s.is_disc());
+    for (i, system) in systems.enumerate() {
+        let seed = 10 + 2 * i as u8;
+        let folder = system.info().folder;
+        let header = system.dat_name().replace('&', "&amp;");
+        let d = if system.has_game_folders() {
+            // A CD: a cue sheet and a track per disc, in a game folder,
+            // with a playlist.
+            let one = disc("Duo (USA) (Disc 1)", seed);
+            let two = disc("Duo (USA) (Disc 2)", seed + 1);
+            for (n, (_, files)) in [&one, &two].into_iter().enumerate() {
+                for (name, data) in files {
+                    let ext = name.rsplit_once('.').unwrap().1;
+                    fs::write(input.join(format!("{folder} {n}.{ext}")), data).unwrap();
+                }
+            }
+            for n in [1, 2] {
+                for ext in ["bin", "cue"] {
+                    expected.push(format!(
+                        "roms/{folder}/Duo (USA)/Duo (USA) (Disc {n}).{ext}"
+                    ));
+                }
+            }
+            expected.push(format!("roms/{folder}/Duo (USA).m3u"));
+            redump_dat_for(&header, &[one, two])
+        } else {
+            // A DVD: one `.iso` per disc, straight in the system folder.
+            let one = umd("Duo (USA) (Disc 1)", seed);
+            let two = umd("Duo (USA) (Disc 2)", seed + 1);
+            for (n, (_, files)) in [&one, &two].into_iter().enumerate() {
+                fs::write(input.join(format!("{folder} {n}.iso")), &files[0].1).unwrap();
+            }
+            for n in [1, 2] {
+                expected.push(format!("roms/{folder}/Duo (USA) (Disc {n}).iso"));
+            }
+            redump_dat_for(&header, &[one, two])
+        };
+        assert_eq!(d.system, system);
+        assert_eq!(d.groups.len(), 1, "{system}");
+        dats.push(d);
+    }
+    assert!(dats.len() > 10);
+    let (_, p) = plan(&dats, &input, &Filter::default());
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    expected.sort();
+    assert_eq!(files_in(&out), expected);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

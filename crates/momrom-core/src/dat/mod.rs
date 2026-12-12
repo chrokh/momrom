@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 pub use download::{
     DatFolderError, DatsNeeded, NO_INTRO_DAILY_URL, Needed, check_dir, default_dir, needed,
 };
-pub use system::{DatGroup, System};
+pub use system::{DatGroup, Info, Media, NEWEST_RELEASE_YEAR, System};
 pub use tags::{ExcludableType, NameTags, Revision, UnknownType};
 
 /// Where users download No-Intro DATs. momrom only ever *tells* the user
