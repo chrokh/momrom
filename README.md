@@ -49,6 +49,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
+- **Ready for your handheld.** Games are unpacked from their archives and copied into `roms/<system>/` under their names from the DAT, and BIOS files into `bios/`. These are the folders Knulli, Batocera and similar front ends use, so you can copy both straight to the SD card.
 - **`clean --copy-leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
 - **Supported systems:** NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, Nintendo DS, Virtual Boy, Pokémon Mini, Neo Geo Pocket, Neo Geo Pocket Color, WonderSwan, WonderSwan Color, Atari 2600, Atari 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision, PlayStation and PSP.
 
@@ -67,24 +68,6 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
    The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip, 7z or rar, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
 4. **Run it for real** by dropping `--dry-run`. Run `momrom 1g1r --help` for every option.
-
-## What you get
-
-```
-collection/
-├── roms/snes/Space Station (Japan, USA).sfc
-├── roms/gba/...
-├── roms/psx/Quest (Europe).m3u
-├── roms/psx/Quest (Europe)/Quest (Europe) (Disc 1).cue, .bin, ...
-├── roms/psp/Quest (Europe).iso
-├── bios/gba_bios.bin, scph5501.bin, ...
-├── leftovers/        clean --copy-leftovers only: everything else, with its original folders
-├── momrom-games.csv
-├── momrom-files.csv
-└── momrom-incomplete.csv
-```
-
-`roms/` and `bios/` match the folders of handhelds such as Knulli.
 
 ## BIOS files
 
