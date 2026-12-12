@@ -643,10 +643,16 @@ fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait, open_pages:
         .collect();
     loop {
         let answer = prompt(match wait {
-            Wait::ForAny => "  Press Enter when they are there (s = stop) ",
-            Wait::ForAll => "  Press Enter when they are there (s = go on without them) ",
+            Wait::ForAny => "  Press Enter when they are there (q = quit) ",
+            Wait::ForAll => "  Press Enter when they are there (c = continue without them) ",
         });
-        if matches!(answer.as_deref(), None | Some("s" | "skip")) {
+        // One letter per prompt, for what it does: the first run can only
+        // quit, a later one goes on with the DATs it has.
+        let leave: &[&str] = match wait {
+            Wait::ForAny => &["q", "quit"],
+            Wait::ForAll => &["c", "continue"],
+        };
+        if answer.as_deref().is_none_or(|a| leave.contains(&a)) {
             println!();
             return loaded;
         }
