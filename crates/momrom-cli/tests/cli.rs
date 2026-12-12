@@ -29,9 +29,125 @@ fn help_lists_both_commands() {
 }
 
 #[test]
-fn dat_is_required() {
-    let out = momrom().args(["clean", "in", "out"]).output().unwrap();
+fn without_dats_the_input_is_looked_at_and_its_pages_listed() {
+    let dir = temp_dir("no-dats");
+    let input = dir.join("in");
+    std::fs::create_dir_all(input.join("psx")).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("psx").join("Quest (USA).cue"), b"x").unwrap();
+    let out = momrom()
+        .arg("clean")
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
     assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("needs DATs"), "{stdout}");
+    assert!(stdout.contains("SNES"), "{stdout}");
+    assert!(stdout.contains("1 file: in psx/"), "{stdout}");
+    assert!(stdout.contains("op=daily"), "{stdout}");
+    assert!(stdout.contains("redump.org/downloads"), "{stdout}");
+    assert!(
+        stdout.contains("BIOS DAT for Sony - PlayStation."),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Portable"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("run the same command again"), "{stderr}");
+    // Nothing is created without a terminal to ask on.
+    assert!(!dir.join("dats").exists());
+    assert!(!dir.join("out").exists());
+}
+
+#[test]
+fn without_dats_and_nothing_placed_every_page_is_listed() {
+    let dir = temp_dir("no-dats-unplaced");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("notes.txt"), b"x").unwrap();
+    let out = momrom()
+        .arg("clean")
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("op=daily"), "{stdout}");
+    assert!(stdout.contains("If you have PSP games"), "{stdout}");
+    assert!(stdout.contains("Sony - PlayStation Portable"), "{stdout}");
+}
+
+#[test]
+fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
+    let dir = temp_dir("missing-system");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("Old Game (Japan).sg"), b"efgh").unwrap();
+    std::fs::create_dir_all(input.join("PSX")).unwrap();
+    std::fs::write(input.join("PSX").join("Disc Game (USA).bin"), b"ijkl").unwrap();
+    std::fs::write(input.join("Other Disc (USA).iso"), b"mnop").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
+    let out = momrom()
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("no DAT for"), "{stdout}");
+    assert!(stdout.contains("SG-1000"), "{stdout}");
+    assert!(stdout.contains("1 file: .sg"), "{stdout}");
+    assert!(!stdout.contains(".sfc"), "{stdout}");
+    // What the extension shows, what only a folder name suggests, and the
+    // disc-based systems that can't be told apart by name are kept apart.
+    let needed = stdout.find("Very likely needed (").unwrap();
+    let probable = stdout.find("Probably needed").unwrap();
+    let discs = stdout
+        .find("Maybe needed, if you have disc-based games")
+        .unwrap();
+    assert!(needed < probable && probable < discs, "{stdout}");
+    assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
+    assert!(stdout[discs..].contains("PSP"), "{stdout}");
+    assert!(stdout.contains("If you have PSP games"), "{stdout}");
+    assert!(stdout.contains("run the same command again"), "{stdout}");
+}
+
+#[test]
+fn without_dat_the_dats_folder_next_to_the_input_is_used() {
+    let dir = temp_dir("dats-next-to-input");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
+    let out = momrom()
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("dats"), "{stdout}");
+    assert!(stdout.contains("✓ SNES"), "{stdout}");
+    assert!(!stdout.contains("without a DAT"), "{stdout}");
 }
 
 #[test]

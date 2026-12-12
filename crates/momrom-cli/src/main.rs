@@ -1,5 +1,6 @@
 //! `momrom`: a thin command-line layer over `momrom-core`.
 
+mod dats;
 mod ui;
 
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::process::ExitCode;
 use anstream::{eprintln, println};
 use clap::{Args, Parser, Subcommand};
 use momrom_core::TrafficLight;
-use momrom_core::dat::{self, Dat, ExcludableType, Loaded};
+use momrom_core::dat::{self, Dat, ExcludableType};
 use momrom_core::game_list::{self, GameList};
 use momrom_core::matching::{self, FileMatch, Index, MatchReport};
 use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
@@ -74,9 +75,12 @@ struct OneGameOneRomArgs {
 
 #[derive(Debug, Args)]
 struct CommonArgs {
-    /// A No-Intro Parent/Clone XML DAT (cartridges) or Redump DAT (discs), or a folder of them.
+    /// A No-Intro Parent/Clone XML DAT (cartridges) or Redump DAT (discs),
+    /// or a folder of them; zip files as downloaded work too. Without it,
+    /// momrom uses the folder `dats` next to the input folder, and offers to
+    /// open the download pages for the DATs your input needs.
     #[arg(long, value_name = "FILE|DIR")]
-    dat: PathBuf,
+    dat: Option<PathBuf>,
 
     /// Regions to allow, best first, e.g. `Europe,USA,World`. Required by
     /// `1g1r`, which also ranks by this order. In `clean`, a filter that is
@@ -140,143 +144,173 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let mut loaded = match dat::load(&args.dat) {
-        Ok(loaded) => loaded,
-        Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
-            return ExitCode::FAILURE;
-        }
-    };
-    print_dats(&args.dat, &loaded);
-
-    // 1g1r ranks by region and language, and which come first is the
-    // user's call: there are no defaults. Checked once the DATs are read,
-    // so the error can list what they contain, but before scanning.
-    if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
-        let list = |set: std::collections::BTreeSet<String>| {
-            set.into_iter().collect::<Vec<_>>().join(", ")
-        };
-        let (what, example, known) = match (&args.regions, &args.languages) {
-            (None, None) => (
-                "the regions and languages",
-                "--regions Europe,USA,World --languages Sv,En",
-                vec![
-                    ("Regions", list(dat::regions_in(&loaded.dats))),
-                    ("Languages", select::language_list(&loaded.dats).join(", ")),
-                ],
-            ),
-            (None, _) => (
-                "the regions",
-                "--regions Europe,USA,World",
-                vec![("Regions", list(dat::regions_in(&loaded.dats)))],
-            ),
-            _ => (
-                "the languages",
-                "--languages Sv,En",
-                vec![("Languages", select::language_list(&loaded.dats).join(", "))],
-            ),
-        };
-        eprintln!(
-            "{} 1g1r needs {what} you want, best first, e.g. {example}",
-            paint(ERROR, "✗ error:")
-        );
-        for (name, values) in known {
-            eprintln!("  {name} in your DATs: {}", ui::safe(values));
-        }
+    let Some(mut dats) = dats::load(args.dat.as_deref(), &args.input, &args.output) else {
         return ExitCode::FAILURE;
-    }
-
-    let regions = match &args.regions {
-        None => None,
-        Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
-            Ok(r) => Some(r),
-            Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
-                return ExitCode::FAILURE;
-            }
-        },
     };
+    // The user may add DATs after the scan (see `dats::missing`); the run
+    // then starts over from here, before anything is written.
+    loop {
+        let mut loaded = dat::Loaded {
+            dats: dats.loaded.dats.clone(),
+            skipped: Vec::new(),
+            unused_in_zips: 0,
+        };
 
-    let languages = match &args.languages {
-        None => None,
-        Some(given) => match select::resolve_languages(given, &loaded.dats) {
-            Ok(l) => Some(l),
-            Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
-                return ExitCode::FAILURE;
+        // The first run, with no DATs yet: look at the input (names only,
+        // since nothing can be recognized), so the pages offered fit it.
+        if loaded.dats.is_empty() {
+            let index = Index::new(&[]);
+            println!();
+            let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
+                Ok(report) => report,
+                Err(e) => {
+                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let matched = matching::match_files(&[], &index, &report);
+            match dats::first_run(&dats, &args.input, &matched) {
+                Some(new) => {
+                    dats.loaded = new;
+                    continue;
+                }
+                None => return ExitCode::FAILURE,
             }
-        },
-    };
-    // 1g1r --games: cut the DATs down to the games on the list, before
-    // scanning, so only files that can be one of them are read.
-    if let Some(path) = games {
-        match pick_games(path, &loaded.dats) {
-            Some(dats) => loaded.dats = dats,
-            None => return ExitCode::FAILURE,
         }
-    }
 
-    let index = Index::new(&loaded.dats);
-    println!();
-    let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
-        Ok(report) => report,
-        Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+        // 1g1r ranks by region and language, and which come first is the
+        // user's call: there are no defaults. Checked once the DATs are read,
+        // so the error can list what they contain, but before scanning.
+        if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
+            let list = |set: std::collections::BTreeSet<String>| {
+                set.into_iter().collect::<Vec<_>>().join(", ")
+            };
+            let (what, example, known) = match (&args.regions, &args.languages) {
+                (None, None) => (
+                    "the regions and languages",
+                    "--regions Europe,USA,World --languages Sv,En",
+                    vec![
+                        ("Regions", list(dat::regions_in(&loaded.dats))),
+                        ("Languages", select::language_list(&loaded.dats).join(", ")),
+                    ],
+                ),
+                (None, _) => (
+                    "the regions",
+                    "--regions Europe,USA,World",
+                    vec![("Regions", list(dat::regions_in(&loaded.dats)))],
+                ),
+                _ => (
+                    "the languages",
+                    "--languages Sv,En",
+                    vec![("Languages", select::language_list(&loaded.dats).join(", "))],
+                ),
+            };
+            eprintln!(
+                "{} 1g1r needs {what} you want, best first, e.g. {example}",
+                paint(ERROR, "✗ error:")
+            );
+            for (name, values) in known {
+                eprintln!("  {name} in your DATs: {}", ui::safe(values));
+            }
             return ExitCode::FAILURE;
         }
-    };
 
-    let matched = matching::match_files(&loaded.dats, &index, &report);
-    println!();
-    print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
+        let regions = match &args.regions {
+            None => None,
+            Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
 
-    let filter = Filter {
-        regions,
-        include: args.include.clone(),
-        languages,
-    };
-    let (mut plan, choices) = match order {
-        Some(order) => {
-            let ranking = Ranking {
-                order,
-                regions: filter.regions.clone().unwrap_or_default(),
-                languages: filter.languages.clone().unwrap_or_default(),
-            };
-            let choices = if games.is_some() {
-                select::select_listed(&loaded.dats, &matched, &filter, &ranking)
-            } else {
-                select::select(&loaded.dats, &matched, &filter, &ranking)
-            };
-            let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);
-            (plan, Some(choices))
+        let languages = match &args.languages {
+            None => None,
+            Some(given) => match select::resolve_languages(given, &loaded.dats) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+        // 1g1r --games: cut the DATs down to the games on the list, before
+        // scanning, so only files that can be one of them are read.
+        if let Some(path) = games {
+            match pick_games(path, &loaded.dats) {
+                Some(dats) => loaded.dats = dats,
+                None => return ExitCode::FAILURE,
+            }
         }
-        None => (
-            output::plan_clean(&loaded.dats, &report, &matched, &filter),
-            None,
-        ),
-    };
-    plan.game_list = games.is_some();
-    // clean --copy-leftovers: what is not in the collection goes to leftovers/,
-    // so the input can be deleted. Without it, only count what is left behind.
-    let mut left_behind = 0;
-    if choices.is_none() {
-        output::plan_leftovers(&mut plan, &args.input, &report, &matched);
-        if !leftovers {
-            left_behind = plan.leftovers.len() + plan.leftovers_skipped.len();
-            plan.leftovers.clear();
-            plan.leftovers_skipped.clear();
+
+        let index = Index::new(&loaded.dats);
+        println!();
+        let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
+            Ok(report) => report,
+            Err(e) => {
+                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                return ExitCode::FAILURE;
+            }
+        };
+
+        let matched = matching::match_files(&loaded.dats, &index, &report);
+        println!();
+        print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
+        if let Some(new) = dats::missing(&dats, &args.input, &matched) {
+            dats.loaded = new;
+            continue;
         }
+
+        let filter = Filter {
+            regions,
+            include: args.include.clone(),
+            languages,
+        };
+        let (mut plan, choices) = match order {
+            Some(order) => {
+                let ranking = Ranking {
+                    order,
+                    regions: filter.regions.clone().unwrap_or_default(),
+                    languages: filter.languages.clone().unwrap_or_default(),
+                };
+                let choices = if games.is_some() {
+                    select::select_listed(&loaded.dats, &matched, &filter, &ranking)
+                } else {
+                    select::select(&loaded.dats, &matched, &filter, &ranking)
+                };
+                let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);
+                (plan, Some(choices))
+            }
+            None => (
+                output::plan_clean(&loaded.dats, &report, &matched, &filter),
+                None,
+            ),
+        };
+        plan.game_list = games.is_some();
+        // clean --copy-leftovers: what is not in the collection goes to leftovers/,
+        // so the input can be deleted. Without it, only count what is left behind.
+        let mut left_behind = 0;
+        if choices.is_none() {
+            output::plan_leftovers(&mut plan, &args.input, &report, &matched);
+            if !leftovers {
+                left_behind = plan.leftovers.len() + plan.leftovers_skipped.len();
+                plan.leftovers.clear();
+                plan.leftovers_skipped.clear();
+            }
+        }
+        println!();
+        return copy_files(
+            args,
+            left_behind,
+            &loaded.dats,
+            &report,
+            &matched,
+            &plan,
+            choices.as_deref(),
+        );
     }
-    println!();
-    copy_files(
-        args,
-        left_behind,
-        &loaded.dats,
-        &report,
-        &matched,
-        &plan,
-        choices.as_deref(),
-    )
 }
 
 /// Copy (or, with --dry-run, only plan), then print totals per system.
@@ -977,112 +1011,6 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
                 names.join(", ")
             );
             None
-        }
-    }
-}
-
-fn print_dats(path: &std::path::Path, loaded: &Loaded) {
-    println!(
-        "{}  {}",
-        paint(BOLD, "📚 DATs"),
-        paint(DIM, ui::safe(path.display()))
-    );
-
-    let width = loaded
-        .dats
-        .iter()
-        .map(|d| d.system.short_name().len())
-        .max()
-        .unwrap_or(0);
-    for d in &loaded.dats {
-        let file = d
-            .source
-            .iter()
-            .chain(&d.also_read)
-            .filter_map(|p| p.file_name())
-            .map(|f| ui::safe(f.to_string_lossy()))
-            .collect::<Vec<_>>()
-            .join(" + ");
-        let mut line = format!(
-            "  {} {}  {:>13}  {:>14}  {}",
-            paint(OK, "✓"),
-            paint(BOLD, format!("{:<width$}", d.system.short_name())),
-            ui::plural(d.groups.len(), "game", "games"),
-            ui::plural(d.games.len(), "version", "versions"),
-            paint(DIM, file),
-        );
-        if !d.warnings.is_empty() {
-            let notes = ui::plural(d.warnings.len(), "note", "notes");
-            line.push_str(&format!("  {}", paint(WARN, format!("⚠ {notes}"))));
-        }
-        println!("{line}");
-    }
-    if loaded.dats.iter().any(|d| !d.warnings.is_empty()) {
-        println!(
-            "  {}",
-            paint(
-                DIM,
-                "⚠ notes are small gaps in No-Intro's data that momrom works around."
-            )
-        );
-    }
-    // The headered NES DAT's checksums include the iNES header, so files
-    // without one cannot match it.
-    if let Some(d) = loaded
-        .dats
-        .iter()
-        .find(|d| d.form == dat::DatForm::Headered)
-    {
-        println!(
-            "  {}",
-            paint(
-                WARN,
-                format!(
-                    "⚠ {}: this is the headered DAT, so files without a header are not recognized. The headerless DAT recognizes both.",
-                    d.system.short_name()
-                )
-            )
-        );
-    }
-    // momrom never decrypts anything, so each Nintendo DS DAT recognizes
-    // only files in its own form; both together recognize both.
-    if let Some(d) = loaded
-        .dats
-        .iter()
-        .find(|d| d.form == dat::DatForm::Encrypted)
-    {
-        println!(
-            "  {}",
-            paint(
-                WARN,
-                format!(
-                    "⚠ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted: put the decrypted DAT next to it to recognize those too.",
-                    d.system.short_name()
-                )
-            )
-        );
-    }
-
-    if !loaded.skipped.is_empty() {
-        println!();
-        println!(
-            "  {} {}",
-            paint(DIM, "✗"),
-            paint(
-                DIM,
-                format!(
-                    "Skipped {}:",
-                    ui::plural(loaded.skipped.len(), "file", "files")
-                )
-            )
-        );
-        for s in &loaded.skipped {
-            let file = s
-                .path
-                .file_name()
-                .map(|f| ui::safe(f.to_string_lossy()))
-                .unwrap_or_default();
-            println!("    {}  {}", file, paint(DIM, ui::safe(s.short_reason())));
         }
     }
 }

@@ -76,49 +76,6 @@ impl GameList {
     }
 }
 
-/// Names momrom accepts for a system in a game list, besides its folder
-/// name, its DAT name and its short name. Compared ignoring case, spaces
-/// and punctuation.
-const SYSTEM_ALIASES: &[(System, &[&str])] = &[
-    (
-        System::Nes,
-        &["Nintendo Entertainment System", "Famicom", "FC"],
-    ),
-    (
-        System::Snes,
-        &["Super Nintendo", "Super NES", "Super Famicom", "SFC"],
-    ),
-    (
-        System::MegaDrive,
-        &[
-            "Genesis",
-            "Sega Genesis",
-            "Sega Mega Drive",
-            "MD",
-            "Mega Drive - Genesis",
-        ],
-    ),
-    (System::GameBoy, &["GB", "Gameboy"]),
-    (
-        System::GameBoyColor,
-        &["GBC", "Gameboy Color", "Game Boy Colour", "Gameboy Colour"],
-    ),
-    (System::GameBoyAdvance, &["GBA", "Gameboy Advance"]),
-    (System::Nintendo64, &["N64"]),
-    (System::NintendoDs, &["DS", "NDS"]),
-    (
-        System::PlayStation,
-        &[
-            "PSX",
-            "PS1",
-            "PS",
-            "PSOne",
-            "PlayStation 1",
-            "Sony PlayStation",
-        ],
-    ),
-];
-
 /// Every name momrom accepts for `system` in a game list: its output folder
 /// name first (`snes`), then its DAT name, short name and aliases.
 pub fn system_names(system: System) -> Vec<&'static str> {
@@ -127,9 +84,7 @@ pub fn system_names(system: System) -> Vec<&'static str> {
         system.dat_name(),
         system.short_name(),
     ];
-    if let Some((_, aliases)) = SYSTEM_ALIASES.iter().find(|(s, _)| *s == system) {
-        names.extend(aliases.iter().copied());
-    }
+    names.extend(system.info().aliases.iter().copied());
     names
 }
 
@@ -145,6 +100,29 @@ pub fn system_from_name(name: &str) -> Option<System> {
     System::ALL
         .into_iter()
         .find(|&s| system_names(s).iter().any(|n| squash(n) == wanted))
+}
+
+/// The system a folder is named after, more strictly than
+/// [`system_from_name`]: spaces, `-`, `_` and `.` count as one separator
+/// rather than nothing, so an alphabetical folder such as `P - S` is not
+/// the short name `PS`. Case is ignored.
+pub(crate) fn system_from_folder_name(name: &str) -> Option<System> {
+    let wanted = words(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    System::ALL
+        .into_iter()
+        .find(|&s| system_names(s).iter().any(|n| words(n) == wanted))
+}
+
+/// Lower case, with runs of spaces and `-_.` made one space.
+fn words(s: &str) -> String {
+    s.split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '.'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The closest system name to `name`, for a suggestion.

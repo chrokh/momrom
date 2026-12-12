@@ -25,6 +25,7 @@
 
 pub mod dat;
 pub mod game_list;
+pub mod guess;
 pub mod matching;
 pub mod output;
 pub mod scan;

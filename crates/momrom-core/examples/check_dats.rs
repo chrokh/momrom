@@ -338,9 +338,8 @@ fn check_groups(d: &Dat) -> Vec<String> {
             problems.push(format!("`{}` is in {n} groups", d.games[i].name));
         }
     }
-    if d.groups.len() == d.games.len() {
-        problems.push("no clones at all; is this really a P/C DAT?".to_string());
-    }
+    // A DAT with no clones at all is fine when its name says it is the P/C
+    // set (a small system can have only parents); `load` checks that.
     // BIOS entries skip selection, so they need no region; Redump's BIOS
     // entries have short names with none (`ps-30a`).
     for game in d.games.iter().filter(|g| !g.is_bios) {

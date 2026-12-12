@@ -164,7 +164,7 @@ pub fn check_folders(input: &Path, output: &Path) -> Result<(), FolderError> {
 
 /// The real path of `path`, which may not exist yet: the longest existing
 /// ancestor is resolved, and the rest is added without following anything.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut rest = Vec::new();
     let mut existing = absolute.as_path();
@@ -859,39 +859,10 @@ pub fn system_folder(dat: &Dat) -> &'static str {
     folder_of(dat.system)
 }
 
-/// The folder a system's games go in, under `roms/`: Knulli's name.
+/// The folder a system's games go in, under `roms/`: Batocera's (and
+/// Knulli's) name, from the system table.
 pub fn folder_of(system: System) -> &'static str {
-    match system {
-        System::Nes => "nes",
-        System::Snes => "snes",
-        System::MegaDrive => "megadrive",
-        System::GameBoy => "gb",
-        System::GameBoyColor => "gbc",
-        System::GameBoyAdvance => "gba",
-        System::Nintendo64 => "n64",
-        System::NintendoDs => "nds",
-        System::MasterSystem => "mastersystem",
-        System::GameGear => "gamegear",
-        System::PcEngine => "pcengine",
-        System::NeoGeoPocket => "ngp",
-        System::NeoGeoPocketColor => "ngpc",
-        System::WonderSwan => "wswan",
-        System::WonderSwanColor => "wswanc",
-        System::Sg1000 => "sg1000",
-        System::Sega32x => "sega32x",
-        System::SuperGrafx => "supergrafx",
-        System::VirtualBoy => "virtualboy",
-        System::PokemonMini => "pokemini",
-        System::Atari2600 => "atari2600",
-        System::Atari5200 => "atari5200",
-        System::ColecoVision => "colecovision",
-        System::Intellivision => "intellivision",
-        System::Vectrex => "vectrex",
-        System::Odyssey2 => "odyssey2",
-        System::Supervision => "supervision",
-        System::PlayStation => "psx",
-        System::Psp => "psp",
-    }
+    system.info().folder
 }
 
 /// `name` if it is a single, plain file name that is valid on Windows,
