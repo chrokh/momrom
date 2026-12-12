@@ -481,14 +481,14 @@ fn print_dats(path: &Path, loaded: &Loaded) {
     if loaded.dats.is_empty() {
         println!("  {}", paint(DIM, "No DATs yet."));
     }
-    if loaded.unused_in_zips > 0 {
+    if !loaded.dats.is_empty() {
         println!(
             "  {}",
             paint(
                 DIM,
                 format!(
-                    "Left out {} in zip files: other systems, sets and forms.",
-                    ui::plural(loaded.unused_in_zips, "other DAT", "other DATs")
+                    "Ready: DATs for {}.",
+                    ui::plural(loaded.dats.len(), "system", "systems")
                 )
             )
         );
