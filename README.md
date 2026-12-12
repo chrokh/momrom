@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/momrom-dark.svg">
-    <img src="assets/momrom.svg" width="160" alt="momrom logo: four cartridges fanned out like playing cards, red, orange, yellow and a green one with a check mark in front">
+    <img src="assets/momrom.svg" width="160" alt="momrom logo: four game cartridges fanned out, red, orange, yellow and a green one with a check mark in front">
   </picture>
 </p>
 
