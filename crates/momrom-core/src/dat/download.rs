@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use super::{Dat, DatGroup, System};
 
 /// No-Intro's daily pack: every No-Intro DAT in one zip. The user picks
-/// "P/C XML", then Request, then Download.
+/// the type "P/C", then Request, then Download.
 pub const NO_INTRO_DAILY_URL: &str =
-    "https://datomatic.no-intro.org/index.php?page=download&op=daily&s=64";
+    "https://datomatic.no-intro.org/index.php?page=download&op=daily";
 
 /// A DAT the user needs and does not have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
