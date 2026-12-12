@@ -88,6 +88,9 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     std::fs::create_dir_all(&input).unwrap();
     std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
     std::fs::write(input.join("Old Game (Japan).sg"), b"efgh").unwrap();
+    std::fs::create_dir_all(input.join("PSX")).unwrap();
+    std::fs::write(input.join("PSX").join("Disc Game (USA).bin"), b"ijkl").unwrap();
+    std::fs::write(input.join("Other Disc (USA).iso"), b"mnop").unwrap();
     std::fs::create_dir_all(dir.join("dats")).unwrap();
     std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
     let out = momrom()
@@ -107,6 +110,15 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     assert!(stdout.contains("SG-1000"), "{stdout}");
     assert!(stdout.contains("1 file: .sg"), "{stdout}");
     assert!(!stdout.contains(".sfc"), "{stdout}");
+    // What the extension shows, what only a folder name suggests, and the
+    // disc-based systems that can't be told apart by name are kept apart.
+    let needed = stdout.find("Needed (").unwrap();
+    let probable = stdout.find("Probably needed").unwrap();
+    let discs = stdout.find("If you have disc-based games").unwrap();
+    assert!(needed < probable && probable < discs, "{stdout}");
+    assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
+    assert!(stdout[discs..].contains("PSP"), "{stdout}");
+    assert!(stdout.contains("If you have PSP games"), "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
 }
 

@@ -76,7 +76,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     println!("  {}", paint(DIM, WHY_DATS));
     if !offer.every {
         println!();
-        println!("  Your input seems to have games for:");
+        println!("  What the names in your input point to:");
         print_offer(&guess, &offer, INFO, "•");
     }
     let folder = dats.folder.as_deref()?;
@@ -111,21 +111,39 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     None
 }
 
-/// The DATs to offer, from a guess: those missing for the systems found,
-/// and, where disc images could not be placed, those of every disc-based
-/// system without a DAT, as "maybe".
+/// The DATs to offer, from a guess, in three kinds (see [`Tier`]).
 struct Offer {
     needed: DatsNeeded,
-    /// Disc-based systems offered only because of disc images that no
-    /// folder places.
+    /// Systems that only folder names point to.
+    probable: Vec<System>,
+    /// Disc-based systems offered only because disc images can't be told
+    /// apart by name: every one without a DAT that nothing else points to.
     maybe: Vec<System>,
     /// Nothing was placed at all (the first run): every page is offered.
     every: bool,
 }
 
+/// How sure momrom is that a DAT is needed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tier {
+    /// Files have an extension that only this system uses (or the
+    /// system's main DAT is there and its BIOS DAT is not).
+    Sure,
+    /// Only the names of the folders files are in point to it.
+    Probable,
+    /// A disc-based system: only if the user has games for it.
+    Maybe,
+}
+
 impl Offer {
     fn new(guess: &Guess, dats: &[dat::Dat]) -> Offer {
         let found: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
+        let probable: Vec<System> = guess
+            .systems
+            .iter()
+            .filter(|f| f.by_extension.is_empty())
+            .map(|f| f.system)
+            .collect();
         // A system with a DAT but not its BIOS DAT needs that one too,
         // whatever the files say.
         let mut systems: Vec<System> = found
@@ -137,8 +155,9 @@ impl Offer {
             .unplaced
             .keys()
             .any(|e| DISC_EXTENSIONS.contains(&e.as_str()));
+        let every = dats.is_empty() && found.is_empty();
         let mut maybe = Vec::new();
-        if unplaced_discs {
+        if unplaced_discs || every {
             maybe = System::ALL
                 .into_iter()
                 .filter(|s| s.dat_group() == dat::DatGroup::Redump)
@@ -146,23 +165,29 @@ impl Offer {
                 .collect();
             systems.extend(&maybe);
         }
-        let every = dats.is_empty() && found.is_empty();
         if every {
             systems = System::ALL.to_vec();
-            maybe = System::ALL
-                .into_iter()
-                .filter(|s| s.dat_group() == dat::DatGroup::Redump)
-                .collect();
         }
         Offer {
             needed: dat::needed(systems, dats),
+            probable,
             maybe,
             every,
         }
     }
 
+    fn tier(&self, system: System) -> Tier {
+        if self.maybe.contains(&system) {
+            Tier::Maybe
+        } else if self.probable.contains(&system) {
+            Tier::Probable
+        } else {
+            Tier::Sure
+        }
+    }
+
     fn is_maybe(&self, system: System) -> bool {
-        self.maybe.contains(&system)
+        self.tier(system) == Tier::Maybe
     }
 }
 
@@ -208,7 +233,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         paint(
             WARN,
             format!(
-                "⚠ {} not recognized. Some seem to be games for systems you have no DAT for:",
+                "⚠ {} not recognized. Some may be games for systems you have no DAT for.",
                 ui::plural(matched.unknown.len(), "file was", "files were")
             )
         )
@@ -396,8 +421,9 @@ fn why(guess: &Guess, system: System) -> String {
     )
 }
 
-/// One line per DAT offered, with the files that point to it; then the
-/// disc images that could not be placed.
+/// The DATs offered, in up to three parts: those the files' extensions
+/// show are needed, those only folder names point to, and the disc-based
+/// systems momrom cannot tell apart by name.
 fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) {
     let width = offer
         .needed
@@ -405,25 +431,72 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
         .map(|n| needed_name(n).len())
         .max()
         .unwrap_or(0);
-    let unplaced: usize = guess.unplaced.values().sum();
-    for n in offer.needed.all() {
-        let maybe = offer.is_maybe(n.system);
+    let line = |n: &Needed, color: anstyle::Style, mark: &str| {
         let why = if n.bios {
-            format!("needed along with the {} DAT", n.system.short_name())
-        } else if maybe {
-            "maybe: only if some of the disc images below are its games".to_string()
+            format!("along with the {} DAT", n.system.short_name())
         } else {
             why(guess, n.system)
         };
-        let (color, mark) = if maybe { (DIM, "?") } else { (color, mark) };
         println!(
-            "  {} {}  {}",
+            "    {} {}  {}",
             paint(color, mark),
             paint(BOLD, format!("{:<width$}", needed_name(n))),
             paint(DIM, why)
         );
+    };
+    let of = |tier: Tier| -> Vec<&Needed> {
+        offer
+            .needed
+            .all()
+            .filter(|n| offer.tier(n.system) == tier)
+            .collect()
+    };
+    let sure = of(Tier::Sure);
+    if !sure.is_empty() {
+        println!();
+        println!("  Needed (file types that only these systems use):");
+        for n in sure {
+            line(n, color, mark);
+        }
     }
-    if unplaced > 0 {
+    let probable = of(Tier::Probable);
+    if !probable.is_empty() {
+        println!();
+        println!("  Probably needed (only the folder names point to them):");
+        for n in probable {
+            line(n, WARN, "?");
+        }
+    }
+    let unplaced: usize = guess.unplaced.values().sum();
+    let maybe = of(Tier::Maybe);
+    if !maybe.is_empty() {
+        println!();
+        println!("  If you have disc-based games:");
+        if unplaced > 0 {
+            let exts: Vec<String> = guess.unplaced.keys().map(|e| format!(".{e}")).collect();
+            println!(
+                "    {}",
+                paint(
+                    DIM,
+                    format!(
+                        "momrom can't tell from the name which system a disc image is for ({}: {}).",
+                        ui::plural(unplaced, "file", "files"),
+                        ui::safe(exts.join(", "))
+                    )
+                )
+            );
+        }
+        println!(
+            "    {}",
+            paint(
+                DIM,
+                "If you have games for any of these systems, download their DATs too:"
+            )
+        );
+        let names: Vec<String> = maybe.iter().map(|n| needed_name(n)).collect();
+        println!("    {}", names.join(", "));
+    } else if unplaced > 0 {
+        println!();
         print_unplaced(guess);
     }
 }
