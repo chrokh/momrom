@@ -997,10 +997,12 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
     for d in &loaded.dats {
         let file = d
             .source
-            .as_deref()
-            .and_then(|p| p.file_name())
+            .iter()
+            .chain(&d.also_read)
+            .filter_map(|p| p.file_name())
             .map(|f| ui::safe(f.to_string_lossy()))
-            .unwrap_or_default();
+            .collect::<Vec<_>>()
+            .join(" + ");
         let mut line = format!(
             "  {} {}  {:>13}  {:>14}  {}",
             paint(OK, "✓"),
@@ -1037,6 +1039,24 @@ fn print_dats(path: &std::path::Path, loaded: &Loaded) {
                 WARN,
                 format!(
                     "⚠ {}: this is the headered DAT, so files without a header are not recognized. The headerless DAT recognizes both.",
+                    d.system.short_name()
+                )
+            )
+        );
+    }
+    // momrom never decrypts anything, so each Nintendo DS DAT recognizes
+    // only files in its own form; both together recognize both.
+    if let Some(d) = loaded
+        .dats
+        .iter()
+        .find(|d| d.form == dat::DatForm::Encrypted)
+    {
+        println!(
+            "  {}",
+            paint(
+                WARN,
+                format!(
+                    "⚠ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted: put the decrypted DAT next to it to recognize those too.",
                     d.system.short_name()
                 )
             )

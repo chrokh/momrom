@@ -31,6 +31,7 @@ pub enum System {
     GameBoyAdvance,
     Nintendo64,
     Nintendo64Dd,
+    NintendoDs,
     MasterSystem,
     GameGear,
     PcEngine,
@@ -134,7 +135,7 @@ pub struct Info {
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 63] = [
+    pub const ALL: [System; 64] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
@@ -143,6 +144,7 @@ impl System {
         System::GameBoyAdvance,
         System::Nintendo64,
         System::Nintendo64Dd,
+        System::NintendoDs,
         System::MasterSystem,
         System::GameGear,
         System::PcEngine,
@@ -212,6 +214,7 @@ impl System {
             System::GameBoyAdvance => Info { dat_name: "Nintendo - Game Boy Advance", other_dat_names: &[], short_name: "Game Boy Advance", folder: "gba", media: Media::Cartridge, released: 2001, aliases: &["GBA", "Gameboy Advance"] },
             System::Nintendo64 => Info { dat_name: "Nintendo - Nintendo 64", other_dat_names: &[], short_name: "Nintendo 64", folder: "n64", media: Media::Cartridge, released: 1996, aliases: &["N64"] },
             System::Nintendo64Dd => Info { dat_name: "Nintendo - Nintendo 64DD", other_dat_names: &[], short_name: "64DD", folder: "n64dd", media: Media::Cartridge, released: 1999, aliases: &["N64DD", "Nintendo 64DD"] },
+            System::NintendoDs => Info { dat_name: "Nintendo - Nintendo DS", other_dat_names: &[], short_name: "Nintendo DS", folder: "nds", media: Media::Cartridge, released: 2004, aliases: &["DS", "NDS"] },
             System::MasterSystem => Info { dat_name: "Sega - Master System - Mark III", other_dat_names: &[], short_name: "Master System", folder: "mastersystem", media: Media::Cartridge, released: 1985, aliases: &["SMS", "Sega Master System", "Mark III"] },
             System::GameGear => Info { dat_name: "Sega - Game Gear", other_dat_names: &[], short_name: "Game Gear", folder: "gamegear", media: Media::Cartridge, released: 1990, aliases: &["GG", "Sega Game Gear"] },
             System::PcEngine => Info { dat_name: "NEC - PC Engine - TurboGrafx-16", other_dat_names: &[], short_name: "PC Engine", folder: "pcengine", media: Media::Cartridge, released: 1987, aliases: &["TurboGrafx-16", "TurboGrafx", "TG16", "PCE"] },
@@ -312,9 +315,18 @@ impl System {
 
     /// Identify a system from a DAT header name. Trailing parenthesized
     /// suffixes are ignored, e.g. `Nintendo - Nintendo Entertainment System
-    /// (Headered) (Parent-Clone)` is NES.
+    /// (Headered) (Parent-Clone)` is NES, except those that name another
+    /// set of files under the system's name, such as `Nintendo - Nintendo
+    /// DS (Download Play)`: those are not supported.
     pub fn from_header_name(name: &str) -> Option<System> {
         let base = strip_paren_suffixes(name);
+        if name[base.len()..]
+            .split(['(', ')'])
+            .map(str::trim)
+            .any(|suffix| OTHER_SETS.iter().any(|s| s.eq_ignore_ascii_case(suffix)))
+        {
+            return None;
+        }
         System::ALL.into_iter().find(|s| {
             s.dat_name().eq_ignore_ascii_case(base)
                 || s.info()
@@ -330,6 +342,17 @@ impl fmt::Display for System {
         f.write_str(self.dat_name())
     }
 }
+
+/// DAT header suffixes that name a set of files other than the system's
+/// games, e.g. `Nintendo - Nintendo DS (Download Play)` (games sent to a
+/// console without a cartridge) or `Nintendo - Game Boy Advance (Video)`.
+const OTHER_SETS: &[&str] = &[
+    "Download Play",
+    "Multiboot",
+    "e-Reader",
+    "Play-Yan",
+    "Video",
+];
 
 /// `"Foo (A) (B)"` -> `"Foo"`.
 fn strip_paren_suffixes(mut s: &str) -> &str {
@@ -527,5 +550,28 @@ mod tests {
         assert!(!System::PlayStation2.has_game_folders());
         assert!(!System::Snes.is_disc());
         assert_eq!(System::GameCube.dat_group(), DatGroup::Redump);
+    }
+
+    #[test]
+    fn identifies_both_ds_forms_but_not_other_sets() {
+        for name in [
+            "Nintendo - Nintendo DS (Decrypted) (Parent-Clone)",
+            "Nintendo - Nintendo DS (Encrypted) (Parent-Clone)",
+            "Nintendo - Nintendo DS",
+        ] {
+            assert_eq!(System::from_header_name(name), Some(System::NintendoDs));
+        }
+        assert_eq!(
+            System::from_header_name("Nintendo - Nintendo DSi (Decrypted)"),
+            None
+        );
+        assert_eq!(
+            System::from_header_name("Nintendo - Nintendo DS (Download Play) (Parent-Clone)"),
+            None
+        );
+        assert_eq!(
+            System::from_header_name("Nintendo - Game Boy Advance (Multiboot) (Parent-Clone)"),
+            None
+        );
     }
 }

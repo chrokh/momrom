@@ -225,6 +225,7 @@ fn rom(game: &str, r: &Block) -> Result<Rom, DatError> {
         sha1,
         status,
         generated: None,
+        other_form_of: None,
     })
 }
 

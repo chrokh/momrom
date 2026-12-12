@@ -86,7 +86,9 @@ fn main() -> ExitCode {
     };
     let dats = loaded.dats;
 
-    // One line per DAT: system, games, versions, file, notes.
+    // One line per system: games, versions, notes; then its DAT files,
+    // one per line (a BIOS DAT or the other Nintendo DS DAT can be read
+    // along with the main one).
     let name_width = dats
         .iter()
         .map(|d| d.system.short_name().len())
@@ -102,27 +104,25 @@ fn main() -> ExitCode {
         .map(|d| count(d.games.len()).len())
         .max()
         .unwrap_or(0);
-    let file_width = dats
-        .iter()
-        .map(|d| file_name(d).chars().count())
-        .max()
-        .unwrap_or(0);
     let mut problems = Vec::new();
     for d in &dats {
         // Pad before painting: color codes would break `{:width$}`.
         let mut line = format!(
-            "  {} {}  {:>games_width$} games  {:>versions_width$} versions  {}",
+            "  {} {}  {:>games_width$} games  {:>versions_width$} versions",
             paint(OK, "✓"),
             paint(BOLD, format!("{:name_width$}", d.system.short_name())),
             count(d.groups.len()),
             count(d.games.len()),
-            paint(DIM, format!("{:file_width$}", file_name(d))),
         );
         if !d.warnings.is_empty() {
             line.push_str(&format!(
                 "  {}",
                 paint(WARN, format!("⚠ {}", plural(d.warnings.len(), "note")))
             ));
+        }
+        println!("{line}");
+        for file in file_names(d) {
+            println!("      {}", paint(DIM, file));
         }
         if d.system.is_disc() {
             // How many cue sheets momrom can write itself, so the user's own
@@ -132,8 +132,8 @@ fn main() -> ExitCode {
             let (total, written) = cues.fold((0, 0), |(t, w), r| {
                 (t + 1, w + usize::from(r.generated.is_some()))
             });
-            line.push_str(&format!(
-                "  {}",
+            println!(
+                "      {}",
                 paint(
                     DIM,
                     format!(
@@ -142,9 +142,8 @@ fn main() -> ExitCode {
                         count(total)
                     )
                 )
-            ));
+            );
         }
-        println!("{line}");
         for p in check_groups(d) {
             problems.push(format!("{}: {p}", d.system.short_name()));
         }
@@ -172,7 +171,13 @@ fn main() -> ExitCode {
     if problems.is_empty() {
         println!(
             "{}",
-            paint(OK, format!("✓ {} ready to use.", plural(dats.len(), "DAT")))
+            paint(
+                OK,
+                format!(
+                    "✓ {} ready to use.",
+                    plural(dats.iter().map(|d| file_names(d).len()).sum(), "DAT")
+                )
+            )
         );
         if dats.iter().any(|d| !d.warnings.is_empty()) {
             println!(
@@ -199,12 +204,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn file_name(d: &Dat) -> String {
+/// The DAT files read for a system, the main one first.
+fn file_names(d: &Dat) -> Vec<String> {
     d.source
-        .as_deref()
-        .and_then(|p| p.file_name())
+        .iter()
+        .chain(&d.also_read)
+        .filter_map(|p| p.file_name())
         .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .collect()
 }
 
 fn plural(n: usize, word: &str) -> String {

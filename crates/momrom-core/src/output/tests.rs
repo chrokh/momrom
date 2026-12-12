@@ -1128,6 +1128,174 @@ fn nintendo_64_files_in_any_byte_order_are_copied_unchanged() {
 }
 
 #[test]
+fn each_nintendo_ds_dat_recognizes_files_in_its_own_form() {
+    // A synthetic Nintendo DS ROM in both forms: the same bytes, except
+    // for the secure area (0x4000..0x4800), which only the encrypted form
+    // has encrypted. Made-up bytes stand in for both.
+    let decrypted = rom(0x8000, 90);
+    let mut encrypted = decrypted.clone();
+    for b in &mut encrypted[0x4000..0x4800] {
+        *b ^= 0x5A;
+    }
+    for (form, listed, other) in [
+        ("Decrypted", &decrypted, &encrypted),
+        ("Encrypted", &encrypted, &decrypted),
+    ] {
+        let dir = temp_dir(&format!("nds-{form}"));
+        let input = dir.join("in");
+        fs::create_dir_all(&input).unwrap();
+        fs::write(input.join("listed.nds"), listed).unwrap();
+        fs::write(input.join("other.nds"), other).unwrap();
+        let nds = Dat::parse_str(&format!(
+            r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Nintendo DS ({form}) (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+</datafile>"#,
+            game(
+                "1",
+                None,
+                "Space Game (Europe)",
+                "",
+                &[rom_xml("Space Game (Europe).nds", listed)]
+            ),
+            game(
+                "2",
+                Some("1"),
+                "Space Game (Japan)",
+                "",
+                &[rom_xml("Space Game (Japan).nds", &rom(0x8000, 91))]
+            ),
+        ))
+        .unwrap();
+        let d = [nds];
+        let (scan, p) = plan(&d, &input, &Filter::default());
+        // The file in the other form cannot be proven: turning one form
+        // into the other takes a key momrom does not have.
+        let matched = matching::match_files(&d, &Index::new(&d), &scan);
+        assert_eq!(matched.unknown.len(), 1, "{form}");
+        assert_eq!(matched.unknown[0].source.file_name(), "other.nds");
+        let dest = PathBuf::from("roms/nds").join("Space Game (Europe).nds");
+        assert_eq!(
+            p.copies.iter().map(|c| c.dest.clone()).collect::<Vec<_>>(),
+            std::slice::from_ref(&dest),
+            "{form}"
+        );
+        let out = dir.join("out");
+        write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+        assert_eq!(&fs::read(out.join(dest)).unwrap(), listed);
+    }
+}
+
+#[test]
+fn both_ds_dats_together_recognize_both_forms_and_copy_one() {
+    // Made-up ROMs; the "encrypted" form only differs in the secure area.
+    let enc = |r: &[u8]| {
+        let mut e = r.to_vec();
+        for b in &mut e[0x4000..0x4800] {
+            *b ^= 0x5A;
+        }
+        e
+    };
+    let (alpha, beta, gamma) = (rom(0x8000, 60), rom(0x8000, 61), rom(0x8000, 62));
+    let (alpha_e, beta_e) = (enc(&alpha), enc(&beta));
+    let dir = temp_dir("nds-both");
+    let dats = dir.join("dats");
+    let input = dir.join("in");
+    fs::create_dir_all(&dats).unwrap();
+    fs::create_dir_all(&input).unwrap();
+    for (form, a, b) in [
+        ("Decrypted", &alpha, &beta),
+        ("Encrypted", &alpha_e, &beta_e),
+    ] {
+        let entry = |id: &str, clone_of, name: &str, data: &[u8]| {
+            game(
+                id,
+                clone_of,
+                name,
+                "",
+                &[rom_xml(&format!("{name}.nds"), data)],
+            )
+        };
+        fs::write(
+            dats.join(format!("{form}.dat")),
+            format!(
+                r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Nintendo DS ({form}) (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+	{}
+	{}
+</datafile>"#,
+                entry("1", None, "Alpha (Europe)", a),
+                entry("2", None, "Beta (Europe)", b),
+                // No secure area: the same in both DATs.
+                entry("3", None, "Gamma (Europe)", &gamma),
+                entry("4", Some("3"), "Gamma (Japan)", &rom(0x8000, 63)),
+            ),
+        )
+        .unwrap();
+    }
+    // Alpha only encrypted, Beta in both forms, Gamma once.
+    fs::write(input.join("alpha.nds"), &alpha_e).unwrap();
+    fs::write(input.join("beta.nds"), &beta).unwrap();
+    fs::write(input.join("beta-encrypted.nds"), &beta_e).unwrap();
+    fs::write(input.join("gamma.nds"), &gamma).unwrap();
+
+    let d = crate::dat::load(&dats).unwrap().dats;
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].form, crate::dat::DatForm::DecryptedAndEncrypted);
+    assert_eq!(d[0].games.len(), 4);
+    assert_eq!(d[0].groups.len(), 3);
+    let roms: Vec<usize> = d[0].games.iter().map(|g| g.roms.len()).collect();
+    assert_eq!(roms, [2, 2, 1, 1]);
+
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    assert!(matched.unknown.is_empty());
+    let p = plan_clean(&d, &scan, &matched, &Filter::default());
+    let n = PathBuf::from("roms/nds");
+    let mut dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    dests.sort();
+    assert_eq!(
+        dests,
+        [
+            n.join("Alpha (Europe).nds"),
+            n.join("Beta (Europe).nds"),
+            n.join("Gamma (Europe).nds"),
+        ]
+    );
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    // Copies are unchanged: Alpha encrypted, Beta decrypted.
+    assert_eq!(
+        fs::read(out.join(n.join("Alpha (Europe).nds"))).unwrap(),
+        alpha_e
+    );
+    assert_eq!(
+        fs::read(out.join(n.join("Beta (Europe).nds"))).unwrap(),
+        beta
+    );
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    let line = files
+        .lines()
+        .find(|l| l.starts_with("beta-encrypted.nds,"))
+        .unwrap();
+    assert!(line.contains(",skipped,other form copied,"), "{line}");
+}
+
+#[test]
 fn the_headered_nes_dat_recognizes_files_with_a_header() {
     let dir = temp_dir("nes-headered");
     let input = dir.join("in");

@@ -44,6 +44,9 @@ pub struct Dat {
     pub version: Option<String>,
     /// The file the DAT was read from, if it was read from a file.
     pub source: Option<PathBuf>,
+    /// Other DAT files read along with this one: the system's BIOS DAT, or
+    /// the Nintendo DS DAT of the other form.
+    pub also_read: Vec<PathBuf>,
     pub games: Vec<Game>,
     /// Parent/clone groups. Every game is in exactly one group.
     pub groups: Vec<Group>,
@@ -61,8 +64,8 @@ pub struct Dat {
 /// recognizes files in every form, so it takes any of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DatForm {
-    /// The plain ROM: headerless NES, big-endian Nintendo 64, and every
-    /// other DAT.
+    /// The plain ROM: headerless NES, big-endian Nintendo 64, decrypted
+    /// Nintendo DS, and every other DAT.
     #[default]
     Plain,
     /// NES with the iNES header included (`(Headered)`). Only files that
@@ -70,6 +73,15 @@ pub enum DatForm {
     Headered,
     /// Nintendo 64 in byte-swapped (`.v64`) order (`(ByteSwapped)`).
     ByteSwapped,
+    /// Nintendo DS as it is stored on the cartridge, with its secure area
+    /// encrypted (`(Encrypted)`). Only encrypted files can match it: momrom
+    /// never decrypts or encrypts anything, so a file is recognized only in
+    /// the form it is in.
+    Encrypted,
+    /// Nintendo DS from both DATs, read together, so a file in either form
+    /// is recognized. The encrypted ROMs are added to the decrypted DAT's
+    /// games (see [`Rom::other_form_of`]).
+    DecryptedAndEncrypted,
 }
 
 /// Index of a game in [`Dat::games`].
@@ -124,6 +136,11 @@ pub struct Rom {
     /// ROM: a cue sheet that was checked against the DAT (see the `cue`
     /// module). `None` for every other ROM.
     pub generated: Option<Vec<u8>>,
+    /// The same ROM in another form, from a DAT of that form read along
+    /// with this one ([`DatForm::DecryptedAndEncrypted`]): the index in
+    /// [`Game::roms`] of the ROM it stands for. Only one form of a ROM is
+    /// copied.
+    pub other_form_of: Option<usize>,
 }
 
 /// The `status` attribute of a `<rom>`.
@@ -237,6 +254,8 @@ impl Dat {
         if self.bios_only {
             std::mem::swap(self, &mut other);
         }
+        self.also_read.extend(other.source.take());
+        self.also_read.append(&mut other.also_read);
         let offset = self.games.len();
         let shift = |id: GameId| GameId(id.0 + offset);
         for mut game in other.games {
@@ -249,6 +268,68 @@ impl Dat {
             self.groups.push(group);
         }
         self.warnings.extend(other.warnings);
+    }
+
+    /// Add the ROMs of the same system's DAT in the other form (Nintendo
+    /// DS, decrypted and encrypted) to this one. Games are matched by name.
+    /// A ROM whose checksums are already in the game (a ROM without a
+    /// secure area is the same in both forms) is not added again. A game
+    /// that is only in the other DAT is added, in the group of its parent
+    /// if this DAT has it.
+    fn add_form(&mut self, mut other: Dat) {
+        if self.form == DatForm::Encrypted {
+            std::mem::swap(self, &mut other);
+        }
+        self.also_read.extend(other.source.take());
+        self.also_read.append(&mut other.also_read);
+        let mut by_name: BTreeMap<String, GameId> = self
+            .games
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (g.name.clone(), GameId(i)))
+            .collect();
+        let names: Vec<String> = other.games.iter().map(|g| g.name.clone()).collect();
+        for game in other.games {
+            if let Some(&id) = by_name.get(&game.name) {
+                let mine = &mut self.games[id.0];
+                for rom in game.roms {
+                    let same =
+                        |r: &Rom| r.size == rom.size && r.sha1 == rom.sha1 && r.crc32 == rom.crc32;
+                    if mine.roms.iter().any(same) {
+                        continue;
+                    }
+                    let of = mine.roms.iter().position(|r| r.name == rom.name);
+                    mine.roms.push(Rom {
+                        other_form_of: of,
+                        ..rom
+                    });
+                }
+                continue;
+            }
+            let id = GameId(self.games.len());
+            let group = game
+                .parent
+                .and_then(|p| by_name.get(&names[p.0]))
+                .and_then(|p| self.groups.iter().position(|g| g.members.contains(p)));
+            by_name.insert(game.name.clone(), id);
+            let parent = match group {
+                Some(g) => {
+                    self.groups[g].members.push(id);
+                    Some(self.groups[g].parent)
+                }
+                None => {
+                    self.groups.push(Group {
+                        name: game.name.clone(),
+                        parent: id,
+                        members: vec![id],
+                    });
+                    None
+                }
+            };
+            self.games.push(Game { parent, ..game });
+        }
+        self.warnings.extend(other.warnings);
+        self.form = DatForm::DecryptedAndEncrypted;
     }
 
     /// Parse and validate a DAT from XML text.
@@ -425,6 +506,17 @@ pub fn load(path: &Path) -> Result<Loaded, DatError> {
                 existing.add_bios(dat);
                 continue;
             }
+            // Both Nintendo DS DATs, in either order.
+            if existing.system == System::NintendoDs
+                && !existing.bios_only
+                && matches!(
+                    (existing.form, dat.form),
+                    (DatForm::Plain, DatForm::Encrypted) | (DatForm::Encrypted, DatForm::Plain)
+                )
+            {
+                existing.add_form(dat);
+                continue;
+            }
             return Err(DatError::DuplicateSystem {
                 system: dat.system,
                 first: existing.source.clone().unwrap_or_default(),
@@ -505,6 +597,8 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
         DatForm::Headered
     } else if raw.name.contains("(ByteSwapped)") {
         DatForm::ByteSwapped
+    } else if raw.name.contains("(Encrypted)") {
+        DatForm::Encrypted
     } else {
         DatForm::Plain
     };
@@ -628,6 +722,7 @@ fn build(raw: parse::RawDat) -> Result<Dat, DatError> {
     }
 
     Ok(Dat {
+        also_read: Vec::new(),
         system,
         header_name: raw.name,
         version: raw.version,
@@ -732,6 +827,7 @@ fn build_redump(raw: parse::RawDat, system: System) -> Result<Dat, DatError> {
     }
 
     Ok(Dat {
+        also_read: Vec::new(),
         system,
         header_name: raw.name,
         version: raw.version,
