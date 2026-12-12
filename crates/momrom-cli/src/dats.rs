@@ -76,7 +76,9 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     println!("  {}", paint(DIM, WHY_DATS));
     if !offer.every {
         println!();
-        println!("  What the names in your input point to:");
+        println!(
+            "  momrom guessed which DATs you need from the names of your files only: their file types and the folders they are in."
+        );
         print_offer(&guess, &offer, INFO, "•");
     }
     let folder = dats.folder.as_deref()?;
@@ -233,7 +235,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         paint(
             WARN,
             format!(
-                "⚠ {} not recognized. Some may be games for systems you have no DAT for.",
+                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom guessed which DATs you may need from your files' names only: their file types and the folders they are in.",
                 ui::plural(matched.unknown.len(), "file was", "files were")
             )
         )
@@ -454,7 +456,9 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     let sure = of(Tier::Sure);
     if !sure.is_empty() {
         println!();
-        println!("  Very likely needed (file types that only these systems use):");
+        println!(
+            "  Very likely needed (some of your files have a file type that only these systems use):"
+        );
         for n in sure {
             line(n, color, mark);
         }
@@ -462,7 +466,9 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     let probable = of(Tier::Probable);
     if !probable.is_empty() {
         println!();
-        println!("  Probably needed (folder names point to them):");
+        println!(
+            "  Probably needed (some of your files are in folders named after these systems):"
+        );
         for n in probable {
             line(n, WARN, "?");
         }
@@ -479,7 +485,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
                 paint(
                     DIM,
                     format!(
-                        "momrom can't tell from the name which system a disc image is for ({}: {}).",
+                        "momrom can't tell from their names which system your disc images are for ({}: {}).",
                         ui::plural(unplaced, "file", "files"),
                         ui::safe(exts.join(", "))
                     )
