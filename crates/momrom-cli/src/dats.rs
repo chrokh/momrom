@@ -55,8 +55,9 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
             paint(BOLD, "momrom needs DATs to recognize your games.")
         );
         println!("  {}", paint(DIM, WHY_DATS));
-        if interactive && path.is_dir() && ask_to_open() {
-            loaded = guide(&path, &every, Pages::Every, loaded, Wait::ForAny);
+        if interactive && path.is_dir() {
+            let open = ask_to_open();
+            loaded = guide(&path, &every, Pages::Every, loaded, Wait::ForAny, open);
         } else {
             println!();
             print_pages(&every, Pages::Every);
@@ -111,7 +112,8 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
     print_needed(&guess, &needed);
     let folder = dats.folder.as_deref().filter(|f| f.is_dir());
     match folder {
-        Some(folder) if interactive() && ask_to_open() => {
+        Some(folder) if interactive() => {
+            let open = ask_to_open();
             let before = dat_files(&dats.loaded);
             let loaded = guide(
                 folder,
@@ -123,6 +125,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
                     unused_in_zips: 0,
                 },
                 Wait::ForAll,
+                open,
             );
             if dat_files(&loaded) > before {
                 println!(
@@ -430,20 +433,32 @@ fn print_pages(needed: &DatsNeeded, which: Pages) {
 /// Open the pages and the DAT folder, then wait for the user, read the
 /// folder again and say what is still missing, until nothing is or the
 /// user goes on without it.
-fn guide(path: &Path, needed: &DatsNeeded, which: Pages, mut loaded: Loaded, wait: Wait) -> Loaded {
+/// With `open_pages`, the pages and the folder are opened; otherwise they
+/// are only printed, and the user may still add DATs while momrom waits.
+fn guide(
+    path: &Path,
+    needed: &DatsNeeded,
+    which: Pages,
+    mut loaded: Loaded,
+    wait: Wait,
+    open_pages: bool,
+) -> Loaded {
     println!();
     print_pages(needed, which);
-    for (_, url, _) in pages(needed, which) {
-        open(url.as_ref(), false);
-        // A browser that is just starting may take only the first of two
-        // pages opened at once.
-        std::thread::sleep(std::time::Duration::from_millis(700));
+    if open_pages {
+        for (_, url, _) in pages(needed, which) {
+            open(url.as_ref(), false);
+            // A browser that is just starting may take only the first of
+            // two pages opened at once.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        open(path.as_os_str(), true);
     }
-    open(path.as_os_str(), true);
     println!();
     println!(
-        "  Put the downloaded files in {} (opened for you). Zip files can stay zipped.",
-        paint(BOLD, ui::safe(path.display()))
+        "  Put the downloaded files in {}{}. Zip files can stay zipped.",
+        paint(BOLD, ui::safe(path.display())),
+        if open_pages { " (opened for you)" } else { "" }
     );
     let systems: Vec<System> = needed.all().map(|n| n.system).collect();
     loop {
