@@ -227,6 +227,9 @@ pub enum CopyKind {
     /// read ECM. The size and hashes of the copy are those of the image,
     /// which the DAT lists, so it is checked like any other copy.
     EcmImage,
+    /// The disc image a ZSO file holds, decoded, since front ends do not
+    /// all read ZSO. Checked like [`CopyKind::EcmImage`].
+    ZsoImage,
 }
 
 /// A found version that the filter left out.
@@ -603,14 +606,16 @@ fn add_game(
             plan.skipped.push(skip(SkipReason::NameTaken(dest)));
             continue;
         }
-        // An ECM file is copied as the image it holds.
-        let (kind, hashes) = match file
-            .headerless
-            .iter()
-            .find(|h| h.header == HeaderKind::Ecm && m.chosen.header == Some(HeaderKind::Ecm))
-        {
-            Some(h) => (CopyKind::EcmImage, h.hashes),
-            None => (CopyKind::AsIs, file.hashes),
+        // An ECM or ZSO file is copied as the image it holds.
+        let decoded = |k| {
+            file.headerless
+                .iter()
+                .find(|h| h.header == k && m.chosen.header == Some(k))
+        };
+        let (kind, hashes) = match (decoded(HeaderKind::Ecm), decoded(HeaderKind::Zso)) {
+            (Some(h), _) => (CopyKind::EcmImage, h.hashes),
+            (_, Some(h)) => (CopyKind::ZsoImage, h.hashes),
+            _ => (CopyKind::AsIs, file.hashes),
         };
         placed.insert(m.rom, dest.clone());
         plan.copies.push(PlannedCopy {
@@ -662,8 +667,14 @@ fn add_game(
     }
 
     // A `.sbi` file next to a file of a disc goes with it, under the
-    // disc's name, since emulators look for it there.
-    for disc in &game.discs {
+    // disc's name, since emulators look for it there. It holds LibCrypt
+    // data, a PlayStation copy protection.
+    let discs = if dat.system == System::PlayStation {
+        &game.discs[..]
+    } else {
+        &[]
+    };
+    for disc in discs {
         let follower = found
             .roms
             .iter()
@@ -686,8 +697,10 @@ fn add_game(
     }
 
     // A game on several discs gets a playlist next to its folder, listing
-    // the discs in order: the cue sheet of each, or its only file.
-    if game.discs.len() < 2 || found.incomplete {
+    // the discs in order: the cue sheet of each, or its only file. Systems
+    // without game folders get none: their emulators do not change discs
+    // from a playlist.
+    if game.discs.len() < 2 || found.incomplete || !dat.system.has_game_folders() {
         return;
     }
     let mut lines = String::new();
@@ -735,10 +748,17 @@ fn add_game(
 }
 
 /// The folder of a game on a disc-based system:
-/// `roms/<system>/<game name>`. `None` if the name is not a safe file name.
+/// `roms/<system>/<game name>`, or the system folder itself for a system
+/// whose discs are one file each (`roms/psp`, see
+/// [`System::has_game_folders`]). `None` if the name is not a safe file
+/// name.
 fn game_folder(dat: &Dat, game: &Game) -> Option<PathBuf> {
+    let system = Path::new(ROMS_FOLDER).join(system_folder(dat));
+    if !dat.system.has_game_folders() {
+        return Some(system);
+    }
     let name = safe_name(&game.name)?;
-    Some(Path::new(ROMS_FOLDER).join(system_folder(dat)).join(name))
+    Some(system.join(name))
 }
 
 /// The format of a file, for [`rom_path`]: the copier header or byte order
@@ -766,7 +786,8 @@ fn file_format(
 /// `bios/<system>/<ROM name>`. The ROMs of a cartridge
 /// game are alternatives, so they go side by side without a game folder.
 /// The files of a disc game are parts, so they go in a folder named after
-/// the game: `roms/<system>/<game name>/<ROM name>`.
+/// the game: `roms/<system>/<game name>/<ROM name>`. A PSP disc is one
+/// file, so it needs no folder: `roms/psp/<ROM name>`.
 ///
 /// `header` is the copier header of the file being copied, if it has one.
 /// The content is never changed, so the extension follows the file's real
@@ -798,6 +819,7 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
         Some(HeaderKind::Smd) => with_extension(name, "smd"),
         Some(HeaderKind::N64ByteSwapped) => with_extension(name, "v64"),
         Some(HeaderKind::N64LittleEndian) => with_extension(name, "n64"),
+        Some(HeaderKind::Cso) => with_extension(name, "cso"),
         None if dat.system == System::Nintendo64 => with_extension(name, "z64"),
         _ => name.to_string(),
     };
@@ -849,6 +871,7 @@ pub fn system_folder(dat: &Dat) -> &'static str {
         System::Odyssey2 => "odyssey2",
         System::Supervision => "supervision",
         System::PlayStation => "psx",
+        System::Psp => "psp",
     }
 }
 
@@ -1262,8 +1285,8 @@ fn write_group(
     results
 }
 
-/// Stream `data` into a new file at the copy's destination (an ECM file
-/// decoded on the way), then check it against the size, CRC32 and SHA1 from
+/// Stream `data` into a new file at the copy's destination (an ECM or ZSO
+/// file decoded on the way), then check it against the size, CRC32 and SHA1 from
 /// the scan. A copy that does not match, or fails part-way, is removed
 /// again, so what is left is byte-identical to what was verified.
 fn write_verified(copy: &PlannedCopy, data: &mut dyn Read, output: &Path) -> Result<(), CopyError> {
@@ -1283,6 +1306,7 @@ fn write_verified(copy: &PlannedCopy, data: &mut dyn Read, output: &Path) -> Res
     let streamed = match copy.kind {
         CopyKind::AsIs => io::copy(&mut data, &mut out).map(|_| ()),
         CopyKind::EcmImage => scan::decode_ecm(&mut data, &mut |chunk| out.write_all(chunk)),
+        CopyKind::ZsoImage => scan::decode_ciso(&mut data, &mut |chunk| out.write_all(chunk)),
     };
     let result = match streamed {
         _ if out.too_large => Err(CopyError::Changed),

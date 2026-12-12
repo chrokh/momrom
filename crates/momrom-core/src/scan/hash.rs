@@ -53,6 +53,14 @@ pub enum HeaderKind {
     /// lists. Unlike the others, a copy is the decoded image, since
     /// emulators cannot read ECM.
     Ecm,
+    /// A CSO file (`.cso`): a disc image compressed in blocks, mostly for
+    /// the PSP. Its hashes are those of the image, which is what the DAT
+    /// lists. The copy is the unchanged `.cso`, which emulators read.
+    Cso,
+    /// A ZSO file (`.zso`): like CSO, with LZ4. Its hashes are those of the
+    /// image. Like ECM, a copy is the decoded image, since emulators and
+    /// front ends do not all read ZSO.
+    Zso,
 }
 
 impl HeaderKind {
@@ -64,7 +72,9 @@ impl HeaderKind {
             HeaderKind::N64ByteSwapped
             | HeaderKind::N64LittleEndian
             | HeaderKind::N64AsByteSwapped
-            | HeaderKind::Ecm => 0,
+            | HeaderKind::Ecm
+            | HeaderKind::Cso
+            | HeaderKind::Zso => 0,
         }
     }
 }
@@ -242,7 +252,12 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
     let n = read_up_to(r, &mut head)?;
     let head = &head[..n];
     if head.starts_with(&super::ecm::MAGIC) {
-        return hash_ecm(head, r);
+        return hash_decoded(head, r, HeaderKind::Ecm);
+    }
+    match super::ciso::Kind::of(head) {
+        Some(super::ciso::Kind::Cso) => return hash_decoded(head, r, HeaderKind::Cso),
+        Some(super::ciso::Kind::Zso) => return hash_decoded(head, r, HeaderKind::Zso),
+        None => {}
     }
 
     let header = if n >= 16 && head.starts_with(b"NES\x1a") {
@@ -354,9 +369,10 @@ pub(super) fn hash_reader(r: &mut dyn Read, expected_size: u64) -> io::Result<Ha
     Ok(Hashed { hashes, headerless })
 }
 
-/// Hash an ECM file, and the image it holds if it decodes. A file that
-/// starts like ECM but does not decode is hashed as it is.
-fn hash_ecm(head: &[u8], r: &mut dyn Read) -> io::Result<Hashed> {
+/// Hash an ECM, CSO or ZSO file (`kind`), and the image it holds if it
+/// decodes. A file that starts like one but does not decode is hashed as
+/// it is.
+fn hash_decoded(head: &[u8], r: &mut dyn Read, kind: HeaderKind) -> io::Result<Hashed> {
     /// Hashes the bytes it reads.
     struct Tee<'a> {
         inner: &'a mut dyn Read,
@@ -378,23 +394,35 @@ fn hash_ecm(head: &[u8], r: &mut dyn Read) -> io::Result<Hashed> {
             inner: &mut stream,
             hasher: &mut full,
         };
-        let mut magic = [0u8; 4];
-        tee.read_exact(&mut magic)?;
-        let decoded = super::ecm::decode(&mut tee, &mut |d| {
+        let mut add = |d: &[u8]| {
             image.update(d);
             Ok(())
-        });
+        };
+        let decoded = if kind == HeaderKind::Ecm {
+            let mut magic = [0u8; 4];
+            tee.read_exact(&mut magic)?;
+            super::ecm::decode(&mut tee, &mut add)
+        } else {
+            super::ciso::decode(&mut tee, &mut add)
+        };
         // The rest of the file, after the end or after an error.
         io::copy(&mut tee, &mut io::sink())?;
         match decoded {
             Ok(()) => true,
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => false,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                false
+            }
             Err(e) => return Err(e),
         }
     };
     let headerless = if decoded {
         vec![super::Headerless {
-            header: HeaderKind::Ecm,
+            header: kind,
             hashes: image.finish(),
         }]
     } else {
