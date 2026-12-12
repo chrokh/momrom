@@ -586,7 +586,7 @@ fn print_dats(path: &Path, loaded: &Loaded) {
             paint(
                 DIM,
                 format!(
-                    "{} ready to use.",
+                    "Using {} for the systems momrom supports. Other DATs are not used.",
                     ui::plural(dat_files(loaded), "DAT", "DATs")
                 )
             )
