@@ -29,12 +29,11 @@ fn help_lists_both_commands() {
 }
 
 #[test]
-fn without_dats_the_needed_ones_are_listed_with_their_download_pages() {
+fn without_dats_every_download_page_is_listed() {
     let dir = temp_dir("no-dats");
     let input = dir.join("in");
-    std::fs::create_dir_all(input.join("psx")).unwrap();
+    std::fs::create_dir_all(&input).unwrap();
     std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
-    std::fs::write(input.join("psx").join("Quest (USA).cue"), b"x").unwrap();
     let out = momrom()
         .arg("clean")
         .arg(&input)
@@ -44,16 +43,52 @@ fn without_dats_the_needed_ones_are_listed_with_their_download_pages() {
         .unwrap();
     assert!(!out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("SNES"), "{stdout}");
-    assert!(stdout.contains("PlayStation BIOS"), "{stdout}");
+    assert!(stdout.contains("needs DATs"), "{stdout}");
     assert!(stdout.contains("op=daily"), "{stdout}");
     assert!(stdout.contains("redump.org/downloads"), "{stdout}");
+    assert!(
+        stdout.contains("Only if you have disc-based games"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("BIOS DAT for Sony - PlayStation"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Put them in"), "{stdout}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("run the same command again"), "{stderr}");
-    assert!(stdout.contains("Put them in"), "{stdout}");
     // Nothing is created without a terminal to ask on.
     assert!(!dir.join("dats").exists());
     assert!(!dir.join("out").exists());
+}
+
+#[test]
+fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
+    let dir = temp_dir("missing-system");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("Old Game (Japan).sg"), b"efgh").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
+    let out = momrom()
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("without a DAT (1 missing)"), "{stdout}");
+    assert!(stdout.contains("SG-1000"), "{stdout}");
+    assert!(stdout.contains("1 file: .sg"), "{stdout}");
+    assert!(!stdout.contains(".sfc"), "{stdout}");
+    assert!(stdout.contains("run the same command again"), "{stdout}");
 }
 
 #[test]

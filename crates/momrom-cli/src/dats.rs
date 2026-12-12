@@ -9,15 +9,26 @@ use std::process::{Command, Stdio};
 use anstream::{eprintln, print, println};
 use momrom_core::dat::{self, DatError, DatsNeeded, Loaded, Needed, System};
 use momrom_core::guess::{self, Guess};
-use momrom_core::scan::Cache;
+use momrom_core::matching::MatchReport;
 
 use crate::ui::{self, BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
-/// Read the DATs, and if the input seems to hold games for systems that
-/// have none, say so and, on a terminal, offer to open the download pages.
-/// `None` after an error has been printed.
-pub fn load(given: Option<&Path>, input: &Path, output: &Path, use_cache: bool) -> Option<Loaded> {
-    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+/// The DATs read, and the folder they came from, if it is a folder the
+/// user can put more DATs in.
+pub struct Dats {
+    pub loaded: Loaded,
+    folder: Option<PathBuf>,
+}
+
+fn interactive() -> bool {
+    io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
+/// Read the DATs. With none at all (the first run), say why momrom needs
+/// them and, on a terminal, offer to open the download pages and wait for
+/// them. `None` after an error has been printed.
+pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
+    let interactive = interactive();
     let path = match given {
         Some(p) => p.to_path_buf(),
         None => choose_folder(input, output, interactive)?,
@@ -34,41 +45,120 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path, use_cache: bool) 
     };
     print_dats(&path, &loaded);
 
-    let guess = guess_systems(input, use_cache);
-    let needed = dat::needed(guess.systems.iter().map(|f| f.system), &loaded.dats);
-    if !needed.is_empty() {
+    if loaded.dats.is_empty() && is_folder {
+        // Which systems the input holds is not known before the scan, and
+        // No-Intro's pack has every cartridge DAT anyway: offer them all.
+        let every = dat::needed(System::ALL, &[]);
         println!();
-        print_needed(&guess, &needed);
-        if is_folder && interactive && path.is_dir() && ask_to_open() {
-            loaded = guide(&path, &needed, loaded);
+        println!(
+            "{}",
+            paint(BOLD, "momrom needs DATs to recognize your games.")
+        );
+        println!("  {}", paint(DIM, WHY_DATS));
+        if interactive && path.is_dir() && ask_to_open() {
+            loaded = guide(&path, &every, Pages::Every, loaded, Wait::ForAny);
         } else {
             println!();
-            print_pages(&needed);
-            if is_folder {
-                println!(
-                    "  {}",
-                    paint(DIM, format!("Put them in {}.", ui::safe(path.display())))
-                );
-            }
+            print_pages(&every, Pages::Every);
+            println!(
+                "  {}",
+                paint(DIM, format!("Put them in {}.", ui::safe(path.display())))
+            );
         }
     }
     if loaded.dats.is_empty() {
-        if needed.is_empty() {
+        if is_folder {
+            eprintln!(
+                "{} no DATs to work with yet. Download them into {}, then run the same command again.",
+                paint(ERROR, "✗ error:"),
+                ui::safe(path.display())
+            );
+        } else {
             eprintln!(
                 "{} {}",
                 paint(ERROR, "✗ error:"),
                 ui::safe(DatError::NoDatsFound { dir: path })
             );
-        } else {
-            eprintln!(
-                "{} no DATs to work with yet. Download the ones above into {}, then run the same command again.",
-                paint(ERROR, "✗ error:"),
-                ui::safe(path.display())
-            );
         }
         return None;
     }
-    Some(loaded)
+    Some(Dats {
+        loaded,
+        folder: is_folder.then_some(path),
+    })
+}
+
+const WHY_DATS: &str = "momrom recognizes a game by its checksum, so it needs each system's DAT: a list of every known game and its checksums.";
+
+/// After matching: if files that were not recognized seem to be for
+/// systems with no DAT, say so and, on a terminal, offer to open the
+/// download pages. Returns the DATs read again when the user added some,
+/// so the run can start over with them (nothing has been written yet).
+pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
+    let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
+    // A system with a DAT but not its BIOS DAT needs that one too, whatever
+    // the files say.
+    let systems = guess
+        .systems
+        .iter()
+        .map(|f| f.system)
+        .chain(dats.loaded.dats.iter().map(|d| d.system));
+    let needed = dat::needed(systems, &dats.loaded.dats);
+    if needed.is_empty() {
+        return None;
+    }
+    println!();
+    print_needed(&guess, &needed);
+    let folder = dats.folder.as_deref().filter(|f| f.is_dir());
+    match folder {
+        Some(folder) if interactive() && ask_to_open() => {
+            let before = dat_files(&dats.loaded);
+            let loaded = guide(
+                folder,
+                &needed,
+                Pages::Needed,
+                Loaded {
+                    dats: dats.loaded.dats.clone(),
+                    skipped: Vec::new(),
+                    unused_in_zips: 0,
+                },
+                Wait::ForAll,
+            );
+            if dat_files(&loaded) > before {
+                println!(
+                    "  {}",
+                    paint(
+                        BOLD,
+                        "Starting over with the new DATs. Nothing was copied yet."
+                    )
+                );
+                println!();
+                return Some(loaded);
+            }
+            println!("  Going on without them.");
+        }
+        _ => {
+            println!();
+            print_pages(&needed, Pages::Needed);
+            match folder {
+                Some(f) => println!(
+                    "  {}",
+                    paint(
+                        DIM,
+                        format!(
+                            "Put them in {}, then run the same command again.",
+                            ui::safe(f.display())
+                        )
+                    )
+                ),
+                None => println!(
+                    "  {}",
+                    paint(DIM, "Add them, then run the same command again.")
+                ),
+            }
+        }
+    }
+    None
 }
 
 /// The DAT folder when `--dat` is not given: `dats` next to the input. If
@@ -142,28 +232,6 @@ fn expand_home(typed: &str) -> PathBuf {
     }
 }
 
-/// Guess the systems in the input, with a progress line. Names in archives
-/// come from the checksum cache where it knows the archive.
-fn guess_systems(input: &Path, use_cache: bool) -> Guess {
-    let cache = use_cache
-        .then(Cache::default_path)
-        .flatten()
-        .and_then(|p| Cache::load(&p).ok());
-    let mut progress = ui::ProgressLine::new();
-    let mut files = 0usize;
-    let guess = guess::systems_in_with(input, cache.as_ref(), |path| {
-        files += 1;
-        let shown = path.strip_prefix(input).unwrap_or(path);
-        progress.show(&format!(
-            "  Looking at names in your input · {} · {}",
-            ui::plural(files, "file", "files"),
-            ui::safe(shown.display())
-        ));
-    });
-    progress.clear();
-    guess
-}
-
 /// [`dat::load`], where a folder with no DATs, or none yet, is not an error
 /// yet.
 fn read(path: &Path, is_folder: bool) -> Result<Loaded, DatError> {
@@ -213,18 +281,12 @@ fn print_needed(guess: &Guess, needed: &DatsNeeded) {
         paint(
             WARN,
             format!(
-                "⚠ Your input seems to have games for systems without a DAT ({} missing):",
+                "⚠ Files momrom did not recognize seem to be for systems without a DAT ({} missing):",
                 ui::count(count)
             )
         )
     );
-    println!(
-        "  {}",
-        paint(
-            DIM,
-            "momrom recognizes a game by its checksum, so it needs each system's DAT: a list of every known game and its checksums."
-        )
-    );
+    println!("  {}", paint(DIM, WHY_DATS));
     let width = needed
         .all()
         .map(|n| needed_name(n).len())
@@ -251,7 +313,7 @@ fn print_needed(guess: &Guess, needed: &DatsNeeded) {
             paint(
                 DIM,
                 format!(
-                    "{} ({}) could be for any system. In a folder named after their system (e.g. psx/), momrom can tell which DAT they need.",
+                    "{} not recognized ({}) could be for any system. In a folder named after their system (e.g. psx/), momrom can tell which DAT they need.",
                     ui::plural(files, "file", "files"),
                     ui::safe(exts.join(", "))
                 )
@@ -290,16 +352,39 @@ fn prompt_raw(text: &str) -> Option<String> {
     }
 }
 
+/// Which pages to show: every DAT momrom can use (the first run, when the
+/// systems are not known yet), or the ones found missing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pages {
+    Every,
+    Needed,
+}
+
+/// What [`guide`] waits for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// Any DAT at all: the first run.
+    ForAny,
+    /// Every DAT in the list.
+    ForAll,
+}
+
 /// The pages to open, and what to do on each.
-fn pages(needed: &DatsNeeded) -> Vec<(String, &'static str, Vec<String>)> {
+fn pages(needed: &DatsNeeded, which: Pages) -> Vec<(String, &'static str, Vec<String>)> {
     let mut pages = Vec::new();
     if !needed.no_intro.is_empty() {
-        let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
+        let title = match which {
+            Pages::Every => "No-Intro, every cartridge DAT in one zip".to_string(),
+            Pages::Needed => {
+                let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
+                format!(
+                    "No-Intro, every cartridge DAT in one zip ({})",
+                    systems.join(", ")
+                )
+            }
+        };
         pages.push((
-            format!(
-                "No-Intro, every cartridge DAT in one zip ({})",
-                systems.join(", ")
-            ),
+            title,
             dat::NO_INTRO_DAILY_URL,
             vec![
                 "Accept the terms if the site asks.".to_string(),
@@ -308,7 +393,7 @@ fn pages(needed: &DatsNeeded) -> Vec<(String, &'static str, Vec<String>)> {
         ));
     }
     if !needed.redump.is_empty() {
-        let steps = needed
+        let mut steps: Vec<String> = needed
             .redump
             .iter()
             .map(|n| {
@@ -319,6 +404,9 @@ fn pages(needed: &DatsNeeded) -> Vec<(String, &'static str, Vec<String>)> {
                 }
             })
             .collect();
+        if which == Pages::Every {
+            steps.insert(0, "Only if you have disc-based games:".to_string());
+        }
         pages.push((
             "Redump, one DAT per disc-based system".to_string(),
             dat::REDUMP_DOWNLOAD_URL,
@@ -328,9 +416,9 @@ fn pages(needed: &DatsNeeded) -> Vec<(String, &'static str, Vec<String>)> {
     pages
 }
 
-fn print_pages(needed: &DatsNeeded) {
+fn print_pages(needed: &DatsNeeded, which: Pages) {
     println!("  Download them here:");
-    for (i, (what, url, steps)) in pages(needed).iter().enumerate() {
+    for (i, (what, url, steps)) in pages(needed, which).iter().enumerate() {
         println!("  {}. {}", i + 1, paint(BOLD, what));
         println!("     {}", paint(INFO, url));
         for step in steps {
@@ -342,10 +430,10 @@ fn print_pages(needed: &DatsNeeded) {
 /// Open the pages and the DAT folder, then wait for the user, read the
 /// folder again and say what is still missing, until nothing is or the
 /// user goes on without it.
-fn guide(path: &Path, needed: &DatsNeeded, mut loaded: Loaded) -> Loaded {
+fn guide(path: &Path, needed: &DatsNeeded, which: Pages, mut loaded: Loaded, wait: Wait) -> Loaded {
     println!();
-    print_pages(needed);
-    for (_, url, _) in pages(needed) {
+    print_pages(needed, which);
+    for (_, url, _) in pages(needed, which) {
         open(url.as_ref(), false);
         // A browser that is just starting may take only the first of two
         // pages opened at once.
@@ -359,7 +447,10 @@ fn guide(path: &Path, needed: &DatsNeeded, mut loaded: Loaded) -> Loaded {
     );
     let systems: Vec<System> = needed.all().map(|n| n.system).collect();
     loop {
-        let answer = prompt("  Press Enter when they are there (s = go on without them) ");
+        let answer = prompt(match wait {
+            Wait::ForAny => "  Press Enter when they are there (s = stop) ",
+            Wait::ForAll => "  Press Enter when they are there (s = go on without them) ",
+        });
         if matches!(answer.as_deref(), None | Some("s" | "skip")) {
             println!();
             return loaded;
@@ -373,6 +464,14 @@ fn guide(path: &Path, needed: &DatsNeeded, mut loaded: Loaded) -> Loaded {
             }
         }
         print_dats(path, &loaded);
+        if wait == Wait::ForAny {
+            if loaded.dats.is_empty() {
+                println!("  {}", paint(WARN, "⚠ No DATs there yet."));
+                continue;
+            }
+            println!();
+            return loaded;
+        }
         let still = dat::needed(systems.iter().copied(), &loaded.dats);
         if still.is_empty() {
             println!("  {}", paint(OK, "✓ Every DAT your input needs is there."));

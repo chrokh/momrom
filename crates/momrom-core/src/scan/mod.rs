@@ -321,18 +321,6 @@ pub enum ScanError {
 }
 
 /// Files that operating systems create on their own. They are skipped.
-/// The names of the files in a zip, 7z or rar archive, read from its
-/// directory or headers without decompressing anything. `None` for other
-/// files and archives that cannot be read.
-pub(crate) fn archive_names(path: &Path) -> Option<Vec<String>> {
-    match ArchiveFormat::from_path(path)? {
-        ArchiveFormat::Zip => archive::zip_names(path),
-        ArchiveFormat::SevenZip => archive::sevenz_names(path),
-        ArchiveFormat::Rar => rar::names(path),
-        ArchiveFormat::Chd => None,
-    }
-}
-
 pub(crate) fn is_os_clutter(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     // `._name`: macOS metadata on drives that are not formatted for macOS.

@@ -1,10 +1,10 @@
-//! A quick guess at which systems an input folder holds games for, to tell
-//! the user which DATs to download (issue #48).
+//! A guess at which systems the files momrom did not recognize are for, to
+//! tell the user which DATs they may be missing (issue #48).
 //!
-//! Nothing is read but names: folder names, file names, and the names in
-//! the directories of zip, 7z and rar archives. A file counts for a system
-//! when its extension belongs to that system alone (`.sfc`, `.gba`), or
-//! when it lies in a folder named after the system (`snes/`, `psx/`,
+//! Nothing is read but names: the folders a file is in (on disk and inside
+//! its archive) and its own name. A file counts for a system when its
+//! extension belongs to that system alone (`.sfc`, `.gba`), or when the
+//! nearest folder above it is named after the system (`snes/`, `psx/`,
 //! `Genesis/`). Other files, such as `.bin` or `.iso` in a folder with no
 //! such name, are counted as not placed.
 //!
@@ -12,25 +12,23 @@
 //! file is: matching still needs the checksum from the DAT.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use crate::dat::System;
 use crate::game_list::system_from_name;
-use crate::scan::{Cache, archive_names, is_os_clutter};
+use crate::scan::{Source, is_os_clutter};
 
-/// What [`systems_in`] found.
+/// What [`systems_of`] found.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Guess {
     /// The systems found, in [`System`] order.
     pub systems: Vec<Found>,
     /// Files that look like games but could not be placed, by extension
-    /// (`bin` -> 37). An archive that could not be listed counts under its
-    /// own extension.
+    /// (`bin` -> 37).
     pub unplaced: BTreeMap<String, usize>,
 }
 
-/// One system that the input seems to hold games for, and why.
+/// One system that the files seem to be for, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub system: System,
@@ -105,81 +103,48 @@ fn system_of(ext: &str) -> Option<System> {
 /// otherwise.
 const SHARED_EXTENSIONS: &[&str] = &["bin", "iso", "chd", "cue", "rom", "img", "ecm"];
 
-/// Guess which systems `root` (a folder, or a single file) holds games for.
-/// Folders are walked recursively; linked folders are not followed, and
-/// folders and archives that cannot be read are passed over.
-pub fn systems_in(root: &Path) -> Guess {
-    systems_in_with(root, None, |_| {})
-}
-
-/// [`systems_in`], taking the names in archives from the checksum `cache`
-/// where it knows the archive as it is now, so they are not opened again,
-/// and calling `on_file` with each file on disk as it is looked at, for a
-/// progress line.
-pub fn systems_in_with(
-    root: &Path,
-    cache: Option<&Cache>,
-    mut on_file: impl FnMut(&Path),
-) -> Guess {
-    let mut tally = Tally {
-        cache,
-        ..Tally::default()
-    };
-    // The root's own name counts too: `momrom ... ~/roms/snes out`.
-    let folder = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(|n| system_from_name(n).map(|s| (s, n.to_string())));
-    if root.is_dir() {
-        walk(root, folder, &mut tally, &mut on_file);
-    } else {
-        on_file(root);
-        tally.file(root, folder.as_ref());
+/// Guess which systems `files`, found under the input folder `root`, are
+/// for. Only folders below `root`, `root`'s own name (`momrom ...
+/// ~/roms/snes out`) and folders inside archives count, so the folders
+/// around the input say nothing.
+pub fn systems_of<'a>(root: &Path, files: impl IntoIterator<Item = &'a Source>) -> Guess {
+    let root_name = root.file_name().and_then(|n| n.to_str());
+    let mut tally = Tally::default();
+    for source in files {
+        let path = source.path();
+        let below = path.strip_prefix(root).unwrap_or(path);
+        let mut folders: Vec<&str> = root_name.into_iter().collect();
+        if let Some(parent) = below.parent() {
+            folders.extend(parent.iter().filter_map(|c| c.to_str()));
+        }
+        let name = match source {
+            Source::Loose { .. } => path.file_name().and_then(|n| n.to_str()),
+            Source::Archived { entry, .. } => {
+                let mut parts: Vec<&str> = entry.split(['/', '\\']).collect();
+                let name = parts.pop();
+                folders.extend(parts);
+                name
+            }
+        };
+        let Some(name) = name else { continue };
+        // The nearest folder named after a system decides.
+        let folder = folders
+            .iter()
+            .rev()
+            .find_map(|f| system_from_name(f).map(|s| (s, f.to_string())));
+        tally.name(name, folder.as_ref());
     }
     tally.into_guess()
 }
 
 #[derive(Default)]
-struct Tally<'a> {
-    cache: Option<&'a Cache>,
+struct Tally {
     by_extension: BTreeMap<System, BTreeMap<String, usize>>,
     by_folder: BTreeMap<System, BTreeMap<String, usize>>,
     unplaced: BTreeMap<String, usize>,
 }
 
-impl Tally<'_> {
-    fn file(&mut self, path: &Path, folder: Option<&(System, String)>) {
-        let cached = self
-            .cache
-            .zip(fs::metadata(path).ok())
-            .and_then(|(cache, meta)| cache.archive_names(path, &meta));
-        if let Some(names) = cached.or_else(|| archive_names(path)) {
-            for name in names {
-                let file = name.rsplit(['/', '\\']).next().unwrap_or(&name);
-                self.name(file, folder);
-            }
-            return;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            return;
-        };
-        let is_archive = matches!(extension(name).as_deref(), Some("zip" | "7z" | "rar"));
-        if is_archive {
-            // An archive that could not be listed.
-            match folder {
-                Some((system, folder)) => self.placed_by_folder(*system, folder),
-                None => {
-                    *self
-                        .unplaced
-                        .entry(extension(name).unwrap_or_default())
-                        .or_default() += 1
-                }
-            }
-            return;
-        }
-        self.name(name, folder);
-    }
-
+impl Tally {
     fn name(&mut self, name: &str, folder: Option<&(System, String)>) {
         if is_os_clutter(name) {
             return;
@@ -235,78 +200,41 @@ fn extension(name: &str) -> Option<String> {
     (!stem.is_empty()).then(|| ext.to_ascii_lowercase())
 }
 
-fn walk(
-    dir: &Path,
-    folder: Option<(System, String)>,
-    tally: &mut Tally<'_>,
-    on_file: &mut impl FnMut(&Path),
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        let Ok(link) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if link.is_symlink() && path.is_dir() {
-            continue;
-        }
-        if path.is_dir() {
-            // The nearest folder named after a system decides.
-            let own = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| system_from_name(n).map(|s| (s, n.to_string())));
-            walk(&path, own.or_else(|| folder.clone()), tally, on_file);
-        } else if path.is_file() {
-            on_file(&path);
-            tally.file(&path, folder.as_ref());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scan::ArchiveFormat;
     use std::path::PathBuf;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("momrom-guess-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn loose(path: &str) -> Source {
+        Source::Loose {
+            path: PathBuf::from("/in").join(path),
+        }
     }
 
-    fn touch(path: &Path) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, b"x").unwrap();
+    fn archived(archive: &str, entry: &str) -> Source {
+        Source::Archived {
+            archive: PathBuf::from("/in").join(archive),
+            format: ArchiveFormat::Zip,
+            entry: entry.to_string(),
+        }
     }
 
     #[test]
     fn guesses_from_extensions_folders_and_archives() {
-        let dir = temp_dir("mixed");
-        touch(&dir.join("Quest (USA).sfc"));
-        touch(&dir.join("old/Quest (Europe).SMC"));
-        touch(&dir.join("PS1/Quest (USA)/Quest (USA).cue"));
-        touch(&dir.join("PS1/Quest (USA)/Quest (USA).bin"));
-        touch(&dir.join("misc/Racer.bin"));
-        touch(&dir.join("misc/notes.txt"));
-        touch(&dir.join(".DS_Store"));
-        {
-            use std::io::Write;
-            let mut zip = zip::ZipWriter::new(fs::File::create(dir.join("pocket.zip")).unwrap());
-            for name in ["Racer (World).gba", "sub/Racer (Japan).gba"] {
-                zip.start_file(name, zip::write::SimpleFileOptions::default())
-                    .unwrap();
-                zip.write_all(b"x").unwrap();
-            }
-            zip.finish().unwrap();
-        }
-        fs::write(dir.join("broken.7z"), b"not a 7z").unwrap();
-
-        let guess = systems_in(&dir);
+        let files = [
+            loose("Quest (USA).sfc"),
+            loose("old/Quest (Europe).SMC"),
+            loose("PS1/Quest (USA)/Quest (USA).cue"),
+            loose("PS1/Quest (USA)/Quest (USA).bin"),
+            loose("misc/Racer.bin"),
+            loose("misc/notes.txt"),
+            loose("._Quest.sfc"),
+            archived("pocket.zip", "Racer (World).gba"),
+            archived("pocket.zip", "sub/Racer (Japan).gba"),
+            archived("discs.zip", "psx/Racer (USA).bin"),
+        ];
+        let guess = systems_of(Path::new("/in"), &files);
         let systems: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
         assert_eq!(
             systems,
@@ -317,21 +245,36 @@ mod tests {
         assert_eq!(snes.by_extension["smc"], 1);
         assert_eq!(guess.systems[1].files(), 2);
         assert_eq!(guess.systems[2].by_folder["PS1"], 2);
+        assert_eq!(guess.systems[2].by_folder["psx"], 1);
         assert_eq!(guess.unplaced.get("bin"), Some(&1));
-        assert_eq!(guess.unplaced.get("7z"), Some(&1));
         assert_eq!(guess.unplaced.get("txt"), None);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_nearest_folder_decides_and_the_root_counts() {
-        let dir = temp_dir("nested").join("snes");
-        touch(&dir.join("a.bin"));
-        touch(&dir.join("psx/b.bin"));
-        let guess = systems_in(&dir);
+        let root = Path::new("/roms/snes");
+        let files = [
+            Source::Loose {
+                path: root.join("a.bin"),
+            },
+            Source::Loose {
+                path: root.join("psx/b.bin"),
+            },
+        ];
+        let guess = systems_of(root, &files);
         let systems: Vec<System> = guess.systems.iter().map(|f| f.system).collect();
         assert_eq!(systems, [System::Snes, System::PlayStation]);
-        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn folders_around_the_input_do_not_count() {
+        let root = Path::new("/psx/unsorted");
+        let files = [Source::Loose {
+            path: root.join("a.bin"),
+        }];
+        let guess = systems_of(root, &files);
+        assert!(guess.systems.is_empty());
+        assert_eq!(guess.unplaced.get("bin"), Some(&1));
     }
 
     #[test]
@@ -349,11 +292,8 @@ mod tests {
 
     #[test]
     fn an_extension_beats_the_folder() {
-        let dir = temp_dir("ext-wins");
-        touch(&dir.join("snes/Pocket (USA).gba"));
-        let guess = systems_in(&dir);
+        let guess = systems_of(Path::new("/in"), &[loose("snes/Pocket (USA).gba")]);
         assert_eq!(guess.systems.len(), 1);
         assert_eq!(guess.systems[0].system, System::GameBoyAdvance);
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

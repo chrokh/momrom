@@ -246,32 +246,3 @@ fn not_unpacked() -> ProblemReason {
         message: "CHD files are copied whole, not unpacked".to_string(),
     }
 }
-
-/// The names of the files in a zip, from its directory. Nothing is
-/// decompressed. `None` if the zip cannot be read.
-pub(crate) fn zip_names(path: &Path) -> Option<Vec<String>> {
-    let zip = zip::ZipArchive::new(BufReader::new(File::open(path).ok()?)).ok()?;
-    Some(
-        zip.file_names()
-            .filter_map(Result::ok)
-            .filter(|n| !n.ends_with('/'))
-            .map(|n| n.into_owned())
-            .collect(),
-    )
-}
-
-/// The names of the files in a 7z, from its headers. Nothing is
-/// decompressed. `None` if the archive cannot be read.
-pub(crate) fn sevenz_names(path: &Path) -> Option<Vec<String>> {
-    use sevenz_rust2::{ArchiveReader, Password};
-    let reader = ArchiveReader::open(path, Password::empty()).ok()?;
-    Some(
-        reader
-            .archive()
-            .files
-            .iter()
-            .filter(|e| !e.is_directory())
-            .map(|e| e.name().to_string())
-            .collect(),
-    )
-}

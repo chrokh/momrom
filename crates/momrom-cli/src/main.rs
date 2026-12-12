@@ -144,143 +144,151 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let Some(mut loaded) = dats::load(
-        args.dat.as_deref(),
-        &args.input,
-        &args.output,
-        !args.no_cache,
-    ) else {
+    let Some(mut dats) = dats::load(args.dat.as_deref(), &args.input, &args.output) else {
         return ExitCode::FAILURE;
     };
-
-    // 1g1r ranks by region and language, and which come first is the
-    // user's call: there are no defaults. Checked once the DATs are read,
-    // so the error can list what they contain, but before scanning.
-    if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
-        let list = |set: std::collections::BTreeSet<String>| {
-            set.into_iter().collect::<Vec<_>>().join(", ")
+    // The user may add DATs after the scan (see `dats::missing`); the run
+    // then starts over from here, before anything is written.
+    loop {
+        let mut loaded = dat::Loaded {
+            dats: dats.loaded.dats.clone(),
+            skipped: Vec::new(),
+            unused_in_zips: 0,
         };
-        let (what, example, known) = match (&args.regions, &args.languages) {
-            (None, None) => (
-                "the regions and languages",
-                "--regions Europe,USA,World --languages Sv,En",
-                vec![
-                    ("Regions", list(dat::regions_in(&loaded.dats))),
-                    ("Languages", select::language_list(&loaded.dats).join(", ")),
-                ],
-            ),
-            (None, _) => (
-                "the regions",
-                "--regions Europe,USA,World",
-                vec![("Regions", list(dat::regions_in(&loaded.dats)))],
-            ),
-            _ => (
-                "the languages",
-                "--languages Sv,En",
-                vec![("Languages", select::language_list(&loaded.dats).join(", "))],
-            ),
-        };
-        eprintln!(
-            "{} 1g1r needs {what} you want, best first, e.g. {example}",
-            paint(ERROR, "✗ error:")
-        );
-        for (name, values) in known {
-            eprintln!("  {name} in your DATs: {}", ui::safe(values));
-        }
-        return ExitCode::FAILURE;
-    }
 
-    let regions = match &args.regions {
-        None => None,
-        Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
-            Ok(r) => Some(r),
-            Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
-                return ExitCode::FAILURE;
+        // 1g1r ranks by region and language, and which come first is the
+        // user's call: there are no defaults. Checked once the DATs are read,
+        // so the error can list what they contain, but before scanning.
+        if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
+            let list = |set: std::collections::BTreeSet<String>| {
+                set.into_iter().collect::<Vec<_>>().join(", ")
+            };
+            let (what, example, known) = match (&args.regions, &args.languages) {
+                (None, None) => (
+                    "the regions and languages",
+                    "--regions Europe,USA,World --languages Sv,En",
+                    vec![
+                        ("Regions", list(dat::regions_in(&loaded.dats))),
+                        ("Languages", select::language_list(&loaded.dats).join(", ")),
+                    ],
+                ),
+                (None, _) => (
+                    "the regions",
+                    "--regions Europe,USA,World",
+                    vec![("Regions", list(dat::regions_in(&loaded.dats)))],
+                ),
+                _ => (
+                    "the languages",
+                    "--languages Sv,En",
+                    vec![("Languages", select::language_list(&loaded.dats).join(", "))],
+                ),
+            };
+            eprintln!(
+                "{} 1g1r needs {what} you want, best first, e.g. {example}",
+                paint(ERROR, "✗ error:")
+            );
+            for (name, values) in known {
+                eprintln!("  {name} in your DATs: {}", ui::safe(values));
             }
-        },
-    };
-
-    let languages = match &args.languages {
-        None => None,
-        Some(given) => match select::resolve_languages(given, &loaded.dats) {
-            Ok(l) => Some(l),
-            Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
-                return ExitCode::FAILURE;
-            }
-        },
-    };
-    // 1g1r --games: cut the DATs down to the games on the list, before
-    // scanning, so only files that can be one of them are read.
-    if let Some(path) = games {
-        match pick_games(path, &loaded.dats) {
-            Some(dats) => loaded.dats = dats,
-            None => return ExitCode::FAILURE,
-        }
-    }
-
-    let index = Index::new(&loaded.dats);
-    println!();
-    let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
-        Ok(report) => report,
-        Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
             return ExitCode::FAILURE;
         }
-    };
 
-    let matched = matching::match_files(&loaded.dats, &index, &report);
-    println!();
-    print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
+        let regions = match &args.regions {
+            None => None,
+            Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
 
-    let filter = Filter {
-        regions,
-        include: args.include.clone(),
-        languages,
-    };
-    let (mut plan, choices) = match order {
-        Some(order) => {
-            let ranking = Ranking {
-                order,
-                regions: filter.regions.clone().unwrap_or_default(),
-                languages: filter.languages.clone().unwrap_or_default(),
-            };
-            let choices = if games.is_some() {
-                select::select_listed(&loaded.dats, &matched, &filter, &ranking)
-            } else {
-                select::select(&loaded.dats, &matched, &filter, &ranking)
-            };
-            let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);
-            (plan, Some(choices))
+        let languages = match &args.languages {
+            None => None,
+            Some(given) => match select::resolve_languages(given, &loaded.dats) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+        // 1g1r --games: cut the DATs down to the games on the list, before
+        // scanning, so only files that can be one of them are read.
+        if let Some(path) = games {
+            match pick_games(path, &loaded.dats) {
+                Some(dats) => loaded.dats = dats,
+                None => return ExitCode::FAILURE,
+            }
         }
-        None => (
-            output::plan_clean(&loaded.dats, &report, &matched, &filter),
-            None,
-        ),
-    };
-    plan.game_list = games.is_some();
-    // clean --copy-leftovers: what is not in the collection goes to leftovers/,
-    // so the input can be deleted. Without it, only count what is left behind.
-    let mut left_behind = 0;
-    if choices.is_none() {
-        output::plan_leftovers(&mut plan, &args.input, &report, &matched);
-        if !leftovers {
-            left_behind = plan.leftovers.len() + plan.leftovers_skipped.len();
-            plan.leftovers.clear();
-            plan.leftovers_skipped.clear();
+
+        let index = Index::new(&loaded.dats);
+        println!();
+        let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
+            Ok(report) => report,
+            Err(e) => {
+                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                return ExitCode::FAILURE;
+            }
+        };
+
+        let matched = matching::match_files(&loaded.dats, &index, &report);
+        println!();
+        print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
+        if let Some(new) = dats::missing(&dats, &args.input, &matched) {
+            dats.loaded = new;
+            continue;
         }
+
+        let filter = Filter {
+            regions,
+            include: args.include.clone(),
+            languages,
+        };
+        let (mut plan, choices) = match order {
+            Some(order) => {
+                let ranking = Ranking {
+                    order,
+                    regions: filter.regions.clone().unwrap_or_default(),
+                    languages: filter.languages.clone().unwrap_or_default(),
+                };
+                let choices = if games.is_some() {
+                    select::select_listed(&loaded.dats, &matched, &filter, &ranking)
+                } else {
+                    select::select(&loaded.dats, &matched, &filter, &ranking)
+                };
+                let plan = output::plan_1g1r(&loaded.dats, &report, &matched, &choices);
+                (plan, Some(choices))
+            }
+            None => (
+                output::plan_clean(&loaded.dats, &report, &matched, &filter),
+                None,
+            ),
+        };
+        plan.game_list = games.is_some();
+        // clean --copy-leftovers: what is not in the collection goes to leftovers/,
+        // so the input can be deleted. Without it, only count what is left behind.
+        let mut left_behind = 0;
+        if choices.is_none() {
+            output::plan_leftovers(&mut plan, &args.input, &report, &matched);
+            if !leftovers {
+                left_behind = plan.leftovers.len() + plan.leftovers_skipped.len();
+                plan.leftovers.clear();
+                plan.leftovers_skipped.clear();
+            }
+        }
+        println!();
+        return copy_files(
+            args,
+            left_behind,
+            &loaded.dats,
+            &report,
+            &matched,
+            &plan,
+            choices.as_deref(),
+        );
     }
-    println!();
-    copy_files(
-        args,
-        left_behind,
-        &loaded.dats,
-        &report,
-        &matched,
-        &plan,
-        choices.as_deref(),
-    )
 }
 
 /// Copy (or, with --dry-run, only plan), then print totals per system.
