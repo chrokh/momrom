@@ -106,7 +106,7 @@ momrom picks the best version of each game among your files, exactly as without 
 PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. momrom treats them a little differently from cartridges:
 
 - **Every file is needed.** A disc with a track missing can't be played, so it is left out (and listed as `incomplete`) unless you add `--include incomplete`. `1g1r` always prefers a complete version.
-- **Each game gets its own folder**, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in Knulli and can switch discs.
+- **Each game gets its own folder**, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in your game list and the emulator can switch discs.
 - **Missing or renamed cue sheets are fine.** A cue sheet only lists the track files by name, so momrom writes Redump's cue sheet itself, but only if it matches the checksum in the DAT exactly.
 - **CHD files work as they are.** momrom reads the tracks inside a `.chd` and checks each against the DAT. A disc found as a CHD is copied as that one file, with no cue sheet, since the CHD holds everything the emulator needs.
 - **ECM files are unpacked.** A `.bin.ecm` is a track with its error correction data stripped out to save space. No emulator can read it, so momrom rebuilds the original `.bin`, checks it against the DAT and copies that. You no longer need to run `unecm` first.
