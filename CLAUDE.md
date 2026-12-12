@@ -192,6 +192,7 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 - [x] M8: compressed disc images: CHD and ECM. More disc systems later.
 - [x] M9: every cartridge system that fits the rule in Systems: 19 more from No-Intro (Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600 and 5200, ColecoVision, Intellivision, Vectrex, Odyssey², Supervision).
 - [x] M10: PSP from Redump DATs: `.iso`, CSO, ZSO and DVD CHDs.
+- [x] M11: Nintendo DS from No-Intro: the decrypted and the encrypted DAT, alone or together, with no decryption.
 
 ## README tone
 
