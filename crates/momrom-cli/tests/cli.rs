@@ -26,6 +26,7 @@ fn help_lists_both_commands() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("1g1r"));
     assert!(text.contains("clean"));
+    assert!(text.contains("dats"));
 }
 
 #[test]
@@ -122,6 +123,52 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     assert!(stdout[discs..].contains("PSP"), "{stdout}");
     assert!(stdout.contains("If you have PSP games"), "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
+}
+
+#[test]
+fn the_dats_command_checks_the_dats_and_copies_nothing() {
+    let dir = temp_dir("dats-command");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("Old Game (Japan).sg"), b"efgh").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
+    std::fs::write(dir.join("dats").join("notes.txt"), "not a DAT").unwrap();
+    let run = || {
+        let out = momrom()
+            .arg("dats")
+            .arg(&input)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        stdout
+    };
+    let stdout = run();
+    // The DATs used, what the files matched, and what seems to be missing.
+    assert!(stdout.contains("✓ SNES"), "{stdout}");
+    assert!(stdout.contains("1 file identified"), "{stdout}");
+    assert!(stdout.contains("Very likely needed ("), "{stdout}");
+    assert!(stdout.contains("SG-1000"), "{stdout}");
+    assert!(stdout.contains("run the same command again"), "{stdout}");
+    // It writes nothing next to the input or in the DAT folder.
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["dats", "in"]);
+    assert_eq!(std::fs::read_dir(dir.join("dats")).unwrap().count(), 2);
+
+    std::fs::remove_file(input.join("Old Game (Japan).sg")).unwrap();
+    let stdout = run();
+    assert!(stdout.contains("No DATs seem to be missing"), "{stdout}");
 }
 
 #[test]

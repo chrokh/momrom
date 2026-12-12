@@ -40,6 +40,32 @@ enum Command {
     /// With --copy-leftovers, everything else goes to leftovers/, so you can
     /// delete the input after.
     Clean(CleanArgs),
+    /// Check the DATs without copying anything: which are used, which are
+    /// skipped and why, and which seem to be missing for the files in the
+    /// input. On a terminal, offers to open the download pages and waits
+    /// for the DATs.
+    Dats(DatsArgs),
+}
+
+#[derive(Debug, Args)]
+struct DatsArgs {
+    /// A No-Intro Parent/Clone XML DAT (cartridges) or Redump DAT (discs),
+    /// or a folder of them; zip files as downloaded work too. Without it,
+    /// momrom uses the folder `dats` next to the input folder.
+    #[arg(long, value_name = "FILE|DIR")]
+    dat: Option<PathBuf>,
+
+    /// Read every file again instead of using the checksum cache, and leave
+    /// the cache as it is.
+    #[arg(long)]
+    no_cache: bool,
+
+    /// List the files behind each count, e.g. which were not recognized.
+    #[arg(long, short)]
+    verbose: bool,
+
+    /// Folder with your messy ROM and BIOS files. Never modified.
+    input: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -133,6 +159,7 @@ fn main() -> ExitCode {
             }
         },
         Command::Clean(a) => ("clean", &a.common, None, a.copy_leftovers, None),
+        Command::Dats(a) => return check_dats(a),
     };
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
@@ -144,7 +171,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let Some(mut dats) = dats::load(args.dat.as_deref(), &args.input, &args.output) else {
+    let Some(mut dats) = dats::load(args.dat.as_deref(), &args.input, Some(&args.output)) else {
         return ExitCode::FAILURE;
     };
     // The user may add DATs after the scan (see `dats::missing`); the run
@@ -258,7 +285,7 @@ fn main() -> ExitCode {
         let matched = matching::match_files(&loaded.dats, &index, &report);
         println!();
         print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
-        if let Some(new) = dats::missing(&dats, &args.input, &matched) {
+        if let Some(new) = dats::missing(&dats, &args.input, &matched, dats::Then::Copy) {
             dats.loaded = new;
             continue;
         }
@@ -310,6 +337,60 @@ fn main() -> ExitCode {
             &plan,
             choices.as_deref(),
         );
+    }
+}
+
+/// `momrom dats`: read the DATs, scan the input like a run does, and say
+/// which DATs seem to be missing. Copies nothing and writes no reports;
+/// only the checksum cache is updated.
+fn check_dats(args: &DatsArgs) -> ExitCode {
+    println!("{}", paint(BOLD, "momrom dats"));
+    println!();
+    if !args.input.is_dir() {
+        eprintln!(
+            "{} the input folder {} does not exist or is not a folder",
+            paint(ERROR, "✗ error:"),
+            ui::safe(args.input.display())
+        );
+        return ExitCode::FAILURE;
+    }
+    let Some(mut dats) = dats::load(args.dat.as_deref(), &args.input, None) else {
+        return ExitCode::FAILURE;
+    };
+    loop {
+        let index = Index::new(&dats.loaded.dats);
+        println!();
+        let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
+            Ok(report) => report,
+            Err(e) => {
+                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                return ExitCode::FAILURE;
+            }
+        };
+        let matched = matching::match_files(&dats.loaded.dats, &index, &report);
+        // The first run: nothing can be recognized, so only names were
+        // looked at. Once there are DATs, check again with them.
+        if dats.loaded.dats.is_empty() {
+            match dats::first_run(&dats, &args.input, &matched) {
+                Some(new) => {
+                    dats.loaded = new;
+                    continue;
+                }
+                None => return ExitCode::FAILURE,
+            }
+        }
+        println!();
+        print_matches(
+            &args.input,
+            &dats.loaded.dats,
+            &report,
+            &matched,
+            args.verbose,
+        );
+        match dats::missing(&dats, &args.input, &matched, dats::Then::Check) {
+            Some(new) => dats.loaded = new,
+            None => return ExitCode::SUCCESS,
+        }
     }
 }
 

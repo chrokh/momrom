@@ -98,26 +98,30 @@ pub enum DatFolderError {
 }
 
 /// Check that a DAT folder momrom would create or use is neither the input
-/// or output folder nor inside one of them.
-pub fn check_dir(dats: &Path, input: &Path, output: &Path) -> Result<(), DatFolderError> {
+/// or output folder nor inside one of them. `momrom dats` has no output
+/// folder.
+pub fn check_dir(dats: &Path, input: &Path, output: Option<&Path>) -> Result<(), DatFolderError> {
     let real = |p: &Path| {
         crate::output::resolve(p).map_err(|source| DatFolderError::Io {
             path: p.to_path_buf(),
             source,
         })
     };
-    let (dats_real, input_real, output_real) = (real(dats)?, real(input)?, real(output)?);
+    let (dats_real, input_real) = (real(dats)?, real(input)?);
     if dats_real.starts_with(&input_real) {
         return Err(DatFolderError::InsideInput {
             dats: dats_real,
             input: input_real,
         });
     }
-    if dats_real.starts_with(&output_real) {
-        return Err(DatFolderError::InsideOutput {
-            dats: dats_real,
-            output: output_real,
-        });
+    if let Some(output) = output {
+        let output_real = real(output)?;
+        if dats_real.starts_with(&output_real) {
+            return Err(DatFolderError::InsideOutput {
+                dats: dats_real,
+                output: output_real,
+            });
+        }
     }
     Ok(())
 }
@@ -186,14 +190,20 @@ mod tests {
         std::fs::create_dir_all(&input).unwrap();
         let dats = default_dir(&input).unwrap();
         assert_eq!(dats, std::fs::canonicalize(&dir).unwrap().join("dats"));
-        assert!(check_dir(&dats, &input, &dir.join("out")).is_ok());
+        assert!(check_dir(&dats, &input, Some(&dir.join("out"))).is_ok());
         assert!(matches!(
-            check_dir(&input.join("dats"), &input, &dir.join("out")),
+            check_dir(&input.join("dats"), &input, Some(&dir.join("out"))),
             Err(DatFolderError::InsideInput { .. })
         ));
         assert!(matches!(
-            check_dir(&dats, &input, &dats),
+            check_dir(&dats, &input, Some(&dats)),
             Err(DatFolderError::InsideOutput { .. })
+        ));
+        // `momrom dats` has no output folder.
+        assert!(check_dir(&dats, &input, None).is_ok());
+        assert!(matches!(
+            check_dir(&input.join("dats"), &input, None),
+            Err(DatFolderError::InsideInput { .. })
         ));
         std::fs::remove_dir_all(&dir).unwrap();
     }

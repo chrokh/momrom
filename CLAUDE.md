@@ -95,7 +95,9 @@ momrom takes the user's files as they are and recognizes everything it can **pro
 ```
 momrom 1g1r  [--dat <file|dir>] --regions Europe,USA,World  --languages Sv,En  [--include beta,demo] [--priority region] [--games <file>] [--dry-run] [--no-cache] [--verbose] <in> <out>
 momrom clean [--dat <file|dir>] [--regions ...]              [--languages ...]  [--include ...]       [--dry-run] [--no-cache] [--copy-leftovers] [--verbose] <in> <out>
+momrom dats  [--dat <file|dir>] [--no-cache] [--verbose] <in>
 ```
+- `dats` (issue #53) only checks the DATs: it reads them as a run does (which are used, which are skipped and why), scans the input like a run (hashing candidates, with the cache) and lists the DATs that seem to be missing in the same three parts as `dats::missing`, with the same offer to open the pages and wait (`q` quits). When the user added DATs, it checks again with them. It has no output folder, copies nothing and writes no reports; only the checksum cache is updated. `check_dats` stays a developer tool.
 - Flags only, with no config file. (The game list of `--games` is input, like the DATs, not settings.)
 - Both commands use the same default exclusions: Demo, Sample, Kiosk, Promo, Beta, Proto, Program, Test, Enhancement Chip, Unofficial and Incomplete (discs with a part missing). `--include` turns them back on. Name-tag variants map onto these: `Auto Demo`, `Tech Demo`, `Trade Demo` and `Taikenban`, `Trial Version`, `Trial Edition`, `Otameshi-ban` and `Yokokuban` (Japanese trial and preview versions) are Demo, `Shotenban` and `Tentou Jitsuenban` (shop versions) are Kiosk, `Possible Proto` and `Debug` are Proto, and `(Pirate)` is Unofficial.
 - **The word "pirate" never appears in the interface.** Pirate copies are called *unofficial* (`--include unofficial`), following igir, which only filters them under an umbrella term.

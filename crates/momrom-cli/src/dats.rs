@@ -25,8 +25,9 @@ fn interactive() -> bool {
 }
 
 /// Read the DATs. A DAT folder with none yet is not an error: see
-/// [`first_run`]. `None` after an error has been printed.
-pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
+/// [`first_run`]. `output` is `None` for `momrom dats`, which has no
+/// output folder. `None` after an error has been printed.
+pub fn load(given: Option<&Path>, input: &Path, output: Option<&Path>) -> Option<Dats> {
     let interactive = interactive();
     let path = match given {
         Some(p) => p.to_path_buf(),
@@ -95,7 +96,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
                 skipped: Vec::new(),
                 unused_in_zips: 0,
             },
-            Wait::ForAny,
+            Wait::Any,
             open,
         );
         if !loaded.dats.is_empty() {
@@ -219,14 +220,33 @@ fn print_unplaced(guess: &Guess) {
 
 const WHY_DATS: &str = "momrom recognizes a game by its checksum, so it needs each system's DAT: a list of every known game and its checksums.";
 
+/// What the run does after [`missing`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    /// `clean` and `1g1r`: copy, with or without the DATs added.
+    Copy,
+    /// `momrom dats`: only check the DATs, then end.
+    Check,
+}
+
 /// After matching: if files that were not recognized seem to be for
 /// systems with no DAT, say so and, on a terminal, offer to open the
 /// download pages. Returns the DATs read again when the user added some,
 /// so the run can start over with them (nothing has been written yet).
-pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
+pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport, then: Then) -> Option<Loaded> {
     let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
     let offer = Offer::new(&guess, &dats.loaded.dats);
     if offer.needed.is_empty() {
+        if then == Then::Check {
+            println!();
+            println!(
+                "{}",
+                paint(
+                    OK,
+                    "✓ No DATs seem to be missing, as far as momrom can tell from the names of your files."
+                )
+            );
+        }
         return None;
     }
     println!();
@@ -255,21 +275,24 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
                     skipped: Vec::new(),
                     unused_in_zips: 0,
                 },
-                Wait::ForAll,
+                match then {
+                    Then::Copy => Wait::All,
+                    Then::Check => Wait::AllOrQuit,
+                },
                 open,
             );
             if dat_files(&loaded) > before {
-                println!(
-                    "  {}",
-                    paint(
-                        BOLD,
-                        "Starting over with the new DATs. Nothing was copied yet."
-                    )
-                );
+                let text = match then {
+                    Then::Copy => "Starting over with the new DATs. Nothing was copied yet.",
+                    Then::Check => "Checking your files again with the new DATs.",
+                };
+                println!("  {}", paint(BOLD, text));
                 println!();
                 return Some(loaded);
             }
-            println!("  Going on without them.");
+            if then == Then::Copy {
+                println!("  Going on without them.");
+            }
         }
         _ => {
             println!();
@@ -299,7 +322,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
 /// it is not there yet, on a terminal, ask (with that path filled in) and
 /// create it; otherwise use it as it is (it may not exist). `None` after an
 /// error has been printed.
-fn choose_folder(input: &Path, output: &Path, interactive: bool) -> Option<PathBuf> {
+fn choose_folder(input: &Path, output: Option<&Path>, interactive: bool) -> Option<PathBuf> {
     let error = |e: &dyn std::fmt::Display| {
         eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
     };
@@ -542,9 +565,12 @@ fn prompt_raw(text: &str) -> Option<String> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wait {
     /// Any DAT at all: the first run.
-    ForAny,
-    /// Every DAT in the list.
-    ForAll,
+    Any,
+    /// Every DAT in the list, or go on without them.
+    All,
+    /// Every DAT in the list, or quit: `momrom dats`, which has nothing to
+    /// go on with.
+    AllOrQuit,
 }
 
 /// The pages to open, and what to do on each.
@@ -643,14 +669,14 @@ fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait, open_pages:
         .collect();
     loop {
         let answer = prompt(match wait {
-            Wait::ForAny => "  Press Enter when they are there (q = quit) ",
-            Wait::ForAll => "  Press Enter when they are there (c = continue without them) ",
+            Wait::Any | Wait::AllOrQuit => "  Press Enter when they are there (q = quit) ",
+            Wait::All => "  Press Enter when they are there (c = continue without them) ",
         });
         // One letter per prompt, for what it does: the first run can only
         // quit, a later one goes on with the DATs it has.
         let leave: &[&str] = match wait {
-            Wait::ForAny => &["q", "quit"],
-            Wait::ForAll => &["c", "continue"],
+            Wait::Any | Wait::AllOrQuit => &["q", "quit"],
+            Wait::All => &["c", "continue"],
         };
         if answer.as_deref().is_none_or(|a| leave.contains(&a)) {
             println!();
@@ -665,7 +691,7 @@ fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait, open_pages:
             }
         }
         print_dats(path, &loaded);
-        if wait == Wait::ForAny {
+        if wait == Wait::Any {
             if loaded.dats.is_empty() {
                 println!("  {}", paint(WARN, "⚠ No DATs there yet."));
                 continue;
