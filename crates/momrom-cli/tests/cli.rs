@@ -15,7 +15,10 @@ fn momrom() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_momrom"));
     cmd.env("XDG_CACHE_HOME", &cache)
         .env("HOME", &cache)
-        .env("LOCALAPPDATA", &cache);
+        .env("LOCALAPPDATA", &cache)
+        // The DAT folder used without --dat.
+        .env("XDG_DATA_HOME", cache.join("data"))
+        .env("APPDATA", cache.join("data"));
     cmd
 }
 
@@ -29,9 +32,66 @@ fn help_lists_both_commands() {
 }
 
 #[test]
-fn dat_is_required() {
-    let out = momrom().args(["clean", "in", "out"]).output().unwrap();
+fn without_dats_the_needed_ones_are_listed_with_their_download_pages() {
+    let dir = temp_dir("no-dats");
+    let input = dir.join("in");
+    std::fs::create_dir_all(input.join("psx")).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("psx").join("Quest (USA).cue"), b"x").unwrap();
+    let out = momrom()
+        .arg("clean")
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
     assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("SNES"), "{stdout}");
+    assert!(stdout.contains("PlayStation BIOS"), "{stdout}");
+    assert!(stdout.contains("op=daily"), "{stdout}");
+    assert!(stdout.contains("redump.org/downloads"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("run the same command again"), "{stderr}");
+    assert!(!dir.join("out").exists());
+}
+
+#[test]
+fn without_dat_the_dat_folder_of_its_own_is_used() {
+    let dir = temp_dir("own-dat-folder");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    let mut cmd = momrom();
+    // Where momrom() puts the data folder on Linux and Windows.
+    let data = std::env::temp_dir().join(format!(
+        "momrom-cli-cache-{}-{}",
+        std::process::id(),
+        std::thread::current().name().unwrap().replace("::", "-")
+    ));
+    let dats = if cfg!(target_os = "macos") {
+        data.join("Library/Application Support/momrom/dats")
+    } else {
+        data.join("data").join("momrom").join("dats")
+    };
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&dats).unwrap();
+    std::fs::write(dats.join("snes.dat"), matching_dat()).unwrap();
+    let out = cmd
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("momrom/dats"), "{stdout}");
+    assert!(!stdout.contains("without a DAT"), "{stdout}");
 }
 
 #[test]

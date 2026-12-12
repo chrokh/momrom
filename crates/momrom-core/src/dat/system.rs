@@ -116,6 +116,14 @@ impl System {
         }
     }
 
+    /// Every DAT header name accepted for this system: [`System::dat_name`]
+    /// first, then other spellings.
+    pub fn dat_names(self) -> Vec<&'static str> {
+        let mut names = vec![self.dat_name()];
+        names.extend(self.other_dat_names());
+        names
+    }
+
     /// Other names the DAT header may use for this system: No-Intro has
     /// renamed some systems over the years.
     fn other_dat_names(self) -> &'static [&'static str] {
@@ -135,6 +143,13 @@ impl System {
         } else {
             DatGroup::NoIntro
         }
+    }
+
+    /// Whether the system's BIOS files are in a DAT of their own, which is
+    /// needed along with the main DAT: Redump's `Sony - PlayStation - BIOS
+    /// Images`.
+    pub fn has_bios_dat(self) -> bool {
+        self == System::PlayStation
     }
 
     /// Whether the system's games come on discs. The files of a disc (a

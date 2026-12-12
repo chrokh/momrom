@@ -49,11 +49,11 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 1. **Install momrom.** Download the archive for your computer from the [releases page](https://github.com/chrokh/momrom/releases), unpack it, and put `momrom` somewhere on your `PATH`. Or [build it from source](#building-from-source).
    - On macOS the binary is not signed, so the first run is blocked. Run `xattr -d com.apple.quarantine momrom` once, or allow it under System Settings → Privacy & Security.
-2. **Download the DATs.** Get the Parent/Clone XML DATs for your systems from [No-Intro's download page](https://datomatic.no-intro.org/index.php?page=download) and put them in one folder. For NES and Nintendo 64, No-Intro has more than one DAT, and momrom takes any of them. For NES the headerless one is best: with the headered one, only files that have a header are recognized. For PlayStation and PSP, get the DAT from [Redump's download page](http://redump.org/downloads/) instead. If you pick the wrong one, momrom tells you which one it needs.
+2. **Get the DATs.** momrom needs a DAT for each system: a list of every known game with its checksums. Cartridge systems use No-Intro's Parent/Clone XML DATs, PlayStation and PSP use Redump's. You download them yourself, and momrom helps: run it without `--dat`, and it looks at the names in your folder, tells you which systems lack a DAT, and offers to open the download pages and the folder it keeps DATs in. No-Intro's daily pack has every cartridge DAT in one zip (choose "P/C XML", then Request and Download); on Redump's page you click the DAT for each disc-based system. Drop the files in the folder, zipped as they are, and press Enter. If you pick the wrong one, momrom tells you which one it needs. You can also keep DATs in a folder of your own and pass it with `--dat ~/dats`.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
 
    ```sh
-   momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages En --dry-run ~/messy-roms ~/collection
+   momrom 1g1r --regions Europe,USA,World --languages En --dry-run ~/messy-roms ~/collection
    ```
 
    If you leave out `--regions` or `--languages`, momrom lists every region and language in your DATs, so you can pick.
@@ -154,7 +154,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 ## What momrom does not do
 
 - momrom never connects to the internet.
-- momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs.
+- momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs. It can open the DAT download pages for you, but the download is yours, and it never looks in your download folder.
 
 ## How it relates to other tools
 

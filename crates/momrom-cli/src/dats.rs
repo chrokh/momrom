@@ -1,0 +1,419 @@
+//! The DATs: reading them, and helping the user get the ones they lack
+//! (issue #48). momrom never downloads a DAT: it opens the download pages
+//! and the DAT folder, and the user downloads and moves the files.
+
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use anstream::{eprintln, print, println};
+use momrom_core::dat::{self, DatError, DatsNeeded, Loaded, Needed, System};
+use momrom_core::guess::{self, Guess};
+
+use crate::ui::{self, BOLD, DIM, ERROR, INFO, OK, WARN, paint};
+
+/// Read the DATs, and if the input seems to hold games for systems that
+/// have none, say so and, on a terminal, offer to open the download pages.
+/// `None` after an error has been printed.
+pub fn load(given: Option<&Path>, input: &Path) -> Option<Loaded> {
+    let path = match given {
+        Some(p) => p.to_path_buf(),
+        None => match dat::default_dir() {
+            Some(dir) => dir,
+            None => {
+                eprintln!(
+                    "{} could not find a folder for DATs; give one with --dat",
+                    paint(ERROR, "✗ error:")
+                );
+                return None;
+            }
+        },
+    };
+    if given.is_none()
+        && let Err(e) = std::fs::create_dir_all(&path)
+    {
+        eprintln!(
+            "{} could not create the DAT folder {}: {}",
+            paint(ERROR, "✗ error:"),
+            ui::safe(path.display()),
+            ui::safe(e)
+        );
+        return None;
+    }
+    // A folder may be empty for now: the user can fill it below.
+    let is_folder = path.is_dir();
+    let mut loaded = match read(&path, is_folder) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+            return None;
+        }
+    };
+    print_dats(&path, &loaded);
+
+    let guess = guess::systems_in(input);
+    let needed = dat::needed(guess.systems.iter().map(|f| f.system), &loaded.dats);
+    if !needed.is_empty() {
+        println!();
+        print_needed(&guess, &needed);
+        let interactive = is_folder && io::stdin().is_terminal() && io::stdout().is_terminal();
+        if interactive && ask_to_open() {
+            loaded = guide(&path, &needed, loaded);
+        } else {
+            println!();
+            print_pages(&needed);
+            if is_folder {
+                println!(
+                    "  {}",
+                    paint(DIM, format!("Put them in {}.", ui::safe(path.display())))
+                );
+            }
+        }
+    }
+    if loaded.dats.is_empty() {
+        if needed.is_empty() {
+            eprintln!(
+                "{} {}",
+                paint(ERROR, "✗ error:"),
+                ui::safe(DatError::NoDatsFound { dir: path })
+            );
+        } else {
+            eprintln!(
+                "{} no DATs to work with yet. Download the ones above into {}, then run the same command again.",
+                paint(ERROR, "✗ error:"),
+                ui::safe(path.display())
+            );
+        }
+        return None;
+    }
+    Some(loaded)
+}
+
+/// [`dat::load`], where a folder with no DATs is not an error yet.
+fn read(path: &Path, is_folder: bool) -> Result<Loaded, DatError> {
+    match dat::load(path) {
+        Err(DatError::NoDatsFound { .. }) if is_folder => Ok(Loaded {
+            dats: Vec::new(),
+            skipped: Vec::new(),
+            unused_in_zips: 0,
+        }),
+        other => other,
+    }
+}
+
+fn needed_name(n: &Needed) -> String {
+    if n.bios {
+        format!("{} BIOS", n.system.short_name())
+    } else {
+        n.system.short_name().to_string()
+    }
+}
+
+/// `412 files: .sfc, .smc` or `37 files in PS1/`.
+fn why(guess: &Guess, system: System) -> String {
+    let Some(found) = guess.systems.iter().find(|f| f.system == system) else {
+        return String::new();
+    };
+    let mut parts: Vec<String> = found.by_extension.keys().map(|e| format!(".{e}")).collect();
+    parts.extend(found.by_folder.keys().map(|f| format!("in {f}/")));
+    format!(
+        "{}: {}",
+        ui::plural(found.files(), "file", "files"),
+        ui::safe(parts.join(", "))
+    )
+}
+
+fn print_needed(guess: &Guess, needed: &DatsNeeded) {
+    let count = needed.all().count();
+    println!(
+        "{}",
+        paint(
+            WARN,
+            format!(
+                "⚠ Your input seems to have games for systems without a DAT ({} missing):",
+                ui::count(count)
+            )
+        )
+    );
+    let width = needed
+        .all()
+        .map(|n| needed_name(n).len())
+        .max()
+        .unwrap_or(0);
+    for n in needed.all() {
+        let why = if n.bios {
+            "needed along with its main DAT".to_string()
+        } else {
+            why(guess, n.system)
+        };
+        println!(
+            "  {} {}  {}",
+            paint(WARN, "✗"),
+            paint(BOLD, format!("{:<width$}", needed_name(n))),
+            paint(DIM, why)
+        );
+    }
+    if !guess.unplaced.is_empty() {
+        let files: usize = guess.unplaced.values().sum();
+        let exts: Vec<String> = guess.unplaced.keys().map(|e| format!(".{e}")).collect();
+        println!(
+            "  {}",
+            paint(
+                DIM,
+                format!(
+                    "{} ({}) could be for any system. In a folder named after their system (e.g. psx/), momrom can tell which DAT they need.",
+                    ui::plural(files, "file", "files"),
+                    ui::safe(exts.join(", "))
+                )
+            )
+        );
+    }
+}
+
+/// `Open the download pages? [Y/n]`. Anything but `n`/`no` is yes.
+fn ask_to_open() -> bool {
+    println!(
+        "  {}",
+        paint(
+            DIM,
+            "momrom never downloads DATs itself, but it can open the download pages for you."
+        )
+    );
+    let answer = prompt("  Open the download pages? [Y/n] ");
+    !matches!(answer.as_deref(), Some("n" | "no"))
+}
+
+/// Print `text`, then read a line. `None` at the end of the input.
+fn prompt(text: &str) -> Option<String> {
+    print!("{text}");
+    let _ = io::stdout().flush();
+    let mut line = String::new();
+    match io::stdin().lock().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line.trim().to_ascii_lowercase()),
+    }
+}
+
+/// The pages to open, and what to do on each.
+fn pages(needed: &DatsNeeded) -> Vec<(String, &'static str, Vec<String>)> {
+    let mut pages = Vec::new();
+    if !needed.no_intro.is_empty() {
+        let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
+        pages.push((
+            format!(
+                "No-Intro, every cartridge DAT in one zip ({})",
+                systems.join(", ")
+            ),
+            dat::NO_INTRO_DAILY_URL,
+            vec![
+                "Accept the terms if the site asks.".to_string(),
+                "Choose \"P/C XML\", press \"Request\", then \"Download\".".to_string(),
+            ],
+        ));
+    }
+    if !needed.redump.is_empty() {
+        let steps = needed
+            .redump
+            .iter()
+            .map(|n| {
+                let column = if n.bios { "BIOS Datfile" } else { "Datfile" };
+                format!(
+                    "In the row \"{}\", click \"{column}\".",
+                    n.system.dat_name()
+                )
+            })
+            .collect();
+        pages.push((
+            "Redump, one DAT per disc-based system".to_string(),
+            dat::REDUMP_DOWNLOAD_URL,
+            steps,
+        ));
+    }
+    pages
+}
+
+fn print_pages(needed: &DatsNeeded) {
+    println!("  Download them here:");
+    for (i, (what, url, steps)) in pages(needed).iter().enumerate() {
+        println!("  {}. {}", i + 1, paint(BOLD, what));
+        println!("     {}", paint(INFO, url));
+        for step in steps {
+            println!("     {step}");
+        }
+    }
+}
+
+/// Open the pages and the DAT folder, then wait for the user, read the
+/// folder again and say what is still missing, until nothing is or the
+/// user goes on without it.
+fn guide(path: &Path, needed: &DatsNeeded, mut loaded: Loaded) -> Loaded {
+    println!();
+    print_pages(needed);
+    for (_, url, _) in pages(needed) {
+        open(url.as_ref(), false);
+    }
+    open(path.as_os_str(), true);
+    println!();
+    println!(
+        "  Put the downloaded files in {} (opened for you). Zip files can stay zipped.",
+        paint(BOLD, ui::safe(path.display()))
+    );
+    let systems: Vec<System> = needed.all().map(|n| n.system).collect();
+    loop {
+        let answer = prompt("  Press Enter when they are there (s = go on without them) ");
+        if matches!(answer.as_deref(), None | Some("s" | "skip")) {
+            println!();
+            return loaded;
+        }
+        println!();
+        match read(path, true) {
+            Ok(new) => loaded = new,
+            Err(e) => {
+                eprintln!("{} {}", paint(ERROR, "✗"), ui::safe(e));
+                continue;
+            }
+        }
+        print_dats(path, &loaded);
+        let still = dat::needed(systems.iter().copied(), &loaded.dats);
+        if still.is_empty() {
+            println!("  {}", paint(OK, "✓ Every DAT your input needs is there."));
+            println!();
+            return loaded;
+        }
+        let names: Vec<String> = still.all().map(needed_name).collect();
+        println!(
+            "  {}",
+            paint(WARN, format!("⚠ Still missing: {}", names.join(", ")))
+        );
+    }
+}
+
+/// Open a web page or folder with the system's default program. Failures
+/// are ignored: the link and the path are printed anyway.
+fn open(target: &std::ffi::OsStr, folder: bool) {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.arg(target);
+        c
+    } else if cfg!(windows) && folder {
+        let mut c = Command::new("explorer");
+        c.arg(target);
+        c
+    } else if cfg!(windows) {
+        // `start` would need quoting for the `&` in URLs; this does not.
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(target);
+        c
+    } else {
+        let mut c = Command::new("xdg-open");
+        c.arg(target);
+        c
+    };
+    let _ = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// List the DATs read from `path`.
+fn print_dats(path: &Path, loaded: &Loaded) {
+    println!(
+        "{}  {}",
+        paint(BOLD, "📚 DATs"),
+        paint(DIM, ui::safe(path.display()))
+    );
+
+    let width = loaded
+        .dats
+        .iter()
+        .map(|d| d.system.short_name().len())
+        .max()
+        .unwrap_or(0);
+    for d in &loaded.dats {
+        let file = d
+            .source
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .map(|f| ui::safe(f.to_string_lossy()))
+            .unwrap_or_default();
+        let mut line = format!(
+            "  {} {}  {:>13}  {:>14}  {}",
+            paint(OK, "✓"),
+            paint(BOLD, format!("{:<width$}", d.system.short_name())),
+            ui::plural(d.groups.len(), "game", "games"),
+            ui::plural(d.games.len(), "version", "versions"),
+            paint(DIM, file),
+        );
+        if !d.warnings.is_empty() {
+            let notes = ui::plural(d.warnings.len(), "note", "notes");
+            line.push_str(&format!("  {}", paint(WARN, format!("⚠ {notes}"))));
+        }
+        println!("{line}");
+    }
+    if loaded.dats.iter().any(|d| !d.warnings.is_empty()) {
+        println!(
+            "  {}",
+            paint(
+                DIM,
+                "⚠ notes are small gaps in No-Intro's data that momrom works around."
+            )
+        );
+    }
+    // The headered NES DAT's checksums include the iNES header, so files
+    // without one cannot match it.
+    if let Some(d) = loaded
+        .dats
+        .iter()
+        .find(|d| d.form == dat::DatForm::Headered)
+    {
+        println!(
+            "  {}",
+            paint(
+                WARN,
+                format!(
+                    "⚠ {}: this is the headered DAT, so files without a header are not recognized. The headerless DAT recognizes both.",
+                    d.system.short_name()
+                )
+            )
+        );
+    }
+
+    if loaded.dats.is_empty() {
+        println!("  {}", paint(DIM, "No DATs yet."));
+    }
+    if loaded.unused_in_zips > 0 {
+        println!(
+            "  {}",
+            paint(
+                DIM,
+                format!(
+                    "Left out {} in zip files: other systems, sets and forms.",
+                    ui::plural(loaded.unused_in_zips, "other DAT", "other DATs")
+                )
+            )
+        );
+    }
+    if !loaded.skipped.is_empty() {
+        println!();
+        println!(
+            "  {} {}",
+            paint(DIM, "✗"),
+            paint(
+                DIM,
+                format!(
+                    "Skipped {}:",
+                    ui::plural(loaded.skipped.len(), "file", "files")
+                )
+            )
+        );
+        for s in &loaded.skipped {
+            let file = s
+                .path
+                .file_name()
+                .map(|f| ui::safe(f.to_string_lossy()))
+                .unwrap_or_default();
+            println!("    {}  {}", file, paint(DIM, ui::safe(s.short_reason())));
+        }
+    }
+}

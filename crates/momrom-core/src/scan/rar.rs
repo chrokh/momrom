@@ -437,3 +437,10 @@ pub(super) fn extract_entries(
         None => Ok(()),
     }
 }
+
+/// The names of the files in a rar, from its headers. `None` if the
+/// archive cannot be read.
+pub(crate) fn names(path: &Path) -> Option<Vec<String>> {
+    let archive = open(path).ok()?;
+    Some(entries(&archive).into_iter().map(|e| e.name).collect())
+}
