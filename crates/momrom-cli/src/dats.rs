@@ -707,15 +707,17 @@ fn print_pages(offer: &Offer) {
 fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
     let pages = pages(offer);
     println!();
-    println!(
-        "  {} {}",
-        if pages.len() > 1 {
-            "How to get them, in two steps:"
-        } else {
-            "How to get them:"
-        },
-        paint(DIM, "(momrom never downloads DATs itself)")
-    );
+    if pages.len() > 1 {
+        // At most two: No-Intro's daily pack and Redump's page.
+        println!("  The DATs you need are on two websites. Below are the two steps: the address");
+        println!("  of each download page and what to download there. Afterwards momrom can");
+        println!("  open both pages and the DAT folder for you.");
+    } else {
+        println!("  The DATs you need are on one website. Below is the address of its download");
+        println!("  page and what to download there. Afterwards momrom can open the page and");
+        println!("  the DAT folder for you.");
+    }
+    println!("  {}", paint(DIM, "momrom never downloads DATs itself."));
     for (i, page) in pages.iter().enumerate() {
         println!();
         let heading = if pages.len() > 1 {
