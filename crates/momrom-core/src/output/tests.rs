@@ -659,7 +659,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         }
     );
 
-    let [games, files, _] =
+    let [games, _, files, _] =
         write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     assert_eq!(games, out.join(GAMES_REPORT));
     assert_eq!(files, out.join(FILES_REPORT));
@@ -2838,6 +2838,30 @@ fn one_game_one_rom_copies_bios_files_only_for_systems_it_copies_games_of() {
             .iter()
             .any(|e| e.dat == 1 && e.game == GameId(0) && e.reason == Exclusion::NoGamesOfSystem)
     );
+    // The BIOS report lists every BIOS entry, also the one not needed,
+    // with the name an emulator looks for.
+    let reports = |p: &Plan, choices: Option<&[GroupChoice]>, out: &Path| {
+        let existing = check_output(p, out, |_, _| {}).unwrap();
+        let written = write(p, &input, out, &existing, |_| {}).unwrap();
+        let all = outcomes(&d, &scan, &matched, p, Some(&written));
+        write_reports(out, &input, &d, &scan, &matched, &all, choices, p, &written).unwrap();
+        (
+            fs::read_to_string(out.join(BIOS_REPORT)).unwrap(),
+            fs::read_to_string(out.join(GAMES_REPORT)).unwrap(),
+        )
+    };
+    let shown = |p: PathBuf| p.to_string_lossy().into_owned();
+    let snes_dest = shown(Path::new("bios").join("snes").join("[BIOS] Boot (USA).bin"));
+    let gba_dest = shown(Path::new("bios").join("gba").join("gba_bios.bin"));
+    let header = "system,bios,status,emulator name,output,source\n";
+    let (bios_csv, _) = reports(&p, Some(&choices), &dir.join("out-1g1r"));
+    assert_eq!(
+        bios_csv,
+        format!(
+            "{header}snes,[BIOS] Boot (USA),taken,,{snes_dest},snes bios.bin\n\
+             gba,[BIOS] Nintendo Game Boy Advance Boot ROM (World),not needed,gba_bios.bin,,gba bios.bin\n"
+        )
+    );
 
     // `clean` keeps every BIOS.
     let p = plan_clean(&d, &scan, &matched, &Filter::default());
@@ -2846,4 +2870,16 @@ fn one_game_one_rom_copies_bios_files_only_for_systems_it_copies_games_of() {
             .iter()
             .any(|c| c.dest == Path::new("bios").join("gba").join("gba_bios.bin"))
     );
+    let (bios_csv, games_csv) = reports(&p, None, &dir.join("out-clean"));
+    assert_eq!(
+        bios_csv,
+        format!(
+            "{header}snes,[BIOS] Boot (USA),taken,,{snes_dest},snes bios.bin\n\
+             gba,[BIOS] Nintendo Game Boy Advance Boot ROM (World),taken,gba_bios.bin,{gba_dest},gba bios.bin\n"
+        )
+    );
+    // BIOS entries are not in the games report.
+    assert!(!games_csv.contains("BIOS"), "{games_csv}");
+    assert!(games_csv.contains("Quest (USA)"), "{games_csv}");
+    fs::remove_dir_all(dir).unwrap();
 }

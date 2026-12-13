@@ -511,6 +511,7 @@ fn report_only_writes_only_the_reports() {
     assert_eq!(
         names,
         [
+            "momrom-bios.csv",
             "momrom-files.csv",
             "momrom-games.csv",
             "momrom-incomplete.csv"
