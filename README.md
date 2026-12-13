@@ -125,9 +125,10 @@ PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc,
 
 ## Reports
 
-The terminal only shows a summary. A real run also writes three spreadsheets (CSV files) into the output folder, so you can see exactly what happened:
+The terminal only shows a summary. A real run also writes four spreadsheets (CSV files) into the output folder, so you can see exactly what happened:
 
 - **`momrom-games.csv`** lists every game in your DATs: whether it was copied, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
+- **`momrom-bios.csv`** does the same for the BIOS files in your DATs: whether each was copied or is missing, where it went, and the name an emulator looks for it under (`gba_bios.bin`), also for the ones you don't have, so you can see what your device still lacks. In `1g1r`, a BIOS for a system you copy no games of is `not needed`.
 - **`momrom-files.csv`** lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
 - **`momrom-incomplete.csv`** lists, for every disc game you have only part of, each file that is missing, with its size and CRC32 from the DAT, so you know what to look for, and why: `not found` (nothing with that name or content), `differs` (you have a file with that name, but it is another dump) or `cue sheet not written` (all you lack is Redump's own cue sheet, which momrom cannot write for this disc).
 

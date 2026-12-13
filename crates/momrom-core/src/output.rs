@@ -29,8 +29,8 @@
 //!    what is already there, and stops at the first copy that does not fit
 //!    on the disk.
 //! 7. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
-//!    and to every input file, written as two CSV files in the root of the
-//!    output folder.
+//!    and to every input file, written as CSV files ([`REPORTS`]) in the
+//!    root of the output folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -58,8 +58,8 @@ pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_l
 /// data, which emulators need next to the disc, under the disc's name.
 pub const FOLLOWER_EXTENSION: &str = "sbi";
 pub use report::{
-    CUE_NOT_WRITTEN, DIFFERS, FILES_REPORT, Failure, GAMES_REPORT, INCOMPLETE_REPORT, NOT_FOUND,
-    Outcome, REPORTS, Status, Totals, outcomes, write_reports,
+    BIOS_REPORT, CUE_NOT_WRITTEN, DIFFERS, FILES_REPORT, Failure, GAMES_REPORT, INCOMPLETE_REPORT,
+    NOT_FOUND, NOT_NEEDED, Outcome, REPORTS, Status, Totals, outcomes, write_reports,
 };
 
 /// The root folder for games, with one folder per system.

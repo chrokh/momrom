@@ -1,13 +1,13 @@
-//! What happened to every DAT entry, and the two CSV reports written next
-//! to the copies: [`GAMES_REPORT`] (one row per DAT entry) and
-//! [`FILES_REPORT`] (one row per input file).
+//! What happened to every DAT entry, and the CSV reports written next to
+//! the copies: [`GAMES_REPORT`] and [`BIOS_REPORT`] (from the DATs' side),
+//! [`FILES_REPORT`] (one row per input file) and [`INCOMPLETE_REPORT`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
-use super::{Kept, Plan, WriteReport, system_folder};
+use super::{Kept, Plan, WriteReport, bios, folder_of, system_folder};
 use crate::TrafficLight;
 use crate::dat::{Dat, ExcludableType, GameId};
 use crate::matching::{FileId, FoundGame, MatchReport};
@@ -106,8 +106,16 @@ pub const NOT_FOUND: &str = "not found";
 /// one row per missing file, in the root of the output folder.
 pub const INCOMPLETE_REPORT: &str = "momrom-incomplete.csv";
 
+/// The report on every BIOS entry of the DATs, in the root of the output
+/// folder: the counterpart of [`GAMES_REPORT`] for BIOS files.
+pub const BIOS_REPORT: &str = "momrom-bios.csv";
+
+/// BIOS report status (`1g1r`): the BIOS is for a system the run copies
+/// no game of, so it is not copied, found or not.
+pub const NOT_NEEDED: &str = "not needed";
+
 /// Every report, in the order [`write_reports`] writes them.
-pub const REPORTS: [&str; 3] = [GAMES_REPORT, FILES_REPORT, INCOMPLETE_REPORT];
+pub const REPORTS: [&str; 4] = [GAMES_REPORT, BIOS_REPORT, FILES_REPORT, INCOMPLETE_REPORT];
 
 /// What happened to one DAT entry (one version of a game).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,11 +303,18 @@ pub fn outcomes(
 /// same plan, and return their paths, in the order of [`REPORTS`].
 ///
 /// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
-///   entry, in DAT order. For `1g1r`, one row per game group with its
+///   entry that is not a BIOS, in DAT order. For `1g1r`, one row per game group with its
 ///   traffic light, in DAT order: the game is the chosen version, or the
 ///   group's parent if none was chosen. Columns: system, game, group,
 ///   status, output, source. A game
 ///   with several files gets one row per file.
+/// - [`BIOS_REPORT`]: in both commands, one row per BIOS entry, in DAT
+///   order. Columns: system (the one the BIOS is for, see
+///   [`bios::system_of`]), bios, status (`copied`, `missing`, `failed`,
+///   or in `1g1r` [`NOT_NEEDED`]), emulator name (the name an emulator
+///   looks for, when a rule picks the entry, also when it is missing; see
+///   [`bios::standard_name`]), output, source. A BIOS with several files
+///   gets one row per file.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
 ///   and game, sorted by path. Columns: file, size, crc32, status, reason,
 ///   system, game, output. The status is [`TAKEN`] (in the collection) or
@@ -325,7 +340,7 @@ pub fn write_reports(
     choices: Option<&[GroupChoice]>,
     plan: &Plan,
     written: &WriteReport,
-) -> io::Result<[PathBuf; 3]> {
+) -> io::Result<[PathBuf; 4]> {
     // Where each file copied to leftovers/ went.
     let failed: BTreeSet<&Path> = written
         .leftovers_failed
@@ -442,7 +457,11 @@ pub fn write_reports(
         }
     } else {
         csv.row(&["system", "game", "group", "status", "output", "source"])?;
-        for o in outcomes {
+        // BIOS entries have a report of their own.
+        for o in outcomes
+            .iter()
+            .filter(|o| !dats[o.dat].game(o.game).is_bios)
+        {
             let dat = &dats[o.dat];
             let status = match &o.status {
                 Status::Copied => "copied",
@@ -462,6 +481,40 @@ pub fn write_reports(
                     &source,
                 ])?;
             }
+        }
+    }
+    csv.finish()?;
+
+    // Every BIOS entry, found or not, so the user sees which BIOS files
+    // they lack, and under which name an emulator looks for each.
+    let bios_report = output.join(BIOS_REPORT);
+    let mut csv = Csv::create(&bios_report)?;
+    csv.row(&[
+        "system",
+        "bios",
+        "status",
+        "emulator name",
+        "output",
+        "source",
+    ])?;
+    for o in outcomes {
+        let dat = &dats[o.dat];
+        let game = dat.game(o.game);
+        if !game.is_bios {
+            continue;
+        }
+        let status = match &o.status {
+            Status::Copied => "copied",
+            Status::LeftOut(Exclusion::NoGamesOfSystem) => NOT_NEEDED,
+            Status::LeftOut(_) => "filtered out",
+            Status::NotChosen(_) => "lost to better version",
+            Status::Failed(_) => "failed",
+            Status::Missing => "missing",
+        };
+        let system = folder_of(bios::system_of(dat, game));
+        let named = bios::standard_name(dat, game).unwrap_or("");
+        for (output, source) in files_of(Some(o)) {
+            csv.row(&[system, &game.name, status, named, &output, &source])?;
         }
     }
     csv.finish()?;
@@ -600,7 +653,7 @@ pub fn write_reports(
         }
     }
     csv.finish()?;
-    Ok([games, files, incomplete])
+    Ok([games, bios_report, files, incomplete])
 }
 
 fn exclusion_reason(e: &Exclusion) -> &'static str {
