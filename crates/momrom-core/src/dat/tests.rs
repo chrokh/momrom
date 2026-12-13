@@ -237,6 +237,28 @@ fn rejects_clrmamepro_text_dat() {
 }
 
 #[test]
+fn every_system_with_a_bios_dat_reads_it() {
+    let text = |name: &str| {
+        format!(
+            "clrmamepro (\n\tname \"{name} - BIOS Images\"\n\tauthor \"redump.org\"\n)\ngame (\n\tname \"a\"\n\trom ( name a.bin size 1 crc 00000000 )\n)\n"
+        )
+    };
+    let with_bios: Vec<_> = System::ALL
+        .into_iter()
+        .filter(|s| s.has_bios_dat())
+        .collect();
+    assert_eq!(
+        with_bios,
+        [System::PlayStation, System::PlayStation2, System::GameCube]
+    );
+    for system in with_bios {
+        let dat = Dat::parse_str(&text(system.dat_name())).unwrap();
+        assert_eq!(dat.system, system);
+        assert!(dat.bios_only && dat.with_bios_dat && dat.games[0].is_bios);
+    }
+}
+
+#[test]
 fn rejects_empty_dat() {
     let err = Dat::parse_str(&dat_xml(HEADER_SNES, "")).unwrap_err();
     assert!(matches!(err, DatError::Empty));

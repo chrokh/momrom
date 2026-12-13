@@ -87,6 +87,7 @@ pub enum System {
     CdI,
     JaguarCd,
     GameCube,
+    FmTowns,
 }
 
 /// Who makes the DATs momrom accepts for a system.
@@ -145,7 +146,7 @@ pub struct Info {
 
 impl System {
     /// Every supported system.
-    pub const ALL: [System; 64] = [
+    pub const ALL: [System; 65] = [
         System::Nes,
         System::Snes,
         System::MegaDrive,
@@ -210,6 +211,7 @@ impl System {
         System::CdI,
         System::JaguarCd,
         System::GameCube,
+        System::FmTowns,
     ];
 
     /// The system's row in the table.
@@ -267,7 +269,7 @@ impl System {
             System::MegaDuck => Info { dat_name: "Welback - Mega Duck", other_dat_names: &[], short_name: "Mega Duck", folder: "megaduck", media: Media::Cartridge, released: 1993, aliases: &["Cougar Boy"], bios_dat: false, extensions: &[] },
             System::Gp32 => Info { dat_name: "GamePark - GP32", other_dat_names: &[], short_name: "GP32", folder: "gp32", media: Media::Cartridge, released: 2001, aliases: &[], bios_dat: false, extensions: &[] },
             System::PlayStation => Info { dat_name: "Sony - PlayStation", other_dat_names: &[], short_name: "PlayStation", folder: "psx", media: Media::Cd, released: 1994, aliases: &["PSX", "PS1", "PS", "PSOne", "PlayStation 1", "Sony PlayStation"], bios_dat: true, extensions: &["sbi"] },
-            System::PlayStation2 => Info { dat_name: "Sony - PlayStation 2", other_dat_names: &[], short_name: "PlayStation 2", folder: "ps2", media: Media::Dvd, released: 2000, aliases: &["PS2", "Sony PlayStation 2"], bios_dat: false, extensions: &[] },
+            System::PlayStation2 => Info { dat_name: "Sony - PlayStation 2", other_dat_names: &[], short_name: "PlayStation 2", folder: "ps2", media: Media::Dvd, released: 2000, aliases: &["PS2", "Sony PlayStation 2"], bios_dat: true, extensions: &[] },
             System::Psp => Info { dat_name: "Sony - PlayStation Portable", other_dat_names: &[], short_name: "PSP", folder: "psp", media: Media::Dvd, released: 2004, aliases: &["PlayStation Portable"], bios_dat: false, extensions: &["cso", "zso"] },
             System::MegaCd => Info { dat_name: "Sega - Mega CD & Sega CD", other_dat_names: &[], short_name: "Mega-CD", folder: "megacd", media: Media::Cd, released: 1991, aliases: &["Mega CD", "Sega CD", "SegaCD"], bios_dat: false, extensions: &[] },
             System::Saturn => Info { dat_name: "Sega - Saturn", other_dat_names: &[], short_name: "Saturn", folder: "saturn", media: Media::Cd, released: 1994, aliases: &["Sega Saturn"], bios_dat: false, extensions: &[] },
@@ -279,7 +281,8 @@ impl System {
             System::AmigaCdtv => Info { dat_name: "Commodore - Amiga CDTV", other_dat_names: &[], short_name: "Amiga CDTV", folder: "amigacdtv", media: Media::Cd, released: 1991, aliases: &["CDTV"], bios_dat: false, extensions: &[] },
             System::CdI => Info { dat_name: "Philips - CD-i", other_dat_names: &[], short_name: "CD-i", folder: "cdi", media: Media::Cd, released: 1991, aliases: &["Philips CD-i"], bios_dat: false, extensions: &[] },
             System::JaguarCd => Info { dat_name: "Atari - Jaguar CD Interactive Multimedia System", other_dat_names: &[], short_name: "Jaguar CD", folder: "jaguarcd", media: Media::Cd, released: 1995, aliases: &["Atari Jaguar CD"], bios_dat: false, extensions: &[] },
-            System::GameCube => Info { dat_name: "Nintendo - GameCube", other_dat_names: &[], short_name: "GameCube", folder: "gamecube", media: Media::Dvd, released: 2001, aliases: &["GC", "NGC", "Nintendo GameCube"], bios_dat: false, extensions: &["gcm"] },
+            System::GameCube => Info { dat_name: "Nintendo - GameCube", other_dat_names: &[], short_name: "GameCube", folder: "gamecube", media: Media::Dvd, released: 2001, aliases: &["GC", "NGC", "Nintendo GameCube"], bios_dat: true, extensions: &["gcm"] },
+            System::FmTowns => Info { dat_name: "Fujitsu - FM-Towns", other_dat_names: &["Fujitsu - FM Towns", "Fujitsu - FM Towns series", "Fujitsu - FM-Towns series"], short_name: "FM Towns", folder: "fmtowns", media: Media::Cd, released: 1989, aliases: &["FM-Towns", "FM Towns Marty", "Fujitsu FM Towns"], bios_dat: false, extensions: &[] },
         }
     }
 
