@@ -12,22 +12,24 @@
 //! other way around), and it must be empty, not exist, or hold an earlier
 //! run of the same plan (see [`check_output`]). Files are always plain
 //! copies, nothing in the output is ever deleted or replaced (except
-//! momrom's own reports), and `--dry-run` writes nothing.
+//! momrom's own reports), and with `--report-only` the reports are the only
+//! files written.
 //!
 //! Use it in these steps:
 //!
-//! 1. [`check_folders`], before any other work, also for a dry run.
+//! 1. [`check_folders`], before any other work, also with `--report-only`.
 //! 2. [`plan_clean`] or [`plan_1g1r`]: what would be copied where, and which
 //!    versions were filtered out. Nothing is written.
 //! 3. For `clean`, optionally [`plan_leftovers`]: add the input files that
 //!    go to `leftovers/`.
 //! 4. [`check_output`]: whether the output folder fits the plan, and which
-//!    planned files an earlier run already wrote, also for a dry run.
+//!    planned files an earlier run already wrote, also with `--report-only`.
 //! 5. [`space`]: whether the output's disk has room for the rest of the
-//!    plan, also for a dry run. A dry run stops here.
+//!    plan, also with `--report-only`. With `--report-only`, only
+//!    [`write_reports`] follows.
 //! 6. [`write`]: perform the plan. It checks the folders again first, skips
 //!    what is already there, and stops at the first copy that does not fit
-//!    on the disk.
+//!    on the disk. Then [`write_reports`].
 //! 7. [`outcomes`] and [`write_reports`]: what happened to every DAT entry
 //!    and to every input file, written as two CSV files in the root of the
 //!    output folder.
@@ -1177,7 +1179,7 @@ impl Space {
 }
 
 /// How much room `plan` needs in `output`, and how much there is. Run it
-/// before [`write`], also for a dry run, so a run that would fill the disk
+/// before [`write`], also with `--report-only`, so a run that would fill the disk
 /// stops before it writes anything.
 pub fn space(plan: &Plan, output: &Path, existing: &Existing) -> Result<Space, FolderError> {
     let all = plan.bytes()

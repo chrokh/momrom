@@ -112,7 +112,8 @@ pub const REPORTS: [&str; 3] = [GAMES_REPORT, FILES_REPORT, INCOMPLETE_REPORT];
 /// What happened to one DAT entry (one version of a game).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// The ROMs that were found were copied (or, in a dry run, would be).
+    /// The ROMs that were found are in the collection: copied, or with
+    /// `--report-only`, planned.
     /// Any one ROM of a game is the whole game; see
     /// [`Outcome::missing_variants`].
     Copied,
@@ -191,7 +192,7 @@ impl Totals {
 }
 
 /// Every entry of every DAT, in DAT order, with what happened to it.
-/// `written` is the result of [`super::write`], or `None` for a dry run.
+/// `written` is the result of [`super::write`], or `None` with `--report-only`.
 /// Entries that were found but not copied (left out by a filter, say)
 /// still list the files that were found for them.
 pub fn outcomes(
@@ -292,7 +293,12 @@ pub fn outcomes(
 }
 
 /// Write the reports into `output`, replacing those of an earlier run of the
-/// same plan, and return their paths, in the order of [`REPORTS`].
+/// same plan, and return their paths, in the order of [`REPORTS`]. The
+/// folder is created if needed.
+///
+/// The reports describe the plan, so they read the same after a real run
+/// and with `--report-only` (`written` is then [`WriteReport::default`]):
+/// only copies that failed differ.
 ///
 /// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
 ///   entry, in DAT order. For `1g1r`, one row per game group with its
@@ -326,6 +332,7 @@ pub fn write_reports(
     plan: &Plan,
     written: &WriteReport,
 ) -> io::Result<[PathBuf; 3]> {
+    std::fs::create_dir_all(output)?;
     // Where each file copied to leftovers/ went.
     let failed: BTreeSet<&Path> = written
         .leftovers_failed
@@ -429,8 +436,8 @@ pub fn write_reports(
             let status = match (outcome.map(|o| &o.status), c.light) {
                 // A copy that failed overrides the light.
                 (Some(Status::Failed(_)), _) => "copy failed",
-                (_, TrafficLight::Green) => "best match copied",
-                (_, TrafficLight::Yellow) => "alternative match copied",
+                (_, TrafficLight::Green) => "best match",
+                (_, TrafficLight::Yellow) => "alternative match",
                 (_, TrafficLight::Orange) => "only filtered out found",
                 (_, TrafficLight::Red) => "not found",
             };
@@ -445,7 +452,7 @@ pub fn write_reports(
         for o in outcomes {
             let dat = &dats[o.dat];
             let status = match &o.status {
-                Status::Copied => "copied",
+                Status::Copied => TAKEN,
                 Status::LeftOut(Exclusion::Type(ExcludableType::Incomplete)) => "incomplete",
                 Status::LeftOut(_) => "filtered out",
                 Status::NotChosen(_) => "lost to better version",

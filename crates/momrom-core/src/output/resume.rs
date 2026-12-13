@@ -186,8 +186,8 @@ fn walk(output: &Path) -> Result<Vec<(PathBuf, Found)>, FolderError> {
     Ok(found)
 }
 
-/// Check that `output` fits `plan`, before anything is written, also for a
-/// dry run: see the module docs. A folder that is empty or does not exist
+/// Check that `output` fits `plan`, before anything is written, also with
+/// `--report-only`: see the module docs. A folder that is empty or does not exist
 /// fits any plan. Files that might be planned copies are read and hashed,
 /// on all CPU cores; `progress` is called with the files checked so far and
 /// how many there are.

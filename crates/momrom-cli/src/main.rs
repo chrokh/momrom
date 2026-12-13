@@ -100,10 +100,10 @@ struct CommonArgs {
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     include: Vec<ExcludableType>,
 
-    /// Show what would be copied without writing anything to the output
-    /// folder.
+    /// Write only the reports, so you can look at them first: nothing is
+    /// copied. Run the same command without it to copy.
     #[arg(long)]
-    dry_run: bool,
+    report_only: bool,
 
     /// Read every file again instead of trusting the checksum cache, and
     /// store the fresh checksums in it. Use it if you think the cache is
@@ -138,7 +138,7 @@ fn main() -> ExitCode {
     println!("{}", paint(BOLD, format!("momrom {name}")));
     println!();
 
-    // Before anything else, also with --dry-run, so the user learns early
+    // Before anything else, also with --report-only, so the user learns early
     // that a real run would stop.
     if let Err(e) = output::check_folders(&args.input, &args.output) {
         eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
@@ -327,10 +327,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// Copy (or, with --dry-run, only plan), then print totals per system.
+/// Copy (or, with --report-only, only plan), then print totals per system.
 /// What happened to each DAT entry, and which files were not recognized, go
-/// to the reports in the output folder; a dry run writes nothing, so it
-/// only prints the totals.
+/// to the reports in the output folder, also with --report-only.
 fn copy_files(
     args: &CommonArgs,
     left_behind: usize,
@@ -340,8 +339,8 @@ fn copy_files(
     plan: &Plan,
     choices: Option<&[GroupChoice]>,
 ) -> ExitCode {
-    let title = if args.dry_run {
-        "📦 Dry run (nothing is written)"
+    let title = if args.report_only {
+        "📄 Report only (nothing is copied)"
     } else {
         "📦 Copying"
     };
@@ -353,7 +352,7 @@ fn copy_files(
 
     // Whether the output folder fits this run: empty, or an earlier run of
     // the same plan that can be continued. Before anything is written, also
-    // for a dry run.
+    // with --report-only.
     let mut progress = ui::ProgressLine::new();
     let checked = output::check_output(plan, &args.output, |done, total| {
         progress.show(&format!(
@@ -392,7 +391,7 @@ fn copy_files(
         );
     }
 
-    // Room on the disk, before anything is written, also for a dry run.
+    // Room on the disk, before anything is written, also with --report-only.
     match output::space(plan, &args.output, &existing) {
         Ok(space) if !space.fits() => {
             let message = format!(
@@ -400,7 +399,7 @@ fn copy_files(
                 ui::bytes(space.needed),
                 ui::bytes(space.available)
             );
-            if args.dry_run {
+            if args.report_only {
                 println!("  {} A real run would stop: {message}", paint(WARN, "⚠"));
             } else {
                 eprintln!("{} {message}", paint(ERROR, "✗ error:"));
@@ -416,7 +415,7 @@ fn copy_files(
         ),
     }
 
-    let written = if args.dry_run {
+    let written = if args.report_only {
         None
     } else {
         let mut progress = ui::ProgressLine::new();
@@ -443,7 +442,11 @@ fn copy_files(
     };
     let outcomes = output::outcomes(dats, scan, matched, plan, written.as_ref());
 
-    let copied = if args.dry_run { "to copy" } else { "copied" };
+    let copied = if args.report_only {
+        "to copy"
+    } else {
+        "copied"
+    };
     let width = dats
         .iter()
         .map(|d| output::system_folder(d).len())
@@ -499,7 +502,7 @@ fn copy_files(
                 .fold((0, 0), |(n, b), c| (n + 1, b + c.size))
         }
     };
-    let verb = if args.dry_run {
+    let verb = if args.report_only {
         "would be copied"
     } else {
         "copied"
@@ -521,7 +524,7 @@ fn copy_files(
         |r| r.generated,
     );
     if generated > 0 {
-        let verb = if args.dry_run {
+        let verb = if args.report_only {
             "would be written"
         } else {
             "written"
@@ -636,16 +639,18 @@ fn copy_files(
         && not_kept.is_empty()
         && followers_failed.is_empty()
     {
-        let state = if args.dry_run { "would be" } else { "is now" };
+        let state = if args.report_only {
+            "would be"
+        } else {
+            "is now"
+        };
         println!(
             "  {} Every input file {state} in the output.",
             paint(OK, "✓")
         );
     }
 
-    let Some(written) = &written else {
-        return ExitCode::SUCCESS;
-    };
+    let planned = output::WriteReport::default();
     match output::write_reports(
         &args.output,
         &args.input,
@@ -655,11 +660,17 @@ fn copy_files(
         &outcomes,
         choices,
         plan,
-        written,
+        written.as_ref().unwrap_or(&planned),
     ) {
         Ok(paths) => {
             for path in paths {
                 println!("  📄 {}", ui::safe(path.display()));
+            }
+            if args.report_only {
+                println!(
+                    "  {} Report only: nothing was copied. Run the same command without --report-only to copy.",
+                    paint(WARN, "⚠")
+                );
             }
         }
         Err(e) => {
