@@ -607,15 +607,8 @@ fn pages(offer: &Offer) -> Vec<Page> {
     let needed = &offer.needed;
     let mut pages = Vec::new();
     if !needed.no_intro.is_empty() || offer.maybe_cartridges {
-        let title = if offer.every || needed.no_intro.is_empty() {
-            "No-Intro: one zip with the DATs of every cartridge system".to_string()
-        } else {
-            let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
-            format!(
-                "No-Intro: one zip with the DATs of every cartridge system, {} included",
-                systems.join(", ")
-            )
-        };
+        // The systems were listed above; the page needs no list of them.
+        let title = "No-Intro: one zip with the DATs of every cartridge system".to_string();
         let mut steps = Vec::new();
         if needed.no_intro.is_empty() {
             steps.push("Only if you have cartridge games.".to_string());
@@ -697,15 +690,22 @@ fn print_pages(offer: &Offer) {
 /// say what is still missing, until nothing is or the user goes on
 /// without it. The user may also add DATs without opening anything.
 fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
-    println!();
-    println!(
-        "  {}",
-        paint(
-            DIM,
-            "momrom never downloads DATs itself, but it can open each download page for you."
-        )
-    );
     let pages = pages(offer);
+    println!();
+    if pages.len() > 1 {
+        // At most two: No-Intro's daily pack and Redump's page.
+        println!(
+            "  These DATs are on two websites. momrom takes you through them one step at a time:"
+        );
+        println!("  each step shows a page's address and what to download there, and can open it.");
+    } else {
+        println!("  These DATs are on one website. momrom shows its address and what to download");
+        println!("  there, and can open it in your browser.");
+    }
+    println!(
+        "  Then put the downloaded files in the DAT folder. {}",
+        paint(DIM, "(momrom never downloads DATs itself.)")
+    );
     let mut opened = false;
     for (i, page) in pages.iter().enumerate() {
         println!();
