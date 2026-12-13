@@ -303,13 +303,19 @@ fn run_command(command: &str, name: &str, dat: &str, extra: &[&str]) -> Run {
 }
 
 #[test]
-fn scanning_only_prints_counts_and_never_changes_input() {
+fn scanning_lists_only_files_that_could_not_be_read() {
     let (text, input) = clean_scan("scan", &[]);
+    // Files that were read fine are not listed.
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
-    assert!(!text.contains("broken.zip"), "{text}");
     assert!(text.contains("1 file found"), "{text}");
-    assert!(text.contains("1 file could not be read"), "{text}");
-    assert!(text.contains("--verbose"), "{text}");
+    assert!(text.contains("1 file could not be read:"), "{text}");
+    // Files that could not be read are always listed, with the system's
+    // error text, which the reports do not hold.
+    assert_eq!(text.matches("broken.zip").count(), 1, "{text}");
+    assert!(
+        text.contains("broken.zip  damaged or unsupported zip archive"),
+        "{text}"
+    );
     assert_eq!(
         std::fs::read(input.join("sub").join("Space Game (USA).sfc")).unwrap(),
         b"abcd"
@@ -317,17 +323,11 @@ fn scanning_only_prints_counts_and_never_changes_input() {
 }
 
 #[test]
-fn verbose_scanning_lists_files_that_could_not_be_read() {
-    let (text, _) = clean_scan_with("scan-verbose", &matching_dat(), &["--verbose"]);
-    // Files that were read fine are not listed.
-    assert!(!text.contains("Space Game (USA).sfc"), "{text}");
-    assert!(text.contains("1 file found"), "{text}");
-    assert!(text.contains("1 file could not be read"), "{text}");
-    assert_eq!(text.matches("broken.zip").count(), 1, "{text}");
-    assert!(
-        text.contains("broken.zip  damaged or unsupported zip archive"),
-        "{text}"
-    );
+fn there_is_no_verbose_flag() {
+    for flag in ["--verbose", "-v"] {
+        let run = clean_run(&format!("no-verbose{flag}"), DAT, &[flag]);
+        assert!(!run.success, "{flag}: {}", run.stdout);
+    }
 }
 
 #[test]
@@ -346,14 +346,11 @@ fn matching_reports_games_and_unknown_files() {
 }
 
 #[test]
-fn unknown_files_are_listed_only_with_verbose() {
+fn unknown_files_are_counted_not_listed() {
     let (text, _) = clean_scan("leftovers", &[]);
     assert!(text.contains("1 file not recognized"), "{text}");
+    assert!(text.contains("(see momrom-files.csv)"), "{text}");
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
-
-    let (text, _) = clean_scan("unknown-verbose", &["-v"]);
-    assert!(text.contains("1 file not recognized"), "{text}");
-    assert!(text.contains("Space Game (USA).sfc"), "{text}");
 }
 
 const SNES: &str = "roms/snes";
@@ -459,9 +456,10 @@ fn hostile_names_are_escaped_in_the_terminal_and_the_reports() {
     let input = dir.join("in");
     std::fs::create_dir_all(&input).unwrap();
     std::fs::write(dir.join("snes.dat"), matching_dat()).unwrap();
-    std::fs::write(input.join("=HYPERLINK(1)\x1b]0;title\x07.sfc"), b"wxyz").unwrap();
+    // A damaged zip, so its name is listed in the terminal.
+    std::fs::write(input.join("=HYPERLINK(1)\x1b]0;title\x07.zip"), b"wxyz").unwrap();
     let out = momrom()
-        .args(["clean", "--verbose", "--dat"])
+        .args(["clean", "--dat"])
         .arg(dir.join("snes.dat"))
         .arg(&input)
         .arg(dir.join("out"))
@@ -472,12 +470,12 @@ fn hostile_names_are_escaped_in_the_terminal_and_the_reports() {
     assert!(out.status.success(), "{stdout}");
     assert!(!stdout.contains(['\x1b', '\x07']), "{stdout:?}");
     assert!(
-        stdout.contains(r"=HYPERLINK(1)\u{1b}]0;title\u{7}.sfc"),
+        stdout.contains(r"=HYPERLINK(1)\u{1b}]0;title\u{7}.zip"),
         "{stdout}"
     );
     let files = std::fs::read_to_string(dir.join("out").join("momrom-files.csv")).unwrap();
     assert!(
-        files.contains("\n'=HYPERLINK(1)\x1b]0;title\x07.sfc,4,"),
+        files.contains("\n'=HYPERLINK(1)\x1b]0;title\x07.zip,,,skipped,"),
         "{files:?}"
     );
 }
