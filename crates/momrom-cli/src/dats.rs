@@ -457,7 +457,6 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
         .needed
         .all()
         .map(|n| needed_name(n).len())
-        .chain(offer.maybe_cartridges.then_some(CARTRIDGE_SYSTEMS.len()))
         .max()
         .unwrap_or(0);
     let line = |n: &Needed, color: anstyle::Style, mark: &str| {
@@ -508,28 +507,61 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     let maybe = of(Tier::Maybe);
     if !maybe.is_empty() || offer.maybe_cartridges {
         println!();
-        let what = if unplaced > 0 {
-            let exts: Vec<String> = guess.unplaced.keys().map(|e| format!(".{e}")).collect();
-            format!(
-                "momrom can't tell which system {} for: {}",
-                ui::plural(unplaced, "of your files is", "of your files are"),
-                ui::safe(exts.join(", "))
-            )
-        } else {
-            "momrom found nothing that points to these systems".to_string()
+        println!("  Maybe needed (momrom can't tell which system some of your files are for):");
+        // `412 disc images (.bin, .iso)`, from the unplaced files with
+        // these extensions.
+        let files = |exts: &[&str], one: &str, many: &str| -> Option<String> {
+            let found: Vec<(&String, &usize)> = guess
+                .unplaced
+                .iter()
+                .filter(|(e, _)| exts.contains(&e.as_str()))
+                .collect();
+            let n: usize = found.iter().map(|(_, n)| **n).sum();
+            let names: Vec<String> = found.iter().map(|(e, _)| format!(".{e}")).collect();
+            (n > 0).then(|| {
+                format!(
+                    "{} ({})",
+                    ui::plural(n, one, many),
+                    ui::safe(names.join(", "))
+                )
+            })
         };
-        println!("  Maybe needed ({what}). Download the DATs of the systems you have games for:");
-        if offer.maybe_cartridges {
-            let name = CARTRIDGE_SYSTEMS;
-            println!(
-                "    {} {}  {}",
-                paint(DIM, "?"),
-                paint(BOLD, format!("{name:<width$}")),
-                paint(DIM, "every cartridge DAT, in one zip")
-            );
+        if !maybe.is_empty() {
+            let text = match files(DISC_EXTENSIONS, "disc image", "disc images") {
+                Some(what) => format!(
+                    "{what} could be for any of these disc-based systems. Redump has one DAT per system: download only those for the systems you have games for."
+                ),
+                None => "Redump has one DAT per disc-based system: download only those for the systems you have games for.".to_string(),
+            };
+            println!("    {}", paint(DIM, text));
+            for n in maybe {
+                line(n, DIM, "?");
+            }
         }
-        for n in maybe {
-            line(n, DIM, "?");
+        if offer.maybe_cartridges {
+            let n: usize = guess
+                .unplaced
+                .iter()
+                .filter(|(e, _)| CARTRIDGE_EXTENSIONS.contains(&e.as_str()))
+                .map(|(_, n)| n)
+                .sum();
+            let what = files(CARTRIDGE_EXTENSIONS, "file", "files")
+                .unwrap_or_else(|| "Some files".to_string());
+            let dumps = if n == 1 {
+                "a cartridge dump"
+            } else {
+                "cartridge dumps"
+            };
+            println!(
+                "    {}",
+                paint(
+                    DIM,
+                    format!(
+                        "{what} could be {dumps}. No-Intro's daily pack has the DATs of every cartridge system in one zip."
+                    )
+                )
+            );
+            println!("    {} {}", paint(DIM, "?"), paint(BOLD, CARTRIDGE_SYSTEMS));
         }
     } else if unplaced > 0 {
         println!();

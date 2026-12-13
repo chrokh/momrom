@@ -915,7 +915,7 @@ fn scan_input(
     }
     if report.from_cache > 0 {
         summary.push_str(&format!(
-            " · {} unchanged since last time",
+            " · {} not read again (unchanged since the last run)",
             ui::count(report.from_cache)
         ));
     }

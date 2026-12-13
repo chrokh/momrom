@@ -115,8 +115,13 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     let needed = stdout.find("Very likely needed (").unwrap();
     let probable = stdout.find("Probably needed").unwrap();
     let discs = stdout
-        .find("Maybe needed (momrom can't tell which system 1 of your files is for: .iso)")
+        .find("Maybe needed (momrom can't tell which system some of your files are for):")
         .unwrap();
+    assert!(
+        stdout[discs..]
+            .contains("1 disc image (.iso) could be for any of these disc-based systems"),
+        "{stdout}"
+    );
     assert!(needed < probable && probable < discs, "{stdout}");
     assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
     assert!(stdout[discs..].contains("PSP"), "{stdout}");
@@ -619,7 +624,7 @@ fn a_second_run_uses_the_checksum_cache() {
     let dat = matching_dat();
     let first = clean_run("cache-1", &dat, &["--dry-run"]);
     assert!(
-        !first.stdout.contains("unchanged since last time"),
+        !first.stdout.contains("unchanged since the last run"),
         "{}",
         first.stdout
     );
@@ -639,9 +644,12 @@ fn a_second_run_uses_the_checksum_cache() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let text = again(&[]);
-    assert!(text.contains("1 unchanged since last time"), "{text}");
+    assert!(
+        text.contains("1 not read again (unchanged since the last run)"),
+        "{text}"
+    );
     let text = again(&["--no-cache"]);
-    assert!(!text.contains("unchanged since last time"), "{text}");
+    assert!(!text.contains("unchanged since the last run"), "{text}");
 }
 
 #[test]
@@ -987,7 +995,7 @@ fn cartridge_dumps_that_cannot_be_placed_get_one_line() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     let maybe = stdout
-        .find("Maybe needed (momrom can't tell which system 1 of your files is for: .rom)")
+        .find("1 file (.rom) could be a cartridge dump.")
         .unwrap_or_else(|| panic!("{stdout}"));
     assert!(stdout[maybe..].contains("? Cartridge systems"), "{stdout}");
     assert!(
