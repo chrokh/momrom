@@ -36,16 +36,18 @@ use crate::dat::{Dat, Game, System};
 
 /// What an emulator looks for, described from its side.
 enum Rule {
-    /// A file from a No-Intro DAT, named `[BIOS] <title> (<region>) (Rev
-    /// N)`. It matches an entry whose title is a name of `device` (its
-    /// short name or an alias in the system table, with or without the
-    /// DAT's maker in front, `Nintendo`), followed by `part` (`Boot ROM`),
-    /// from `region` if one is given. Of the matches, the newest revision
-    /// wins.
+    /// A file from a No-Intro DAT, named `[BIOS] <title> (<regions>) (<revision>)`.
+    /// It matches an entry whose title is `device` followed by `part`
+    /// (`Boot ROM`), from exactly `regions`, with exactly `revision`
+    /// (`None`: no revision tag), and, if `tag` is given, with that tag
+    /// (a chip's number). Emulators that check what they are given want one
+    /// exact version, so the rule names it rather than taking the newest.
     Named {
-        device: System,
+        device: Device,
         part: &'static str,
-        region: Option<&'static str>,
+        regions: &'static [&'static str],
+        revision: Option<&'static [u32]>,
+        tag: Option<&'static str>,
         file: &'static str,
     },
     /// A file from a Redump BIOS DAT, whose entries are named by a scheme
@@ -56,6 +58,19 @@ enum Rule {
         version: Version,
         file: &'static str,
     },
+}
+
+/// The hardware a BIOS belongs to, as the title of a No-Intro entry names
+/// it.
+#[derive(Clone, Copy)]
+enum Device {
+    /// A system from the table, by any of its names (short name, aliases,
+    /// the device in its DAT names), with or without the DAT's maker in
+    /// front: `Nintendo Game Boy`, `Sega CD`, `Magnavox Odyssey2`.
+    System(System),
+    /// A product that is not a system of its own (an add-on, a console
+    /// model), by its name.
+    Product(&'static str),
 }
 
 /// Where a console was sold, as Redump's short BIOS names say it: by
@@ -80,72 +95,180 @@ enum Version {
 
 use Version::{Is, Newest};
 
+/// A named rule with no part, tag or revision, from `regions`.
+const fn named(device: Device, regions: &'static [&'static str], file: &'static str) -> Rule {
+    Rule::Named {
+        device,
+        part: "",
+        regions,
+        revision: None,
+        tag: None,
+        file,
+    }
+}
+
 /// The rules for each system, in no particular order. Each file name
-/// appears once.
-fn rules(system: System) -> &'static [Rule] {
+/// appears once. The versions are those the emulators' documentation names
+/// (and Batocera checks); `check_dats --bios-list` compares them with a
+/// front end's list.
+fn rules(system: System) -> Vec<Rule> {
     use Area::*;
+    use Device::{Product, System as Sys};
     use Rule::{Coded as C, Named as N};
+    const WORLD: &[&str] = &["World"];
     match system {
-        System::GameBoy => &[N {
-            device: System::GameBoy,
+        System::GameBoy => vec![N {
+            device: Sys(System::GameBoy),
             part: "Boot ROM",
-            region: None,
+            regions: WORLD,
+            revision: Some(&[1]),
+            tag: None,
             file: "gb_bios.bin",
         }],
-        System::GameBoyColor => &[N {
-            device: System::GameBoyColor,
+        System::GameBoyColor => vec![N {
+            device: Sys(System::GameBoyColor),
             part: "Boot ROM",
-            region: None,
+            regions: WORLD,
+            revision: Some(&[1]),
+            tag: None,
             file: "gbc_bios.bin",
         }],
-        System::GameBoyAdvance => &[N {
-            device: System::GameBoyAdvance,
+        System::GameBoyAdvance => vec![N {
+            device: Sys(System::GameBoyAdvance),
             part: "Boot ROM",
-            region: None,
+            regions: WORLD,
+            revision: None,
+            tag: None,
             file: "gba_bios.bin",
         }],
         // melonDS boots a game the way the console does with both of the
         // console's boot ROMs. A firmware image is optional (melonDS builds
         // its own), and the DATs list many, so none is named `firmware.bin`.
-        System::NintendoDs => &[
+        System::NintendoDs => vec![
             N {
-                device: System::NintendoDs,
+                device: Sys(System::NintendoDs),
                 part: "ARM7 Boot ROM",
-                region: None,
+                regions: WORLD,
+                revision: None,
+                tag: None,
                 file: "bios7.bin",
             },
             N {
-                device: System::NintendoDs,
+                device: Sys(System::NintendoDs),
                 part: "ARM9 Boot ROM",
-                region: None,
+                regions: WORLD,
+                revision: None,
+                tag: None,
                 file: "bios9.bin",
             },
         ],
+        System::Nintendo64Dd => vec![N {
+            device: Sys(System::Nintendo64Dd),
+            part: "IPL",
+            regions: &["Japan"],
+            revision: Some(&[1, 2]),
+            tag: None,
+            file: "64DD_IPL.bin",
+        }],
         // The CD add-on's BIOS files are in the cartridge console's DAT.
-        // Genesis Plus GX wants one per region.
-        System::MegaDrive => &[
+        // Genesis Plus GX wants one per region; the American one is from
+        // the second model.
+        System::MegaDrive => vec![
+            named(Sys(System::MegaCd), &["Europe"], "bios_CD_E.bin"),
             N {
-                device: System::MegaCd,
-                part: "",
-                region: Some("Europe"),
-                file: "bios_CD_E.bin",
-            },
-            N {
-                device: System::MegaCd,
-                part: "",
-                region: Some("USA"),
+                device: Sys(System::MegaCd),
+                part: "2",
+                regions: &["USA"],
+                revision: Some(&[1]),
+                tag: None,
                 file: "bios_CD_U.bin",
             },
             N {
-                device: System::MegaCd,
+                device: Sys(System::MegaCd),
                 part: "",
-                region: Some("Japan"),
+                regions: &["Japan"],
+                revision: Some(&[5]),
+                tag: None,
                 file: "bios_CD_J.bin",
             },
         ],
+        // The CD add-on's system card, version 3.0, for CD games.
+        System::PcEngine => vec![N {
+            device: Product("Super CD-ROM System"),
+            part: "",
+            regions: &["Japan"],
+            revision: Some(&[3, 0]),
+            tag: None,
+            file: "syscard3.pce",
+        }],
+        System::Atari5200 => vec![named(Sys(System::Atari5200), &["USA"], "5200.rom")],
+        // blueMSX's folder, where Batocera looks.
+        System::ColecoVision => vec![named(
+            Sys(System::ColecoVision),
+            &["USA", "Europe"],
+            "Machines/COL - ColecoVision/coleco.rom",
+        )],
+        System::Intellivision => vec![
+            N {
+                device: Sys(System::Intellivision),
+                part: "Executive ROM",
+                regions: WORLD,
+                revision: None,
+                tag: None,
+                file: "exec.bin",
+            },
+            N {
+                device: Sys(System::Intellivision),
+                part: "Graphic ROM",
+                regions: WORLD,
+                revision: None,
+                tag: None,
+                file: "grom.bin",
+            },
+        ],
+        System::Odyssey2 => vec![
+            named(Sys(System::Odyssey2), &["USA", "Europe"], "o2rom.bin"),
+            named(Product("Philips C52"), &["France"], "c52.bin"),
+        ],
+        System::VideopacPlus => vec![
+            named(Sys(System::VideopacPlus), &["Europe"], "g7400.bin"),
+            named(Product("Brandt Jopac"), &["France"], "jopac.bin"),
+        ],
+        // The console's chips, named by their part numbers.
+        System::ChannelF => vec![
+            N {
+                device: Sys(System::ChannelF),
+                part: "",
+                regions: &["USA"],
+                revision: None,
+                tag: Some("SL31253"),
+                file: "sl31253.bin",
+            },
+            N {
+                device: Sys(System::ChannelF),
+                part: "",
+                regions: &["USA"],
+                revision: None,
+                tag: Some("SL31254"),
+                file: "sl31254.bin",
+            },
+            N {
+                device: Sys(System::ChannelF),
+                part: "",
+                regions: &["USA"],
+                revision: None,
+                tag: Some("SL90025"),
+                file: "sl90025.bin",
+            },
+        ],
+        System::SuperCassetteVision => vec![named(
+            Sys(System::SuperCassetteVision),
+            &["Japan", "France"],
+            "upd7801g.s01",
+        )],
         // The names are those of a console model sold with that version.
         // Beetle PSX accepts only version 3.0 of each region.
-        System::PlayStation => &[
+        System::PlayStation => vec![
             C {
                 area: Japan,
                 version: Is(30),
@@ -182,12 +305,12 @@ fn rules(system: System) -> &'static [Rule] {
         // NTSC consoles (USA and JAP) exist in two board revisions of the
         // same version that the names do not tell apart, so they get no
         // rule (Chris, 2026-12-13); Dolphin starts games without an IPL.
-        System::GameCube => &[C {
+        System::GameCube => vec![C {
             area: Pal,
             version: Newest,
             file: "GC/EUR/IPL.bin",
         }],
-        _ => &[],
+        _ => vec![],
     }
 }
 
@@ -246,56 +369,86 @@ impl Coded {
 
 /// Whether `game` may be picked by a rule at all: an ordinary release, with
 /// no type tag (beta, prototype, ...), alternative or bad dump, and no tag
-/// momrom does not know.
-fn plain(game: &Game) -> bool {
+/// momrom does not know but `tag`.
+fn plain(game: &Game, tag: Option<&str>) -> bool {
     let t = &game.tags;
+    let unknown_ok = match tag {
+        None => t.other.is_empty(),
+        Some(tag) => t.other.iter().all(|o| o == tag),
+    };
     t.types.is_empty()
         && !t.alt
         && !t.bad_dump
         && !t.unlicensed
         && !t.aftermarket
         && !t.rerelease
-        && t.other.is_empty()
+        && unknown_ok
 }
 
-/// Whether the title `title` names `device` followed by `part`, with or
-/// without the DAT's maker in front.
-fn names_device(dat: &Dat, title: &str, device: System, part: &str) -> bool {
-    let info = device.info();
-    let maker = dat.system.info().dat_name.split(" - ").next().unwrap_or("");
+/// Whether `game`'s tags hold `tag`.
+fn has_tag(game: &Game, tag: &str) -> bool {
+    game.tags
+        .other
+        .iter()
+        .chain(&game.tags.features)
+        .any(|t| t == tag)
+}
+
+/// Whether the title `title` names `device` followed by `part`.
+fn names_device(dat: &Dat, title: &str, device: Device, part: &str) -> bool {
     let eq = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    std::iter::once(info.short_name)
-        .chain(info.aliases.iter().copied())
-        .any(|name| {
-            let full = if part.is_empty() {
-                name.to_string()
-            } else {
-                format!("{name} {part}")
-            };
-            eq(title, &full)
-                || title
-                    .strip_prefix(maker)
-                    .and_then(|t| t.strip_prefix(' '))
-                    .is_some_and(|t| eq(t, &full))
-        })
+    let with_part = |name: &str| {
+        if part.is_empty() {
+            name.to_string()
+        } else {
+            format!("{name} {part}")
+        }
+    };
+    match device {
+        Device::Product(name) => eq(title, &with_part(name)),
+        Device::System(device) => {
+            let info = device.info();
+            let maker = dat.system.info().dat_name.split(" - ").next().unwrap_or("");
+            // The device as its DAT names call it: `Magnavox - Odyssey2`.
+            let in_dat_names = std::iter::once(info.dat_name)
+                .chain(info.other_dat_names.iter().copied())
+                .filter_map(|n| n.split_once(" - ").map(|(_, rest)| rest));
+            let mut names = std::iter::once(info.short_name)
+                .chain(info.aliases.iter().copied())
+                .chain(in_dat_names);
+            names.any(|name| {
+                let full = with_part(name);
+                eq(title, &full)
+                    || title
+                        .strip_prefix(maker)
+                        .and_then(|t| t.strip_prefix(' '))
+                        .is_some_and(|t| eq(t, &full))
+            })
+        }
+    }
 }
 
 /// The BIOS entries of `dat` that `rule` picks out, and how good each is
 /// (higher is better).
 fn candidates<'d>(dat: &'d Dat, rule: &Rule) -> Vec<(&'d Game, Vec<u32>)> {
-    let bios = dat.games.iter().filter(|g| g.is_bios && plain(g));
+    let bios = dat.games.iter().filter(|g| g.is_bios);
     match rule {
         Rule::Named {
             device,
             part,
-            region,
+            regions,
+            revision,
+            tag,
             ..
         } => bios
+            .filter(|g| plain(g, *tag) && tag.is_none_or(|t| has_tag(g, t)))
             .filter(|g| names_device(dat, &g.tags.title, *device, part))
-            .filter(|g| region.is_none_or(|r| g.tags.regions == [r]))
-            .map(|g| (g, g.tags.revision.clone().unwrap_or_default().0))
+            .filter(|g| g.tags.regions == *regions)
+            .filter(|g| g.tags.revision.as_ref().map(|r| r.0.as_slice()) == *revision)
+            .map(|g| (g, Vec::new()))
             .collect(),
         Rule::Coded { area, version, .. } => bios
+            .filter(|g| plain(g, None))
             .filter_map(|g| Some((g, Coded::parse(&g.name)?)))
             .filter(|(_, c)| {
                 c.area == *area
@@ -448,14 +601,16 @@ mod tests {
         );
         assert_eq!(names(&dat), [Some("bios7.bin"), Some("bios9.bin"), None]);
 
-        // The CD add-on's names come from its own row in the system table.
+        // The CD add-on's names come from its own row in the system table,
+        // and each rule names the exact revision.
         let dat = no_intro(
             System::MegaDrive,
             &[
                 "[BIOS] Mega-CD (Europe)",
                 "[BIOS] Sega CD (USA)",
-                "[BIOS] Mega-CD (Japan)",
-                "[BIOS] Mega-CD (Japan) (Rev A)",
+                "[BIOS] Sega CD 2 (USA) (Rev A)",
+                "[BIOS] Mega-CD (Japan) (Rev E)",
+                "[BIOS] Mega-CD (Japan) (Rev H)",
                 "[BIOS] Mega-CD 2 (Europe)",
                 "[BIOS] Mega-CD (Europe, Asia)",
             ],
@@ -464,13 +619,50 @@ mod tests {
             names(&dat),
             [
                 Some("bios_CD_E.bin"),
-                Some("bios_CD_U.bin"),
                 None,
+                Some("bios_CD_U.bin"),
                 Some("bios_CD_J.bin"),
+                None,
                 None,
                 None
             ]
         );
+    }
+
+    #[test]
+    fn products_chips_and_the_device_names_in_dat_names_are_recognized() {
+        let dat = no_intro(
+            System::ChannelF,
+            &[
+                "[BIOS] Fairchild Channel F (USA) (SL31253)",
+                "[BIOS] Fairchild Channel F (USA) (SL90025)",
+                "[BIOS] Fairchild Channel F (USA)",
+            ],
+        );
+        assert_eq!(
+            names(&dat),
+            [Some("sl31253.bin"), Some("sl90025.bin"), None]
+        );
+
+        // `Odyssey2` is how its DAT name spells the device.
+        let dat = no_intro(
+            System::Odyssey2,
+            &[
+                "[BIOS] Magnavox Odyssey2 (USA, Europe)",
+                "[BIOS] Philips C52 (France)",
+                "[BIOS] Philips C52 (Germany)",
+            ],
+        );
+        assert_eq!(names(&dat), [Some("o2rom.bin"), Some("c52.bin"), None]);
+
+        let dat = no_intro(
+            System::PcEngine,
+            &[
+                "[BIOS] Super CD-ROM System (Japan) (En) (v3.0)",
+                "[BIOS] CD-ROM System (Japan) (En) (v2.1)",
+            ],
+        );
+        assert_eq!(names(&dat), [Some("syscard3.pce"), None]);
     }
 
     #[test]
@@ -525,7 +717,7 @@ mod tests {
     fn every_rule_names_one_file_with_plain_names() {
         for system in &System::ALL {
             let mut seen = std::collections::BTreeSet::new();
-            for rule in rules(*system) {
+            for rule in &rules(*system) {
                 let (Rule::Named { file, .. } | Rule::Coded { file, .. }) = rule;
                 assert!(seen.insert(*file), "{file} twice for {system:?}");
                 for part in file.split('/') {

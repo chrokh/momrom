@@ -192,7 +192,17 @@ fn main() -> ExitCode {
     if bios {
         let list = match bios_list.as_deref().map(std::fs::read_to_string) {
             None => None,
-            Some(Ok(text)) => Some(md5_list(&text)),
+            Some(Ok(text)) => {
+                let list = md5_list(&text);
+                if list.is_empty() {
+                    eprintln!(
+                        "{} The BIOS list holds no `\"file\": \"bios/...\"` entries with an MD5. Is it the right file?",
+                        paint(ERROR, "✗")
+                    );
+                    return ExitCode::FAILURE;
+                }
+                Some(list)
+            }
             Some(Err(e)) => {
                 eprintln!("{} {e}", paint(ERROR, "✗"));
                 return ExitCode::FAILURE;
@@ -267,6 +277,9 @@ fn md5_list(text: &str) -> BTreeMap<String, Vec<String>> {
 fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<String> {
     let mut problems = Vec::new();
     let entries: Vec<_> = d.games.iter().filter(|g| g.is_bios).collect();
+    // Every path the list knows, for any file.
+    let known: std::collections::BTreeSet<&String> =
+        list.iter().flat_map(|l| l.values().flatten()).collect();
     if entries.is_empty() {
         return problems;
     }
@@ -310,6 +323,17 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
                 }
                 (false, Some(paths)) if !paths.contains(&below) => {
                     (paint(WARN, "?"), format!("list: {}", paths.join(", ")))
+                }
+                (true, None) if known.contains(&below) => {
+                    problems.push(format!(
+                        "{}: {} is named {below}, but the list has another file under that name",
+                        d.system.short_name(),
+                        game.name
+                    ));
+                    (
+                        paint(ERROR, "✗"),
+                        "the list has another file under this name".to_string(),
+                    )
                 }
                 (true, None) if list.is_some() => (paint(WARN, "?"), "not in the list".to_string()),
                 (true, _) => (paint(OK, "✓"), String::new()),
