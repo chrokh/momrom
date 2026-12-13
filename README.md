@@ -106,7 +106,7 @@ momrom picks the best version of each game among your files, exactly as without 
 - **A system is optional.** A line without one picks the game on every system you have a DAT for. `snes/Ball Game` picks only the SNES one. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
 - **Typos stop the run, with suggestions,** before your files are read. momrom never guesses, and it never changes your list.
 - **BIOS files come along for the systems of the games on your list**, so the handheld has what its games need, and nothing for systems it has no games of.
-- **Adding games later is easy.** Add lines and run the same command into the same folder: only the new games are copied. Removing a line makes the run stop, since momrom never deletes a copy it made; use a new folder then.
+- **Adding games later is easy.** Add lines and run the same command into the same folder: only the new games are copied. Removing a line makes the run stop, since momrom never deletes or replaces anything except its own reports; use a new folder then.
 
 ## Disc games
 
