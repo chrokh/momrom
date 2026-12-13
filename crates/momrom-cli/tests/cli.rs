@@ -115,11 +115,14 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     let needed = stdout.find("Very likely needed (").unwrap();
     let probable = stdout.find("Probably needed").unwrap();
     let discs = stdout
-        .find("Maybe needed, if you have disc-based games")
+        .find("Maybe needed (momrom can't tell which system 1 of your files is for: .iso)")
         .unwrap();
     assert!(needed < probable && probable < discs, "{stdout}");
     assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
     assert!(stdout[discs..].contains("PSP"), "{stdout}");
+    assert!(stdout[discs..].contains("? PSP"), "{stdout}");
+    // The .sg file already brings No-Intro's pack, so cartridges get no line.
+    assert!(!stdout.contains("Cartridge systems"), "{stdout}");
     assert!(stdout.contains("If you have PSP games"), "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
 }
@@ -964,4 +967,33 @@ fn clean_has_no_games_flag() {
         .output()
         .unwrap();
     assert!(!out.status.success());
+}
+
+#[test]
+fn cartridge_dumps_that_cannot_be_placed_get_one_line() {
+    let dir = temp_dir("unplaced-cartridges");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("Odd Game.rom"), b"efgh").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
+    let out = momrom()
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let maybe = stdout
+        .find("Maybe needed (momrom can't tell which system 1 of your files is for: .rom)")
+        .unwrap_or_else(|| panic!("{stdout}"));
+    assert!(stdout[maybe..].contains("? Cartridge systems"), "{stdout}");
+    assert!(
+        stdout.contains("Only if you have cartridge games."),
+        "{stdout}"
+    );
+    // A .rom is no disc image.
+    assert!(!stdout.contains("Redump"), "{stdout}");
 }

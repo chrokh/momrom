@@ -121,6 +121,11 @@ struct Offer {
     /// Disc-based systems offered only because disc images can't be told
     /// apart by name: every one without a DAT that nothing else points to.
     maybe: Vec<System>,
+    /// Files that could be cartridge dumps (`.bin`, `.rom`) could not be
+    /// placed, no cartridge DAT is offered otherwise, and some cartridge
+    /// system has no DAT: No-Intro's daily pack is offered as one line,
+    /// since it holds every cartridge DAT. Not waited for.
+    maybe_cartridges: bool,
     /// Nothing was placed at all (the first run): every page is offered.
     every: bool,
 }
@@ -170,8 +175,20 @@ impl Offer {
         if every {
             systems = System::ALL.to_vec();
         }
+        let needed = dat::needed(systems, dats);
+        let unplaced_cartridges = guess
+            .unplaced
+            .keys()
+            .any(|e| CARTRIDGE_EXTENSIONS.contains(&e.as_str()));
+        let cartridge_dat_missing = System::ALL
+            .into_iter()
+            .filter(|s| s.dat_group() == dat::DatGroup::NoIntro)
+            .any(|s| !dats.iter().any(|d| d.system == s));
         Offer {
-            needed: dat::needed(systems, dats),
+            maybe_cartridges: unplaced_cartridges
+                && cartridge_dat_missing
+                && needed.no_intro.is_empty(),
+            needed,
             probable,
             maybe,
             every,
@@ -196,6 +213,10 @@ impl Offer {
 /// Extensions of disc images (see `guess`): unplaced, they could be for
 /// any disc-based system.
 const DISC_EXTENSIONS: &[&str] = &["bin", "cue", "iso", "chd", "img", "ecm"];
+
+/// Extensions of cartridge dumps that many systems share: unplaced, they
+/// could be for any cartridge system.
+const CARTRIDGE_EXTENSIONS: &[&str] = &["bin", "rom"];
 
 /// `412 files (.bin, .iso) could be for any system...`
 fn print_unplaced(guess: &Guess) {
@@ -226,7 +247,7 @@ const WHY_DATS: &str = "momrom recognizes a game by its checksum, so it needs ea
 pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
     let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
     let offer = Offer::new(&guess, &dats.loaded.dats);
-    if offer.needed.is_empty() {
+    if offer.needed.is_empty() && !offer.maybe_cartridges {
         return None;
     }
     println!();
@@ -436,6 +457,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
         .needed
         .all()
         .map(|n| needed_name(n).len())
+        .chain(offer.maybe_cartridges.then_some(CARTRIDGE_SYSTEMS.len()))
         .max()
         .unwrap_or(0);
     let line = |n: &Needed, color: anstyle::Style, mark: &str| {
@@ -444,12 +466,16 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
         } else {
             why(guess, n.system)
         };
-        println!(
-            "    {} {}  {}",
-            paint(color, mark),
-            paint(BOLD, format!("{:<width$}", needed_name(n))),
-            paint(DIM, why)
-        );
+        if why.is_empty() {
+            println!("    {} {}", paint(color, mark), paint(BOLD, needed_name(n)));
+        } else {
+            println!(
+                "    {} {}  {}",
+                paint(color, mark),
+                paint(BOLD, format!("{:<width$}", needed_name(n))),
+                paint(DIM, why)
+            );
+        }
     };
     let of = |tier: Tier| -> Vec<&Needed> {
         offer
@@ -480,37 +506,39 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
     }
     let unplaced: usize = guess.unplaced.values().sum();
     let maybe = of(Tier::Maybe);
-    if !maybe.is_empty() {
+    if !maybe.is_empty() || offer.maybe_cartridges {
         println!();
-        println!("  Maybe needed, if you have disc-based games:");
-        if unplaced > 0 {
+        let what = if unplaced > 0 {
             let exts: Vec<String> = guess.unplaced.keys().map(|e| format!(".{e}")).collect();
+            format!(
+                "momrom can't tell which system {} for: {}",
+                ui::plural(unplaced, "of your files is", "of your files are"),
+                ui::safe(exts.join(", "))
+            )
+        } else {
+            "momrom found nothing that points to these systems".to_string()
+        };
+        println!("  Maybe needed ({what}). Download the DATs of the systems you have games for:");
+        if offer.maybe_cartridges {
+            let name = CARTRIDGE_SYSTEMS;
             println!(
-                "    {}",
-                paint(
-                    DIM,
-                    format!(
-                        "momrom can't tell from their names or content which system your disc images are for ({}: {}).",
-                        ui::plural(unplaced, "file", "files"),
-                        ui::safe(exts.join(", "))
-                    )
-                )
+                "    {} {}  {}",
+                paint(DIM, "?"),
+                paint(BOLD, format!("{name:<width$}")),
+                paint(DIM, "every cartridge DAT, in one zip")
             );
         }
-        println!(
-            "    {}",
-            paint(
-                DIM,
-                "If you have games for any of these systems, download their DATs too:"
-            )
-        );
-        let names: Vec<String> = maybe.iter().map(|n| needed_name(n)).collect();
-        println!("    {}", names.join(", "));
+        for n in maybe {
+            line(n, DIM, "?");
+        }
     } else if unplaced > 0 {
         println!();
         print_unplaced(guess);
     }
 }
+
+/// The line that stands for every cartridge system in the "maybe" part.
+const CARTRIDGE_SYSTEMS: &str = "Cartridge systems";
 
 /// `Open the download pages? [Y/n]`. Anything but `n`/`no` is yes.
 fn ask_to_open() -> bool {
@@ -556,8 +584,8 @@ enum Wait {
 fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
     let needed = &offer.needed;
     let mut pages = Vec::new();
-    if !needed.no_intro.is_empty() {
-        let title = if offer.every {
+    if !needed.no_intro.is_empty() || offer.maybe_cartridges {
+        let title = if offer.every || needed.no_intro.is_empty() {
             "No-Intro: one zip with the DATs of every cartridge system".to_string()
         } else {
             let systems: Vec<String> = needed.no_intro.iter().map(needed_name).collect();
@@ -569,11 +597,20 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
         pages.push((
             title,
             dat::NO_INTRO_DAILY_URL,
-            vec![
-                "You only need this one zip for all cartridge systems.".to_string(),
+            [
+                needed
+                    .no_intro
+                    .is_empty()
+                    .then(|| "Only if you have cartridge games.".to_string()),
+                Some("You only need this one zip for all cartridge systems.".to_string()),
+            ]
+            .into_iter()
+            .flatten()
+            .chain([
                 "Accept the terms if the site asks.".to_string(),
                 "Choose the type \"P/C\", press \"Request\", then \"Download\".".to_string(),
-            ],
+            ])
+            .collect(),
         ));
     }
     if !needed.redump.is_empty() {
