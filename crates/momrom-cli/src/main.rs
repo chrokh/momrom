@@ -11,11 +11,9 @@ use clap::{Args, Parser, Subcommand};
 use momrom_core::TrafficLight;
 use momrom_core::dat::{self, Dat, ExcludableType};
 use momrom_core::game_list::{self, GameList};
-use momrom_core::matching::{self, FileMatch, Index, MatchReport};
+use momrom_core::matching::{self, Index, MatchReport};
 use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
-use momrom_core::scan::{
-    self, Cache, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport, Source,
-};
+use momrom_core::scan::{self, Cache, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport};
 use momrom_core::select::{self, Criterion, Filter, GroupChoice, Ranking};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
@@ -111,11 +109,6 @@ struct CommonArgs {
     #[arg(long)]
     no_cache: bool,
 
-    /// List the files behind each count, e.g. which could not be read and
-    /// why.
-    #[arg(long, short)]
-    verbose: bool,
-
     /// Folder with your messy ROM and BIOS files. Never modified.
     input: PathBuf,
 
@@ -166,7 +159,7 @@ fn main() -> ExitCode {
         if loaded.dats.is_empty() {
             let index = Index::new(&[]);
             println!();
-            let report = match scan_input(&args.input, &index, args.verbose, refresh_cache) {
+            let report = match scan_input(&args.input, &index, refresh_cache) {
                 Ok(report) => {
                     refresh_cache = false;
                     report
@@ -255,7 +248,7 @@ fn main() -> ExitCode {
 
         let index = Index::new(&loaded.dats);
         println!();
-        let report = match scan_input(&args.input, &index, args.verbose, refresh_cache) {
+        let report = match scan_input(&args.input, &index, refresh_cache) {
             Ok(report) => {
                 refresh_cache = false;
                 report
@@ -271,7 +264,7 @@ fn main() -> ExitCode {
         let matched = matching::match_files(&loaded.dats, &index, &report);
         progress.clear();
         println!();
-        print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
+        print_matches(&loaded.dats, &matched);
         if let Some(new) = dats::missing(&dats, &args.input, &matched) {
             dats.loaded = new;
             continue;
@@ -700,16 +693,6 @@ fn shown(input: &Path, path: &Path) -> String {
     )
 }
 
-/// A loose file or archive entry, for display: `sub/a.zip › Game.sfc`.
-fn shown_source(input: &Path, source: &Source) -> String {
-    match source {
-        Source::Loose { path } => shown(input, path),
-        Source::Archived { archive, entry, .. } => {
-            format!("{} › {}", shown(input, archive), ui::safe(entry))
-        }
-    }
-}
-
 /// A file bound for leftovers/, for display.
 fn kept_name(input: &Path, from: &output::Kept) -> String {
     match from {
@@ -720,15 +703,9 @@ fn kept_name(input: &Path, from: &output::Kept) -> String {
     }
 }
 
-/// Report what was found per system, as games, then duplicates, unknown
-/// files. With `verbose`, list them.
-fn print_matches(
-    input: &Path,
-    dats: &[Dat],
-    scan: &ScanReport,
-    matched: &MatchReport,
-    verbose: bool,
-) {
+/// Report what was found per system, as games, then counts of duplicates
+/// and files not recognized. Which files they are is in `momrom-files.csv`.
+fn print_matches(dats: &[Dat], matched: &MatchReport) {
     println!("{}", paint(BOLD, "🎮 Matching"));
     let width = dats
         .iter()
@@ -761,21 +738,7 @@ fn print_matches(
         println!("{line}");
     }
 
-    let name = |dat: usize, game| ui::safe(&dats[dat].game(game).name);
-    let file = |f: &FileMatch| {
-        let mut text = shown_source(input, &scan.files[f.file.0].source);
-        if f.header.is_some() {
-            text.push_str(" (with header)");
-        }
-        text
-    };
-    let hint = |n: usize| {
-        if verbose || n == 0 {
-            String::new()
-        } else {
-            format!("  {}", paint(DIM, "(use --verbose to see which)"))
-        }
-    };
+    let hint = format!("  {}", paint(DIM, "(see momrom-files.csv)"));
 
     let identified: std::collections::BTreeSet<_> = matched
         .all()
@@ -795,19 +758,8 @@ fn print_matches(
             "  {} {} of games you already have{}",
             paint(INFO, "⧉"),
             ui::plural(duplicates, "duplicate", "duplicates"),
-            hint(duplicates)
+            hint
         );
-        if verbose {
-            for g in matched.all() {
-                for r in g.roms.iter().filter(|r| !r.duplicates.is_empty()) {
-                    println!("    {}", name(g.dat, g.game));
-                    println!("      {} {}", paint(OK, "✓"), file(&r.chosen));
-                    for d in &r.duplicates {
-                        println!("      {} {}", paint(DIM, "·"), paint(DIM, file(d)));
-                    }
-                }
-            }
-        }
     }
 
     // Tracks of discs whose data track was not found: such a track is
@@ -815,20 +767,10 @@ fn print_matches(
     let strays = &matched.without_data_track;
     if !strays.is_empty() {
         println!(
-            "  {} {} of discs whose data track was not found",
+            "  {} {} of discs whose data track was not found{hint}",
             paint(DIM, "?"),
             ui::plural(strays.len(), "track", "tracks"),
         );
-        if verbose {
-            let mut names: Vec<_> = strays
-                .iter()
-                .map(|f| shown_source(input, &scan.files[f.0].source))
-                .collect();
-            names.sort();
-            for name in names {
-                println!("    {}", paint(DIM, name));
-            }
-        }
     }
 
     let unknown = &matched.unknown;
@@ -837,33 +779,18 @@ fn print_matches(
             "  {} {} not recognized{}",
             paint(DIM, "?"),
             ui::plural(unknown.len(), "file", "files"),
-            hint(unknown.len())
+            hint
         );
-        if verbose {
-            let mut names: Vec<_> = unknown
-                .iter()
-                .map(|u| shown_source(input, &u.source))
-                .collect();
-            names.sort();
-            for name in names {
-                println!("    {}", paint(DIM, name));
-            }
-        }
     }
 }
 
 /// Scan the input. A terminal gets one progress line that is redrawn in
-/// place. Then how many files were found and how many could not be read;
-/// with `verbose`, also which ones could not be read, and why. Files that
+/// place. Then how many files were found, and which ones could not be
+/// read, and why: the reports only hold a fixed reason. Files that
 /// cannot match anything in the DATs are not read at all. With
 /// `refresh_cache`, what the cache knows about the input is forgotten
 /// first, so every file is read again and the cache gets fresh checksums.
-fn scan_input(
-    input: &Path,
-    index: &Index,
-    verbose: bool,
-    refresh_cache: bool,
-) -> Result<ScanReport, ScanError> {
+fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanReport, ScanError> {
     println!(
         "{}  {}",
         paint(BOLD, "🔍 Scanning"),
@@ -960,24 +887,17 @@ fn scan_input(
     }
     println!("  {} {summary}", paint(OK, "✓"));
     if !report.problems.is_empty() {
-        let hint = if verbose {
-            String::new()
-        } else {
-            format!("  {}", paint(DIM, "(use --verbose to see which)"))
-        };
         println!(
-            "  {} {} could not be read{hint}",
+            "  {} {} could not be read:",
             paint(WARN, "⚠"),
             ui::plural(report.problems.len(), "file", "files")
         );
-        if verbose {
-            for p in &report.problems {
-                println!(
-                    "    {}  {}",
-                    problem_name(input, p),
-                    paint(DIM, ui::safe(&p.reason))
-                );
-            }
+        for p in &report.problems {
+            println!(
+                "    {}  {}",
+                problem_name(input, p),
+                paint(DIM, ui::safe(&p.reason))
+            );
         }
     }
     Ok(report)
