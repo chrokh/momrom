@@ -105,8 +105,9 @@ struct CommonArgs {
     #[arg(long)]
     dry_run: bool,
 
-    /// Read every file again instead of using the checksum cache, and leave
-    /// the cache as it is.
+    /// Read every file again instead of trusting the checksum cache, and
+    /// store the fresh checksums in it. Use it if you think the cache is
+    /// wrong.
     #[arg(long)]
     no_cache: bool,
 
@@ -147,6 +148,10 @@ fn main() -> ExitCode {
     let Some(mut dats) = dats::load(args.dat.as_deref(), &args.input, &args.output) else {
         return ExitCode::FAILURE;
     };
+    // With --no-cache the first scan forgets what the cache knows about the
+    // input and reads everything again. A scan after the run starts over
+    // uses what that scan stored.
+    let mut refresh_cache = args.no_cache;
     // The user may add DATs after the scan (see `dats::missing`); the run
     // then starts over from here, before anything is written.
     loop {
@@ -161,8 +166,11 @@ fn main() -> ExitCode {
         if loaded.dats.is_empty() {
             let index = Index::new(&[]);
             println!();
-            let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
-                Ok(report) => report,
+            let report = match scan_input(&args.input, &index, args.verbose, refresh_cache) {
+                Ok(report) => {
+                    refresh_cache = false;
+                    report
+                }
                 Err(e) => {
                     eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
                     return ExitCode::FAILURE;
@@ -247,15 +255,21 @@ fn main() -> ExitCode {
 
         let index = Index::new(&loaded.dats);
         println!();
-        let report = match scan_input(&args.input, &index, args.verbose, !args.no_cache) {
-            Ok(report) => report,
+        let report = match scan_input(&args.input, &index, args.verbose, refresh_cache) {
+            Ok(report) => {
+                refresh_cache = false;
+                report
+            }
             Err(e) => {
                 eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         };
 
+        let mut progress = ui::ProgressLine::new();
+        progress.show("  Matching the files against the DATs...");
         let matched = matching::match_files(&loaded.dats, &index, &report);
+        progress.clear();
         println!();
         print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
         if let Some(new) = dats::missing(&dats, &args.input, &matched) {
@@ -830,12 +844,14 @@ fn print_matches(
 /// Scan the input. A terminal gets one progress line that is redrawn in
 /// place. Then how many files were found and how many could not be read;
 /// with `verbose`, also which ones could not be read, and why. Files that
-/// cannot match anything in the DATs are not read at all.
+/// cannot match anything in the DATs are not read at all. With
+/// `refresh_cache`, what the cache knows about the input is forgotten
+/// first, so every file is read again and the cache gets fresh checksums.
 fn scan_input(
     input: &Path,
     index: &Index,
     verbose: bool,
-    use_cache: bool,
+    refresh_cache: bool,
 ) -> Result<ScanReport, ScanError> {
     println!(
         "{}  {}",
@@ -852,9 +868,9 @@ fn scan_input(
     };
     // The checksum cache. It is only a cache: if it cannot be read or
     // written, everything is read as without it.
-    let cache_path = use_cache.then(Cache::default_path).flatten();
+    let cache_path = Cache::default_path();
     let mut cache = cache_path.as_deref().map(|p| {
-        Cache::load(p).unwrap_or_else(|e| {
+        let mut cache = Cache::load(p).unwrap_or_else(|e| {
             println!(
                 "  {} could not read the checksum cache {}: {}",
                 paint(WARN, "⚠"),
@@ -862,7 +878,11 @@ fn scan_input(
                 ui::safe(e)
             );
             Cache::default()
-        })
+        });
+        if refresh_cache {
+            cache.forget(input);
+        }
+        cache
     });
     let on_event = |event: ScanEvent<'_>| match event {
         ScanEvent::Progress(p) => {
@@ -913,9 +933,17 @@ fn scan_input(
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
+    // Files whose size (or stored CRC32) no DAT has are not read at all;
+    // only those that could match are hashed, or taken from the cache.
+    if !report.unread.is_empty() {
+        summary.push_str(&format!(
+            " · {} not read (they cannot match any DAT)",
+            ui::count(report.unread.len())
+        ));
+    }
     if report.from_cache > 0 {
         summary.push_str(&format!(
-            " · {} unchanged since last time",
+            " · {} not read again (unchanged since the last run)",
             ui::count(report.from_cache)
         ));
     }

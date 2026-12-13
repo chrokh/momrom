@@ -62,7 +62,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
    - Cartridge systems are all in one zip from No-Intro. Disc-based systems have one DAT each on Redump.
    - Put the files in the folder, zips as they are, and press Enter.
 
-   If momrom later finds files that look like games for a system you have no DAT for, it says so and offers the pages again. Already have your DATs somewhere else? Pass the folder with `--dat ~/dats`.
+   If momrom later finds files that look like games for a system you have no DAT for (by their names, or for disc images by their first sectors), it says so and offers the pages again. Already have your DATs somewhere else? Pass the folder with `--dat ~/dats`.
 
    For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT. momrom takes any of them, and warns you if the one you have only recognizes some kinds of files.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
@@ -146,7 +146,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 - **A run that stopped can be continued.** If the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The same works after you add files to the input. The reports then cover everything, as if the run had never stopped.
 - If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only files it replaces.
 - There is no sync mode. To get a different result, such as other regions first, run it into a new folder.
-- The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`), and `--no-cache` turns it off.
+- The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`). A copy is always checked against the file itself, so the cache can never put a wrong file in your collection. If you think the cache is wrong anyway, `--no-cache` reads every file again and stores the fresh checksums in its place.
 - `--dry-run` shows what would happen without writing anything to the output folder.
 
 ## What momrom does not do
