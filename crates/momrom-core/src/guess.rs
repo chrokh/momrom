@@ -4,10 +4,10 @@
 //! A file counts for a system, first match wins:
 //!
 //! 1. when its extension belongs to that system alone (`.sfc`, `.gba`);
-//! 2. for a file whose extension many systems share (`.bin`, `.iso`, a
-//!    CHD's tracks), when its first bytes carry a mark of that system
-//!    alone, such as a disc's volume header or a cartridge header (issue
-//!    #52, see [`content`]). The content beats the folder name. Files of
+//! 2. for a disc image whose extension many systems share (`.bin`, `.iso`,
+//!    `.img`, `.ecm`, a CHD's tracks), when its first sectors carry a mark
+//!    of that system alone, such as its volume header (issue #52, see
+//!    [`content`]). The content beats the folder name. Files of
 //!    the same disc go with it: the audio tracks and the cue sheet next to
 //!    a data track (same folder or archive, same name without
 //!    `(Track NN)`), and every track of a CHD;
@@ -94,6 +94,10 @@ fn system_of(ext: &str) -> Option<System> {
 /// otherwise.
 const SHARED_EXTENSIONS: &[&str] = &["bin", "iso", "chd", "cue", "rom", "img", "ecm"];
 
+/// Shared extensions of disc images, whose content is read (see
+/// [`content`]).
+const DISC_IMAGE_EXTENSIONS: &[&str] = &["bin", "iso", "chd", "img", "ecm"];
+
 /// Guess which systems `files`, found under the input folder `root`, are
 /// for. Only folders below `root`, `root`'s own name (`momrom ...
 /// ~/roms/snes out`) and folders inside archives count, so the folders
@@ -102,13 +106,16 @@ const SHARED_EXTENSIONS: &[&str] = &["bin", "iso", "chd", "cue", "rom", "img", "
 pub fn systems_of<'a>(root: &Path, files: impl IntoIterator<Item = &'a Source>) -> Guess {
     let files: Vec<&Source> = files.into_iter().collect();
     let named: Vec<Option<Named>> = files.iter().map(|s| Named::of(root, s)).collect();
-    // Only files with a shared extension are read; a cue sheet is text.
+    // Only disc images with a shared extension are read: a file whose
+    // extension belongs to one system needs no reading, a cue sheet is
+    // text, and telling cartridge systems apart changes nothing, since
+    // No-Intro's daily pack has all their DATs in one zip.
     let to_read: Vec<usize> = named
         .iter()
         .enumerate()
         .filter(|(_, n)| {
             n.as_ref()
-                .is_some_and(|n| n.ext != "cue" && SHARED_EXTENSIONS.contains(&n.ext.as_str()))
+                .is_some_and(|n| DISC_IMAGE_EXTENSIONS.contains(&n.ext.as_str()))
         })
         .map(|(i, _)| i)
         .collect();
@@ -490,12 +497,12 @@ mod content_tests {
         let root = temp_dir("folder");
         let snes = root.join("snes");
         std::fs::create_dir_all(&snes).unwrap();
-        let rom = build::cartridge(0x8000, 0x100, b"SEGA MEGA DRIVE ");
-        std::fs::write(snes.join("Racer.bin"), rom).unwrap();
-        std::fs::write(snes.join("Quest.bin"), build::cartridge(0x8000, 0, b"none")).unwrap();
+        let saturn = build::with_sector(0, 0, b"SEGA SEGASATURN ");
+        std::fs::write(snes.join("Racer.bin"), saturn).unwrap();
+        std::fs::write(snes.join("Quest.bin"), vec![7u8; 0x8000]).unwrap();
         let files = [loose(snes.join("Racer.bin")), loose(snes.join("Quest.bin"))];
         let guess = systems_of(&root, &files);
-        assert_eq!(systems(&guess), [(System::Snes, 1), (System::MegaDrive, 1)]);
+        assert_eq!(systems(&guess), [(System::Snes, 1), (System::Saturn, 1)]);
         assert!(guess.systems[1].is_sure());
         assert!(!guess.systems[0].is_sure());
         std::fs::remove_dir_all(&root).unwrap();

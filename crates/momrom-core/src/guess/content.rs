@@ -1,9 +1,10 @@
 //! Telling a file's system from its first bytes (issue #52), for files
 //! whose extension many systems share (`.bin`, `.iso`, a CHD's tracks).
 //!
-//! Only fixed marks that a format carries at a fixed place are used: a
-//! disc's first sectors and its ISO 9660 volume and root folder, a
-//! cartridge header. A file with none of them, or with marks that do not
+//! Only fixed marks that a disc carries at a fixed place are used: its
+//! first sectors, its ISO 9660 volume and root folder, a disc header.
+//! Cartridge headers are not: No-Intro's daily pack has the DATs of every
+//! cartridge system in one zip, so telling them apart changes nothing. A file with none of them, or with marks that do not
 //! point to one system, gives `None`. Like the guess from names, this
 //! only decides which DAT is suggested, never what a file is.
 //!
@@ -22,25 +23,14 @@
 //!   `PSX.EXE`), and the PlayStation 2 when it boots with `BOOT2`; an
 //!   `IPL.TXT` in the root folder is the Neo Geo CD.
 //! - GameCube: the disc header's magic word `C2 33 9F 3D` at `0x1C`.
-//! - Nintendo 64: its first word, `80 37 12 40`, in any of the three
-//!   byte orders.
-//! - NES: an iNES header (`NES\x1A`).
-//! - Mega Drive, 32X and Pico: the system name at `0x100` (`SEGA MEGA
-//!   DRIVE`, `SEGA GENESIS`, `SEGA 32X`, `SEGA PICO`), also after a
-//!   512-byte copier header.
-//! - Master System and Game Gear: `TMR SEGA` at `0x7FF0`, `0x3FF0` or
-//!   `0x1FF0`, and the region code after it (3 and 4 are the Master
-//!   System, 5 to 7 the Game Gear).
 //!
 //! A disc image is read as 2048-byte sectors (`.iso`), or as raw
 //! 2352-byte sectors when it starts with a sync pattern (`.bin`), with the
 //! data after the sector header (Mode 1 or Mode 2 Form 1).
 //!
-//! Left out on purpose: marks that are another company's logo (Game Boy,
-//! Game Boy Advance, Nintendo DS), which would have to be stored in
-//! momrom to compare, and discs whose mark momrom could not confirm from
-//! the format's description (Amiga CD32 and CDTV, Jaguar CD). Those
-//! files stay where their names put them.
+//! Left out on purpose: discs whose mark momrom could not confirm from
+//! the format's description (Amiga CD32 and CDTV, Jaguar CD). Those files
+//! stay where their names put them.
 
 use std::io;
 
@@ -113,7 +103,7 @@ impl Layout {
 pub(crate) fn system_of(r: &mut dyn ReadAt, layout: Option<Layout>) -> Option<System> {
     let layout = layout.unwrap_or_else(|| Layout::of(r));
     let mut disc = Disc { r, layout };
-    disc_system(&mut disc).or_else(|| cartridge_system(disc.r))
+    disc_system(&mut disc).or_else(|| gamecube(disc.r))
 }
 
 struct Disc<'a> {
@@ -268,62 +258,14 @@ fn playstation_boot(cnf: &str) -> Option<System> {
     }
 }
 
-fn cartridge_system(r: &mut dyn ReadAt) -> Option<System> {
-    let mut head = [0u8; 4];
-    if read_full(r, 0, &mut head) {
-        // Big-endian, byte-swapped and little-endian.
-        let n64 = [
-            [0x80, 0x37, 0x12, 0x40],
-            [0x37, 0x80, 0x40, 0x12],
-            [0x40, 0x12, 0x37, 0x80],
-        ];
-        if n64.contains(&head) {
-            return Some(System::Nintendo64);
-        }
-        if head == *b"NES\x1A" {
-            return Some(System::Nes);
-        }
-    }
+/// A GameCube disc is not ISO 9660: its header has a magic word at `0x1C`.
+fn gamecube(r: &mut dyn ReadAt) -> Option<System> {
     let mut magic = [0u8; 4];
-    if read_full(r, 0x1C, &mut magic) && magic == [0xC2, 0x33, 0x9F, 0x3D] {
-        return Some(System::GameCube);
-    }
-    // After a 512-byte copier header, too.
-    for at in [0x100, 0x300] {
-        let mut name = [0u8; 16];
-        if !read_full(r, at, &mut name) {
-            continue;
-        }
-        let name: String = String::from_utf8_lossy(&name)
-            .trim_start()
-            .to_ascii_uppercase()
-            .chars()
-            .map(|c| if c == '_' || c == '-' { ' ' } else { c })
-            .collect();
-        if name.starts_with("SEGA 32X") {
-            return Some(System::Sega32x);
-        }
-        if name.starts_with("SEGA PICO") {
-            return Some(System::Pico);
-        }
-        if name.starts_with("SEGA MEGA DRIVE") || name.starts_with("SEGA GENESIS") {
-            return Some(System::MegaDrive);
-        }
-    }
-    for at in [0x7FF0, 0x3FF0, 0x1FF0] {
-        let mut header = [0u8; 16];
-        if read_full(r, at, &mut header) && header.starts_with(b"TMR SEGA") {
-            return match header[15] >> 4 {
-                3 | 4 => Some(System::MasterSystem),
-                5..=7 => Some(System::GameGear),
-                _ => None,
-            };
-        }
-    }
-    None
+    (read_full(r, 0x1C, &mut magic) && magic == [0xC2, 0x33, 0x9F, 0x3D])
+        .then_some(System::GameCube)
 }
 
-/// Synthetic disc images and cartridge dumps, for tests.
+/// Synthetic disc images, for tests.
 #[cfg(test)]
 pub(crate) mod build {
     use super::{RAW_SECTOR, SECTOR, SYNC};
@@ -391,13 +333,6 @@ pub(crate) mod build {
             out.extend(sector);
         }
         out
-    }
-
-    /// A made-up cartridge dump of `size` bytes with `mark` at `at`.
-    pub fn cartridge(size: usize, at: usize, mark: &[u8]) -> Vec<u8> {
-        let mut rom: Vec<u8> = (0..size).map(|i| (i * 7 % 251) as u8).collect();
-        rom[at..at + mark.len()].copy_from_slice(mark);
-        rom
     }
 }
 
@@ -495,58 +430,9 @@ mod tests {
     }
 
     #[test]
-    fn cartridges_are_told_by_their_headers() {
-        let cases: [(Vec<u8>, System); 9] = [
-            (
-                cartridge(0x8000, 0, &[0x80, 0x37, 0x12, 0x40]),
-                System::Nintendo64,
-            ),
-            (
-                cartridge(0x8000, 0, &[0x37, 0x80, 0x40, 0x12]),
-                System::Nintendo64,
-            ),
-            (cartridge(0x8000, 0, b"NES\x1A"), System::Nes),
-            (
-                cartridge(0x8000, 0x100, b"SEGA MEGA DRIVE "),
-                System::MegaDrive,
-            ),
-            (
-                cartridge(0x8200, 0x300, b"SEGA_GENESIS    "),
-                System::MegaDrive,
-            ),
-            (
-                cartridge(0x8000, 0x100, b"SEGA 32X        "),
-                System::Sega32x,
-            ),
-            (cartridge(0x8000, 0x100, b"SEGA PICO       "), System::Pico),
-            (
-                cartridge(0x8000, 0x7FF0, b"TMR SEGA\0\0\0\0\0\0\0\x4C"),
-                System::MasterSystem,
-            ),
-            (
-                cartridge(0x4000, 0x3FF0, b"TMR SEGA\0\0\0\0\0\0\0\x6C"),
-                System::GameGear,
-            ),
-        ];
-        for (rom, system) in cases {
-            assert_eq!(of(&rom), Some(system), "{system:?}");
-        }
+    fn gamecube_discs_are_told_by_their_header() {
         let mut gc = vec![0u8; 0x1000];
         gc[0x1C..0x20].copy_from_slice(&[0xC2, 0x33, 0x9F, 0x3D]);
         assert_eq!(of(&gc), Some(System::GameCube));
-        assert_eq!(of(&cartridge(0x8000, 0x100, b"NOT A HEADER    ")), None);
-        // An unknown region code says nothing.
-        assert_eq!(
-            of(&cartridge(0x8000, 0x7FF0, b"TMR SEGA\0\0\0\0\0\0\0\x0C")),
-            None
-        );
-    }
-
-    #[test]
-    fn a_mega_cd_image_is_not_a_cartridge() {
-        // Mega-CD discs carry a Mega Drive header at 0x100 of sector 0.
-        let mut image = with_sector(0, 0, b"SEGADISCSYSTEM  ");
-        image[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
-        assert_eq!(of(&image), Some(System::MegaCd));
     }
 }

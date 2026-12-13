@@ -77,7 +77,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     if !offer.every {
         println!();
         println!(
-            "  momrom guessed which DATs you need from the names of your files (their file types and folders) and, for file types that many systems share, from the first bytes of the files."
+            "  momrom guessed which DATs you need from the names of your files (their file types and folders) and, for disc images with a file type that many systems share, from their first sectors."
         );
         print_offer(&guess, &offer, INFO, "•");
     }
@@ -235,7 +235,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         paint(
             WARN,
             format!(
-                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom guessed which DATs you may need from the names of your files (their file types and folders) and, for file types that many systems share, from the first bytes of the files.",
+                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom guessed which DATs you may need from the names of your files (their file types and folders) and, for disc images with a file type that many systems share, from their first sectors.",
                 ui::plural(matched.unknown.len(), "file was", "files were")
             )
         )
