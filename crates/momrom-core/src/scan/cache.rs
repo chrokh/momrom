@@ -183,6 +183,20 @@ impl Cache {
         self.files.get(key)
     }
 
+    /// Forget every file under `root`, so the next scan of it reads them
+    /// all again and stores fresh checksums. Files elsewhere are kept. Used
+    /// when the user does not trust the cache (`--no-cache`): saving while
+    /// scanning then never writes the old entries back, so an interrupted
+    /// scan leaves no stale checksum behind.
+    pub fn forget(&mut self, root: &Path) {
+        let Some(root) = key_of(root) else {
+            self.files.clear();
+            return;
+        };
+        self.files
+            .retain(|k, _| !Path::new(k).starts_with(Path::new(&root)));
+    }
+
     /// Store what one scan of `root` found, and forget files under `root`
     /// that are gone or could not be read.
     pub(super) fn update(&mut self, root: &Path, found: Vec<(String, CachedFile)>) {

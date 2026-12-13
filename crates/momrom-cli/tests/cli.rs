@@ -628,7 +628,8 @@ fn output_folder_is_checked_before_anything_else() {
 #[test]
 fn a_second_run_uses_the_checksum_cache() {
     let dat = matching_dat();
-    let first = clean_run("cache-1", &dat, &["--dry-run"]);
+    // --no-cache reads everything and stores what it read.
+    let first = clean_run("cache-1", &dat, &["--dry-run", "--no-cache"]);
     assert!(
         !first.stdout.contains("unchanged since the last run"),
         "{}",
@@ -656,6 +657,12 @@ fn a_second_run_uses_the_checksum_cache() {
     );
     let text = again(&["--no-cache"]);
     assert!(!text.contains("unchanged since the last run"), "{text}");
+    // Its fresh checksums are used by the next run.
+    let text = again(&[]);
+    assert!(
+        text.contains("1 not read again (unchanged since the last run)"),
+        "{text}"
+    );
 }
 
 #[test]

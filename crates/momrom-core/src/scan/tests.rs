@@ -504,6 +504,30 @@ fn unchanged_files_come_from_the_cache() {
 }
 
 #[test]
+fn forgetting_a_folder_reads_it_again_and_keeps_other_folders() {
+    let dir = temp_dir("cache-forget");
+    let (one, two) = (dir.join("one"), dir.join("two"));
+    fs::create_dir_all(&one).unwrap();
+    fs::create_dir_all(&two).unwrap();
+    fs::write(one.join("a.sfc"), rom(4096, 1)).unwrap();
+    fs::write(two.join("b.sfc"), rom(4096, 2)).unwrap();
+    let mut cache = Cache::default();
+    scan_with_cache(&one, &mut cache, None);
+    scan_with_cache(&two, &mut cache, None);
+    assert_eq!(cache.len(), 2);
+
+    cache.forget(&one);
+    assert_eq!(cache.len(), 1);
+    let r = scan_with_cache(&one, &mut cache, None);
+    assert_eq!(r.from_cache, 0);
+    assert_eq!(cache.len(), 2);
+    // The other folder was not touched.
+    assert_eq!(scan_with_cache(&two, &mut cache, None).from_cache, 1);
+    // The fresh entries are used next time.
+    assert_eq!(scan_with_cache(&one, &mut cache, None).from_cache, 1);
+}
+
+#[test]
 fn changed_files_are_read_again() {
     let dir = temp_dir("cache-changed");
     fs::write(dir.join("a.sfc"), rom(4096, 1)).unwrap();
