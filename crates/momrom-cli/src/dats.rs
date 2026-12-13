@@ -86,7 +86,6 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
         if !folder.is_dir() {
             return None;
         }
-        let open = ask_to_open();
         let loaded = guide(
             folder,
             &offer,
@@ -96,7 +95,6 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
                 unused_in_zips: 0,
             },
             Wait::ForAny,
-            open,
         );
         if !loaded.dats.is_empty() {
             return Some(loaded);
@@ -266,7 +264,6 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
     let folder = dats.folder.as_deref().filter(|f| f.is_dir());
     match folder {
         Some(folder) if interactive() => {
-            let open = ask_to_open();
             let before = dat_files(&dats.loaded);
             let loaded = guide(
                 folder,
@@ -277,7 +274,6 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
                     unused_in_zips: 0,
                 },
                 Wait::ForAll,
-                open,
             );
             if dat_files(&loaded) > before {
                 println!(
@@ -572,20 +568,6 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
 /// The line that stands for every cartridge system in the "maybe" part.
 const CARTRIDGE_SYSTEMS: &str = "Cartridge systems";
 
-/// `Open the download pages? [Y/n]`. Anything but `n`/`no` is yes.
-fn ask_to_open() -> bool {
-    println!();
-    println!(
-        "  {}",
-        paint(
-            DIM,
-            "momrom never downloads DATs itself, but it can open the download pages for you."
-        )
-    );
-    let answer = prompt("  Open the download pages? [Y/n] ");
-    !matches!(answer.as_deref(), Some("n" | "no"))
-}
-
 /// Print `text`, then read a line, lowercased. `None` at the end of the
 /// input.
 fn prompt(text: &str) -> Option<String> {
@@ -612,8 +594,16 @@ enum Wait {
     ForAll,
 }
 
+/// A download page, and what to do on it.
+struct Page {
+    title: String,
+    url: &'static str,
+    /// What to do there, one line each, indented as they are printed.
+    steps: Vec<String>,
+}
+
 /// The pages to open, and what to do on each.
-fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
+fn pages(offer: &Offer) -> Vec<Page> {
     let needed = &offer.needed;
     let mut pages = Vec::new();
     if !needed.no_intro.is_empty() || offer.maybe_cartridges {
@@ -626,53 +616,57 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
                 systems.join(", ")
             )
         };
-        pages.push((
+        let mut steps = Vec::new();
+        if needed.no_intro.is_empty() {
+            steps.push("Only if you have cartridge games.".to_string());
+        }
+        steps.push("You only need this one zip for all cartridge systems.".to_string());
+        steps.push("Accept the terms if the site asks.".to_string());
+        steps.push("Choose the type \"P/C\", press \"Request\", then \"Download\".".to_string());
+        pages.push(Page {
             title,
-            dat::NO_INTRO_DAILY_URL,
-            [
-                needed
-                    .no_intro
-                    .is_empty()
-                    .then(|| "Only if you have cartridge games.".to_string()),
-                Some("You only need this one zip for all cartridge systems.".to_string()),
-            ]
-            .into_iter()
-            .flatten()
-            .chain([
-                "Accept the terms if the site asks.".to_string(),
-                "Choose the type \"P/C\", press \"Request\", then \"Download\".".to_string(),
-            ])
-            .collect(),
-        ));
+            url: dat::NO_INTRO_DAILY_URL,
+            steps,
+        });
     }
     if !needed.redump.is_empty() {
-        // The DATs that are needed first, then those only for users with
-        // games for the system.
-        let mut redump: Vec<&Needed> = needed.redump.iter().collect();
-        redump.sort_by_key(|n| offer.is_maybe(n.system));
-        let steps: Vec<String> = redump
-            .into_iter()
-            .map(|n| {
-                let what = if n.bios {
-                    format!("the BIOS DAT for {}", n.system.dat_name())
-                } else {
-                    format!("the DAT for {}", n.system.dat_name())
-                };
-                if offer.is_maybe(n.system) {
-                    format!(
-                        "If you have {} games: download {what}.",
-                        n.system.short_name()
-                    )
-                } else {
-                    format!("Download {what}.")
-                }
-            })
-            .collect();
-        pages.push((
-            "Redump: one DAT per disc-based system".to_string(),
-            dat::REDUMP_DOWNLOAD_URL,
+        // One line per system: `Sony - PlayStation, and its BIOS DAT`.
+        let mut systems: Vec<(System, bool, bool)> = Vec::new();
+        for n in &needed.redump {
+            match systems.iter_mut().find(|(s, _, _)| *s == n.system) {
+                Some(entry) if n.bios => entry.2 = true,
+                Some(entry) => entry.1 = true,
+                None => systems.push((n.system, !n.bios, n.bios)),
+            }
+        }
+        let line = |&(system, main, bios): &(System, bool, bool), mark: &str| {
+            let what = match (main, bios) {
+                (true, true) => format!("{}, and its BIOS DAT", system.dat_name()),
+                (false, true) => format!("{}: only its BIOS DAT", system.dat_name()),
+                _ => system.dat_name().to_string(),
+            };
+            format!("  {mark} {what}")
+        };
+        let (maybe, sure): (Vec<_>, Vec<_>) =
+            systems.iter().partition(|(s, _, _)| offer.is_maybe(*s));
+        let mut steps = Vec::new();
+        if !sure.is_empty() {
+            steps.push("Download the DAT of each of these systems:".to_string());
+            steps.extend(sure.iter().map(|s| line(s, "•")));
+        }
+        if !maybe.is_empty() {
+            steps.push(if sure.is_empty() {
+                "If you have games for any of these systems, download their DATs:".to_string()
+            } else {
+                "If you have games for any of these systems, download their DATs too:".to_string()
+            });
+            steps.extend(maybe.iter().map(|s| line(s, "?")));
+        }
+        pages.push(Page {
+            title: "Redump: one DAT per disc-based system".to_string(),
+            url: dat::REDUMP_DOWNLOAD_URL,
             steps,
-        ));
+        });
     }
     // A page that is only for users who have such games comes last.
     if needed.no_intro.is_empty() && offer.maybe_cartridges && pages.len() == 2 {
@@ -681,39 +675,60 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
     pages
 }
 
-fn print_pages(offer: &Offer) {
-    println!("  Download them here:");
-    for (i, (what, url, steps)) in pages(offer).iter().enumerate() {
-        println!("  {}. {}", i + 1, paint(BOLD, what));
-        println!("     {}", paint(INFO, url));
-        for step in steps {
-            println!("     {step}");
-        }
+/// A page: its title (`1. ...` or `Step 1 of 2: ...`), its address and
+/// what to do there.
+fn print_page(heading: &str, page: &Page) {
+    println!("  {}", paint(BOLD, format!("{heading}{}", page.title)));
+    println!("     {}", paint(INFO, page.url));
+    for step in &page.steps {
+        println!("     {step}");
     }
 }
 
-/// Open the pages and the DAT folder, then wait for the user, read the
-/// folder again and say what is still missing, until nothing is or the
-/// user goes on without it.
-/// With `open_pages`, the pages and the folder are opened; otherwise they
-/// are only printed, and the user may still add DATs while momrom waits.
-fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait, open_pages: bool) -> Loaded {
+fn print_pages(offer: &Offer) {
+    println!("  Download them here:");
+    for (i, page) in pages(offer).iter().enumerate() {
+        print_page(&format!("{}. ", i + 1), page);
+    }
+}
+
+/// Show the pages one at a time, offering to open each in the browser,
+/// then the DAT folder; then wait for the user, read the folder again and
+/// say what is still missing, until nothing is or the user goes on
+/// without it. The user may also add DATs without opening anything.
+fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
     println!();
-    print_pages(offer);
-    if open_pages {
-        for (_, url, _) in pages(offer) {
-            open(url.as_ref(), false);
-            // A browser that is just starting may take only the first of
-            // two pages opened at once.
-            std::thread::sleep(std::time::Duration::from_millis(700));
+    println!(
+        "  {}",
+        paint(
+            DIM,
+            "momrom never downloads DATs itself, but it can open each download page for you."
+        )
+    );
+    let pages = pages(offer);
+    let mut opened = false;
+    for (i, page) in pages.iter().enumerate() {
+        println!();
+        let heading = if pages.len() > 1 {
+            format!("Step {} of {}: ", i + 1, pages.len())
+        } else {
+            String::new()
+        };
+        print_page(&heading, page);
+        let answer = prompt("  Open this page in your browser? [Y/n] ");
+        if answer.is_some() && !matches!(answer.as_deref(), Some("n" | "no")) {
+            open(page.url.as_ref(), false);
+            opened = true;
         }
+    }
+    if opened {
         open(path.as_os_str(), true);
     }
     println!();
     println!(
         "  Put the downloaded files in {}{}. Zip files can stay zipped.",
         paint(BOLD, ui::safe(path.display())),
-        if open_pages { " (opened for you)" } else { "" }
+        if opened { " (opened for you)" } else { "" }
     );
     // Only the DATs that the files point to are waited for, not "maybe".
     let systems: Vec<System> = offer

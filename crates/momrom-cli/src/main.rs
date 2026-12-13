@@ -913,6 +913,14 @@ fn scan_input(
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
+    // Files whose size (or stored CRC32) no DAT has are not read at all;
+    // only those that could match are hashed, or taken from the cache.
+    if !report.unread.is_empty() {
+        summary.push_str(&format!(
+            " · {} not read (they cannot match any DAT)",
+            ui::count(report.unread.len())
+        ));
+    }
     if report.from_cache > 0 {
         summary.push_str(&format!(
             " · {} not read again (unchanged since the last run)",

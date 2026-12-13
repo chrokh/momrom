@@ -50,7 +50,7 @@ fn without_dats_the_input_is_looked_at_and_its_pages_listed() {
     assert!(stdout.contains("op=daily"), "{stdout}");
     assert!(stdout.contains("redump.org/downloads"), "{stdout}");
     assert!(
-        stdout.contains("BIOS DAT for Sony - PlayStation."),
+        stdout.contains("• Sony - PlayStation, and its BIOS DAT"),
         "{stdout}"
     );
     assert!(!stdout.contains("Portable"), "{stdout}");
@@ -77,7 +77,7 @@ fn without_dats_and_nothing_placed_every_page_is_listed() {
     assert!(!out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("op=daily"), "{stdout}");
-    assert!(stdout.contains("If you have PSP games"), "{stdout}");
+    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
     assert!(stdout.contains("Sony - PlayStation Portable"), "{stdout}");
 }
 
@@ -128,12 +128,12 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     assert!(stdout[discs..].contains("? PSP"), "{stdout}");
     // The .sg file already brings No-Intro's pack, so cartridges get no line.
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
-    assert!(stdout.contains("If you have PSP games"), "{stdout}");
+    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
     // On Redump's page, the DATs that are needed come first.
     let needed = stdout
-        .find("Download the DAT for Sony - PlayStation.")
+        .find("• Sony - PlayStation, and its BIOS DAT")
         .unwrap();
-    let first_maybe = stdout.find("If you have ").unwrap();
+    let first_maybe = stdout.find("? Sony - PlayStation Portable").unwrap();
     assert!(needed < first_maybe, "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
 }
