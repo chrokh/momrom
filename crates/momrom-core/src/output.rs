@@ -806,7 +806,7 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
         && let Some(name) = standard_name(dat, game)
     {
         // A few emulators look in a folder of their own below `bios/`
-        // (`GC/EUR/`), written with `/` in the rules.
+        // written with `/` in the rules.
         let mut path = PathBuf::from(BIOS_FOLDER);
         for part in name.split('/') {
             path.push(safe_name(part)?);

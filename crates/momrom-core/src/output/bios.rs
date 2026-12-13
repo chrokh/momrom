@@ -5,11 +5,11 @@
 //!
 //! - **Under the name an emulator looks for**, when a rule below picks out
 //!   exactly one entry of the user's DAT for that name: `bios/gba_bios.bin`,
-//!   `bios/scph5501.bin`, `bios/GC/EUR/IPL.bin`. libretro's cores look for
+//!   `bios/scph5501.bin`. libretro's cores look for
 //!   BIOS files in one folder under fixed names, and the front ends built on
 //!   them (Batocera, Knulli, Recalbox, ROCKNIX, muOS, RetroDECK and others)
-//!   use the same `bios/` folder and names; a few emulators look in a folder
-//!   of their own (Dolphin: one per region), written with `/`.
+//!   use the same `bios/` folder and names. Where an emulator looks in a
+//!   folder of its own, the name holds it, written with `/`.
 //! - **Otherwise under its own name from the DAT, in a folder for its
 //!   system**: `bios/<system folder>/<ROM name>`, e.g. `bios/nds/...`. The
 //!   file is kept, so the user never loses a BIOS they had, and an emulator
@@ -52,7 +52,7 @@ enum Rule {
     },
     /// A file from a Redump BIOS DAT, whose entries are named by a scheme
     /// rather than in words (see [`Coded`]). It matches an entry from
-    /// `area` with `version`, or the newest one from `area`.
+    /// `area` with `version`.
     Coded {
         area: Area,
         version: Version,
@@ -89,11 +89,9 @@ enum Version {
     /// Exactly this one, written as Redump writes it without the point:
     /// `30` is version 3.0. For emulators that accept only one version.
     Is(u32),
-    /// The newest one.
-    Newest,
 }
 
-use Version::{Is, Newest};
+use Version::Is;
 
 /// A named rule with no part, tag or revision, from `regions`.
 const fn named(device: Device, regions: &'static [&'static str], file: &'static str) -> Rule {
@@ -300,16 +298,12 @@ fn rules(system: System) -> Vec<Rule> {
                 file: "scph101.bin",
             },
         ],
-        // Dolphin looks for the console's boot ROM (IPL) in one folder per
-        // region, which Batocera and Knulli keep as `bios/GC/<region>/`.
-        // NTSC consoles (USA and JAP) exist in two board revisions of the
-        // same version that the names do not tell apart, so they get no
-        // rule (Chris, 2026-12-13); Dolphin starts games without an IPL.
-        System::GameCube => vec![C {
-            area: Pal,
-            version: Newest,
-            file: "GC/EUR/IPL.bin",
-        }],
+        // Dolphin looks for the console's boot ROM in one folder per region
+        // (Batocera's `bios/GC/<region>/IPL.bin`), but both NTSC regions
+        // want the same file, which would mean copying one BIOS to two
+        // places. So GameCube has no rule: its BIOS files keep their DAT
+        // names in `bios/gamecube/`, where the user finds them, and Dolphin
+        // starts games without them (Chris, 2026-12-13).
         _ => vec![],
     }
 }
@@ -454,7 +448,6 @@ fn candidates<'d>(dat: &'d Dat, rule: &Rule) -> Vec<(&'d Game, Vec<u32>)> {
                 c.area == *area
                     && match version {
                         Is(v) => c.version == *v,
-                        Newest => true,
                     }
             })
             .map(|(g, c)| (g, vec![c.version]))
@@ -556,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn a_named_rule_takes_the_newest_plain_revision_of_the_device_itself() {
+    fn a_named_rule_takes_the_exact_plain_revision_of_the_device_itself() {
         let dat = no_intro(
             System::GameBoy,
             &[
@@ -666,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn coded_rules_take_an_exact_version_or_the_newest() {
+    fn coded_rules_take_an_exact_version() {
         let dat = redump(
             System::PlayStation,
             &[
@@ -703,10 +696,7 @@ mod tests {
                 "gc-npdp-pal",
             ],
         );
-        assert_eq!(
-            names(&dat),
-            [None, None, None, Some("GC/EUR/IPL.bin"), None, None]
-        );
+        assert_eq!(names(&dat), [None, None, None, None, None, None]);
 
         // PCSX2 reads every BIOS in its folder, so it needs no rule.
         let dat = redump(System::PlayStation2, &["ps2-0230a-20080220"]);
