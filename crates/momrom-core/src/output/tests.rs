@@ -2750,3 +2750,100 @@ fn psp_cso_and_dvd_chd_are_copied_as_they_are_and_zso_is_decoded() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn one_game_one_rom_copies_bios_files_only_for_systems_it_copies_games_of() {
+    use crate::select::{self, DEFAULT_PRIORITY, Exclusion, Ranking};
+
+    let dir = temp_dir("1g1r-bios-systems");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let snes_game = rom(4096, 80);
+    let snes_bios = rom(2048, 81);
+    let gba_bios = rom(1024, 82);
+    fs::write(input.join("game.sfc"), &snes_game).unwrap();
+    fs::write(input.join("snes bios.bin"), &snes_bios).unwrap();
+    fs::write(input.join("gba bios.bin"), &gba_bios).unwrap();
+    let snes = dat(&[
+        game(
+            "1",
+            None,
+            "Game (USA)",
+            "",
+            &[rom_xml("Game (USA).sfc", &snes_game)],
+        ),
+        game(
+            "2",
+            None,
+            "[BIOS] Boot (USA)",
+            r#" isbios="yes""#,
+            &[rom_xml("[BIOS] Boot (USA).bin", &snes_bios)],
+        ),
+    ]);
+    let gba = Dat::parse_str(&format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Nintendo - Game Boy Advance (Parent-Clone)</name>
+		<homepage>No-Intro</homepage>
+	</header>
+	{}
+	{}
+</datafile>"#,
+        game(
+            "1",
+            None,
+            "[BIOS] Nintendo Game Boy Advance Boot ROM (World)",
+            r#" isbios="yes""#,
+            &[rom_xml(
+                "[BIOS] Nintendo Game Boy Advance Boot ROM (World).gba",
+                &gba_bios
+            )],
+        ),
+        game(
+            "2",
+            None,
+            "Quest (USA)",
+            "",
+            &[rom_xml("Quest (USA).gba", &rom(4, 83))]
+        ),
+    ))
+    .unwrap();
+    let d = [snes, gba];
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let filter = Filter {
+        regions: Some(vec!["USA".to_string(), "World".to_string()]),
+        include: Vec::new(),
+        languages: None,
+    };
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions: vec!["USA".to_string(), "World".to_string()],
+        languages: Vec::new(),
+    };
+    let choices = select::select(&d, &matched, &filter, &ranking);
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(
+        dests,
+        [
+            PathBuf::from(SNES).join("Game (USA).sfc"),
+            Path::new("bios").join("snes").join("[BIOS] Boot (USA).bin"),
+        ]
+    );
+    assert!(
+        p.excluded
+            .iter()
+            .any(|e| e.dat == 1 && e.game == GameId(0) && e.reason == Exclusion::NoGamesOfSystem)
+    );
+
+    // `clean` keeps every BIOS.
+    let p = plan_clean(&d, &scan, &matched, &Filter::default());
+    assert!(
+        p.copies
+            .iter()
+            .any(|c| c.dest == Path::new("bios").join("gba").join("gba_bios.bin"))
+    );
+}

@@ -80,7 +80,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 Some systems need a BIOS file, and emulators look for it in one `bios/` folder under a fixed name, such as `gba_bios.bin` for the Game Boy Advance or `scph5501.bin` for the PlayStation. These are the names libretro's cores (RetroArch) use, and front ends such as Batocera, Knulli, Recalbox and ROCKNIX use them too.
 
-momrom recognizes BIOS files in your folder by their checksum, like games, whatever they are called. It copies every one of them, so you never lose a BIOS you had. When it can tell for certain which file an emulator looks for, the file gets that name (`bios/gba/gba_bios.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. Every BIOS goes in a folder for its system, so `bios/` stays tidy; on your device, move the files an emulator asks for up into its `bios/` folder. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
+momrom recognizes BIOS files in your folder by their checksum, like games, whatever they are called. `clean` copies every one of them, so you never lose a BIOS you had. `1g1r` copies those for the systems it copies games of (a CD add-on's BIOS counts for the CD system). When it can tell for certain which file an emulator looks for, the file gets that name (`bios/gba/gba_bios.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. Every BIOS goes in a folder for its system, so `bios/` stays tidy; on your device, move the files an emulator asks for up into its `bios/` folder. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
 
 For PlayStation BIOS files, add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
 
@@ -105,7 +105,7 @@ momrom picks the best version of each game among your files, exactly as without 
 - **Whole titles only.** `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`: those are games of their own, and come along only if you write their title.
 - **A system is optional.** A line without one picks the game on every system you have a DAT for. `snes/Ball Game` picks only the SNES one. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
 - **Typos stop the run, with suggestions,** before your files are read. momrom never guesses, and it never changes your list.
-- **BIOS files still come along**, so the handheld has what its games need.
+- **BIOS files come along for the systems of the games on your list**, so the handheld has what its games need, and nothing for systems it has no games of.
 - **Adding games later is easy.** Add lines and run the same command into the same folder: only the new games are copied. Removing a line makes the run stop, since momrom never deletes anything; use a new folder then.
 
 ## Disc games

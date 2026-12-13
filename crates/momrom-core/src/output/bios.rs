@@ -70,8 +70,8 @@ enum Device {
     /// front: `Nintendo Game Boy`, `Sega CD`, `Magnavox Odyssey2`.
     System(System),
     /// A product that is not a system of its own (an add-on, a console
-    /// model), by its name.
-    Product(&'static str),
+    /// model), by its name, and the system whose games need it.
+    Product(&'static str, System),
 }
 
 /// Where a console was sold, as Redump's short BIOS names say it: by
@@ -193,7 +193,7 @@ fn rules(system: System) -> Vec<Rule> {
         ],
         // The CD add-on's system card, version 3.0, for CD games.
         System::PcEngine => vec![N {
-            device: Product("Super CD-ROM System"),
+            device: Product("Super CD-ROM System", System::PcEngineCd),
             part: "",
             regions: &["Japan"],
             revision: Some(&[3, 0]),
@@ -226,11 +226,19 @@ fn rules(system: System) -> Vec<Rule> {
         ],
         System::Odyssey2 => vec![
             named(Sys(System::Odyssey2), &["USA", "Europe"], "o2rom.bin"),
-            named(Product("Philips C52"), &["France"], "c52.bin"),
+            named(
+                Product("Philips C52", System::Odyssey2),
+                &["France"],
+                "c52.bin",
+            ),
         ],
         System::VideopacPlus => vec![
             named(Sys(System::VideopacPlus), &["Europe"], "g7400.bin"),
-            named(Product("Brandt Jopac"), &["France"], "jopac.bin"),
+            named(
+                Product("Brandt Jopac", System::VideopacPlus),
+                &["France"],
+                "jopac.bin",
+            ),
         ],
         // The console's chips, named by their part numbers.
         System::ChannelF => vec![
@@ -399,7 +407,7 @@ fn names_device(dat: &Dat, title: &str, device: Device, part: &str) -> bool {
         }
     };
     match device {
-        Device::Product(name) => eq(title, &with_part(name)),
+        Device::Product(name, _) => eq(title, &with_part(name)),
         Device::System(device) => {
             let info = device.info();
             let maker = dat.system.info().dat_name.split(" - ").next().unwrap_or("");
@@ -468,17 +476,32 @@ fn pick<'d>(dat: &'d Dat, rule: &Rule) -> Option<&'d Game> {
 /// below `bios/` (it may start with folders, separated by `/`), if a rule
 /// picks it.
 pub fn standard_name(dat: &Dat, game: &Game) -> Option<&'static str> {
+    picked_by(dat, game).map(|rule| match rule {
+        Rule::Named { file, .. } | Rule::Coded { file, .. } => file,
+    })
+}
+
+/// The system whose games need the BIOS entry `game` of `dat`: the device
+/// of the rule that picks it (a CD add-on's BIOS in a cartridge system's
+/// DAT is for the CD system), otherwise the DAT's own system.
+pub fn system_of(dat: &Dat, game: &Game) -> System {
+    match picked_by(dat, game) {
+        Some(Rule::Named {
+            device: Device::System(system) | Device::Product(_, system),
+            ..
+        }) => system,
+        _ => dat.system,
+    }
+}
+
+/// The rule that picks the BIOS entry `game` of `dat`, if any.
+fn picked_by(dat: &Dat, game: &Game) -> Option<Rule> {
     if !game.is_bios {
         return None;
     }
-    rules(dat.system).iter().find_map(|rule| {
-        let file = match rule {
-            Rule::Named { file, .. } | Rule::Coded { file, .. } => *file,
-        };
-        pick(dat, rule)
-            .filter(|g| g.name == game.name)
-            .map(|_| file)
-    })
+    rules(dat.system)
+        .into_iter()
+        .find(|rule| pick(dat, rule).is_some_and(|g| g.name == game.name))
 }
 
 #[cfg(test)]
@@ -656,6 +679,29 @@ mod tests {
             ],
         );
         assert_eq!(names(&dat), [Some("syscard3.pce"), None]);
+    }
+
+    #[test]
+    fn a_bios_is_for_the_system_its_rule_names() {
+        let systems =
+            |dat: &Dat| -> Vec<System> { dat.games.iter().map(|g| system_of(dat, g)).collect() };
+        // A CD add-on's BIOS in the cartridge system's DAT is for the CD
+        // system; one no rule picks stays with its DAT's system.
+        let dat = no_intro(
+            System::MegaDrive,
+            &["[BIOS] Mega-CD (Europe)", "[BIOS] Mega-CD (Europe, Asia)"],
+        );
+        assert_eq!(systems(&dat), [System::MegaCd, System::MegaDrive]);
+        let dat = no_intro(
+            System::PcEngine,
+            &["[BIOS] Super CD-ROM System (Japan) (En) (v3.0)"],
+        );
+        assert_eq!(systems(&dat), [System::PcEngineCd]);
+        let dat = no_intro(
+            System::GameBoyAdvance,
+            &["[BIOS] Nintendo Game Boy Advance Boot ROM (World)"],
+        );
+        assert_eq!(systems(&dat), [System::GameBoyAdvance]);
     }
 
     #[test]
