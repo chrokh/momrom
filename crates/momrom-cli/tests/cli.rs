@@ -50,7 +50,7 @@ fn without_dats_the_input_is_looked_at_and_its_pages_listed() {
     assert!(stdout.contains("op=daily"), "{stdout}");
     assert!(stdout.contains("redump.org/downloads"), "{stdout}");
     assert!(
-        stdout.contains("BIOS DAT for Sony - PlayStation."),
+        stdout.contains("• Sony - PlayStation, and its BIOS DAT"),
         "{stdout}"
     );
     assert!(!stdout.contains("Portable"), "{stdout}");
@@ -77,7 +77,7 @@ fn without_dats_and_nothing_placed_every_page_is_listed() {
     assert!(!out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("op=daily"), "{stdout}");
-    assert!(stdout.contains("If you have PSP games"), "{stdout}");
+    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
     assert!(stdout.contains("Sony - PlayStation Portable"), "{stdout}");
 }
 
@@ -115,12 +115,26 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     let needed = stdout.find("Very likely needed (").unwrap();
     let probable = stdout.find("Probably needed").unwrap();
     let discs = stdout
-        .find("Maybe needed, if you have disc-based games")
+        .find("Maybe needed (momrom can't tell which system some of your files are for):")
         .unwrap();
+    assert!(
+        stdout[discs..]
+            .contains("1 disc image (.iso) could be for any of these disc-based systems"),
+        "{stdout}"
+    );
     assert!(needed < probable && probable < discs, "{stdout}");
     assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
     assert!(stdout[discs..].contains("PSP"), "{stdout}");
-    assert!(stdout.contains("If you have PSP games"), "{stdout}");
+    assert!(stdout[discs..].contains("? PSP"), "{stdout}");
+    // The .sg file already brings No-Intro's pack, so cartridges get no line.
+    assert!(!stdout.contains("Cartridge systems"), "{stdout}");
+    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
+    // On Redump's page, the DATs that are needed come first.
+    let needed = stdout
+        .find("• Sony - PlayStation, and its BIOS DAT")
+        .unwrap();
+    let first_maybe = stdout.find("? Sony - PlayStation Portable").unwrap();
+    assert!(needed < first_maybe, "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
 }
 
@@ -616,7 +630,7 @@ fn a_second_run_uses_the_checksum_cache() {
     let dat = matching_dat();
     let first = clean_run("cache-1", &dat, &["--dry-run"]);
     assert!(
-        !first.stdout.contains("unchanged since last time"),
+        !first.stdout.contains("unchanged since the last run"),
         "{}",
         first.stdout
     );
@@ -636,9 +650,12 @@ fn a_second_run_uses_the_checksum_cache() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let text = again(&[]);
-    assert!(text.contains("1 unchanged since last time"), "{text}");
+    assert!(
+        text.contains("1 not read again (unchanged since the last run)"),
+        "{text}"
+    );
     let text = again(&["--no-cache"]);
-    assert!(!text.contains("unchanged since last time"), "{text}");
+    assert!(!text.contains("unchanged since the last run"), "{text}");
 }
 
 #[test]
@@ -964,4 +981,97 @@ fn clean_has_no_games_flag() {
         .output()
         .unwrap();
     assert!(!out.status.success());
+}
+
+#[test]
+fn cartridge_dumps_that_cannot_be_placed_get_one_line() {
+    let dir = temp_dir("unplaced-cartridges");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("Space Game (USA).sfc"), b"abcd").unwrap();
+    std::fs::write(input.join("Odd Game.rom"), b"efgh").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
+    let out = momrom()
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let maybe = stdout
+        .find("1 file (.rom) could be a cartridge dump.")
+        .unwrap_or_else(|| panic!("{stdout}"));
+    assert!(stdout[maybe..].contains("? Cartridge systems"), "{stdout}");
+    assert!(
+        stdout.contains("Only if you have cartridge games."),
+        "{stdout}"
+    );
+    // A .rom is no disc image.
+    assert!(!stdout.contains("Redump"), "{stdout}");
+}
+
+/// No-Intro's daily pack: a zip with the DATs of several systems.
+fn write_pack(path: &std::path::Path, dats: &[(&str, String)]) {
+    use std::io::Write;
+    let file = std::fs::File::create(path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, text) in dats {
+        zip.start_file(format!("Pack/No-Intro/{name}"), options)
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+#[test]
+fn with_the_pack_there_it_is_not_offered_again() {
+    let dir = temp_dir("pack-there");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    // A file for a system with no DAT in the pack, and one that could be
+    // any cartridge dump.
+    std::fs::write(input.join("Old Game (Japan).sg"), b"efgh").unwrap();
+    std::fs::write(input.join("Thing.rom"), b"ijkl").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    let nes = DAT.replace(
+        "Nintendo - Super Nintendo Entertainment System",
+        "Nintendo - Nintendo Entertainment System (Headerless)",
+    );
+    write_pack(
+        &dir.join("dats").join("No-Intro Love Pack (PC).zip"),
+        &[
+            (
+                "Nintendo - Super Nintendo Entertainment System (Parent-Clone).dat",
+                DAT.to_string(),
+            ),
+            (
+                "Nintendo - Nintendo Entertainment System (Headerless) (Parent-Clone).dat",
+                nes,
+            ),
+        ],
+    );
+    let out = momrom()
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("2 DATs"), "{stdout}");
+    assert!(!stdout.contains("op=daily"), "{stdout}");
+    assert!(!stdout.contains("Cartridge systems"), "{stdout}");
+    assert!(
+        stdout.contains("Your No-Intro zip has no DAT momrom can use for SG-1000"),
+        "{stdout}"
+    );
 }

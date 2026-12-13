@@ -38,6 +38,7 @@ use std::time::Instant;
 
 pub(crate) use archive::extract_entries as extract_archive_entries;
 pub use cache::{Cache, CacheSaving};
+pub(crate) use chd::EntryReader as ChdEntryReader;
 pub use hash::{Hashes, HeaderKind, n64_order};
 
 #[cfg(test)]

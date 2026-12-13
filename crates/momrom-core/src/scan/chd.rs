@@ -350,6 +350,108 @@ fn read(s: &mut Collected, path: &Path) -> Result<(), ProblemReason> {
     Ok(())
 }
 
+/// One entry of a CHD (a data track of a CD image, or the image of a DVD),
+/// read at any offset as its file would be, decompressing only the hunks
+/// that are asked for. For guessing a system from the start of a disc
+/// image (`guess`); scanning reads the whole image with `hash_tracks`.
+pub(crate) struct EntryReader {
+    chd: Chd<BufReader<File>>,
+    /// The entry's first unit (frame, or DVD sector) in the image.
+    start: u64,
+    /// Units in the entry.
+    units: u64,
+    /// Bytes of each unit that belong to the entry's file.
+    data: usize,
+    /// Bytes of each unit as stored: a CD frame with its subcode, or a
+    /// DVD sector.
+    unit: usize,
+    hunk: Vec<u8>,
+    compressed: Vec<u8>,
+    loaded: Option<u32>,
+}
+
+impl EntryReader {
+    /// Open the entry `entry` (as the scan names it) of the CHD at `path`.
+    /// `None` for an audio track, an entry the CHD does not have, or a
+    /// file that cannot be read.
+    pub(crate) fn open(path: &Path, entry: &str) -> Option<EntryReader> {
+        let mut chd = Chd::open(open(path).ok()?, None).ok()?;
+        let header = chd.header();
+        let hunk_size = header.hunk_size();
+        if hunk_size == 0 || hunk_size > MAX_HUNK {
+            return None;
+        }
+        let (start, units, data, unit) = if header.unit_bytes() == DVD_SECTOR {
+            if entry != dvd_entry(path) || !hunk_size.is_multiple_of(DVD_SECTOR) {
+                return None;
+            }
+            let units = header.logical_bytes() / u64::from(DVD_SECTOR);
+            (0, units, DVD_SECTOR as usize, DVD_SECTOR as usize)
+        } else {
+            let tracks = tracks(&mut chd).ok()?;
+            let mut start = 0u64;
+            let mut found = None;
+            for t in &tracks {
+                if t.entry() == entry {
+                    found = Some((start, t));
+                    break;
+                }
+                start += t.frames.div_ceil(TRACK_PADDING) * TRACK_PADDING;
+            }
+            let (start, track) = found?;
+            if track.audio {
+                return None;
+            }
+            (start, track.frames, track.data, FRAME)
+        };
+        Some(EntryReader {
+            chd,
+            start,
+            units,
+            data,
+            unit,
+            hunk: vec![0u8; hunk_size as usize],
+            compressed: Vec::new(),
+            loaded: None,
+        })
+    }
+
+    /// Bytes of each sector in the entry's file: 2352 for raw tracks, 2048
+    /// for a DVD or a track stored without sync and error codes, and so on.
+    pub(crate) fn sector_size(&self) -> usize {
+        self.data
+    }
+
+    /// Read at `offset` of the entry's file, up to the end of one unit.
+    /// `Ok(0)` at the end of the entry.
+    pub(crate) fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let invalid = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
+        let unit = offset / self.data as u64;
+        if unit >= self.units || buf.is_empty() {
+            return Ok(0);
+        }
+        let per_hunk = (self.hunk.len() / self.unit) as u64;
+        let at = self.start + unit;
+        let n = u32::try_from(at / per_hunk).map_err(|_| invalid("damaged"))?;
+        if n >= self.chd.header().hunk_count() {
+            return Err(invalid("its tracks are larger than the image"));
+        }
+        if self.loaded != Some(n) {
+            self.loaded = None;
+            self.chd
+                .hunk(n)
+                .and_then(|mut x| x.read_hunk_in(&mut self.compressed, &mut self.hunk))
+                .map_err(|e| invalid(&e.to_string()))?;
+            self.loaded = Some(n);
+        }
+        let within = (offset % self.data as u64) as usize;
+        let begin = (at % per_hunk) as usize * self.unit + within;
+        let take = (self.data - within).min(buf.len());
+        buf[..take].copy_from_slice(&self.hunk[begin..begin + take]);
+        Ok(take)
+    }
+}
+
 /// Write a CD image as a CHD file, for tests: each track is raw data
 /// (`MODE2_RAW`) or audio, as its `.bin` file would hold it.
 #[cfg(test)]

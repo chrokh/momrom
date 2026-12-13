@@ -666,6 +666,7 @@ dependencies = [
  "anstyle",
  "clap",
  "momrom-core",
+ "zip",
 ]
 
 [[package]]

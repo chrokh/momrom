@@ -62,7 +62,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
    - Cartridge systems are all in one zip from No-Intro. Disc-based systems have one DAT each on Redump.
    - Put the files in the folder, zips as they are, and press Enter.
 
-   If momrom later finds files that look like games for a system you have no DAT for, it says so and offers the pages again. Already have your DATs somewhere else? Pass the folder with `--dat ~/dats`.
+   If momrom later finds files that look like games for a system you have no DAT for (by their names, or for disc images by their first sectors), it says so and offers the pages again. Already have your DATs somewhere else? Pass the folder with `--dat ~/dats`.
 
    For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT. momrom takes any of them, and warns you if the one you have only recognizes some kinds of files.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:

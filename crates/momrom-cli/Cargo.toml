@@ -19,3 +19,6 @@ anstyle = "1.0.15"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+zip = { version = "9.9.0", default-features = false }

@@ -255,7 +255,10 @@ fn main() -> ExitCode {
             }
         };
 
+        let mut progress = ui::ProgressLine::new();
+        progress.show("  Matching the files against the DATs...");
         let matched = matching::match_files(&loaded.dats, &index, &report);
+        progress.clear();
         println!();
         print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
         if let Some(new) = dats::missing(&dats, &args.input, &matched) {
@@ -913,9 +916,17 @@ fn scan_input(
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
+    // Files whose size (or stored CRC32) no DAT has are not read at all;
+    // only those that could match are hashed, or taken from the cache.
+    if !report.unread.is_empty() {
+        summary.push_str(&format!(
+            " · {} not read (they cannot match any DAT)",
+            ui::count(report.unread.len())
+        ));
+    }
     if report.from_cache > 0 {
         summary.push_str(&format!(
-            " · {} unchanged since last time",
+            " · {} not read again (unchanged since the last run)",
             ui::count(report.from_cache)
         ));
     }
