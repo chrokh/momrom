@@ -80,7 +80,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 Some systems need a BIOS file, and emulators look for it in one `bios/` folder under a fixed name, such as `gba_bios.bin` for the Game Boy Advance or `scph5501.bin` for the PlayStation. These are the names libretro's cores (RetroArch) use, and front ends such as Batocera, Knulli, Recalbox and ROCKNIX use them too.
 
-momrom recognizes BIOS files in your folder by their checksum, like games, whatever they are called. It then copies each one under the name emulators look for. The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those don't go in `bios/`: `momrom-files.csv` lists them as `no standard name`, and `clean --copy-leftovers` puts them in `leftovers/`.
+momrom recognizes BIOS files in your folder by their checksum, like games, whatever they are called. It copies every one of them, so you never lose a BIOS you had. When it can tell for certain which file an emulator looks for, the file gets that name (`bios/gba/gba_bios.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. Every BIOS goes in a folder for its system, so `bios/` stays tidy; on your device, move the files an emulator asks for up into its `bios/` folder. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
 
 For PlayStation BIOS files, add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
 

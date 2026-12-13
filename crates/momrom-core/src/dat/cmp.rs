@@ -16,7 +16,7 @@
 //! with spaces is in double quotes. Produces the same [`RawDat`] as the XML
 //! reader.
 
-use super::parse::{RawDat, RawGame, parse_sha1};
+use super::parse::{RawDat, RawGame, parse_hex, parse_sha1};
 use super::{DatError, DumpStatus, Rom};
 
 /// Whether `text` looks like a ClrMamePro DAT: its first word is
@@ -223,6 +223,7 @@ fn rom(game: &str, r: &Block) -> Result<Rom, DatError> {
         size,
         crc32,
         sha1,
+        md5: r.text("md5").and_then(parse_hex),
         status,
         generated: None,
         other_form_of: None,

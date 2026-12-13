@@ -139,6 +139,10 @@ pub struct Rom {
     pub size: u64,
     pub crc32: Option<u32>,
     pub sha1: Option<[u8; 20]>,
+    /// The MD5 the DAT gives, if any. momrom never recognizes a file by it
+    /// (SHA1 or CRC32 decide); it is only kept for developer checks, such
+    /// as comparing BIOS names with a front end's list (`check_dats`).
+    pub md5: Option<[u8; 16]>,
     pub status: DumpStatus,
     /// Content momrom can write itself when the user has no file for this
     /// ROM: a cue sheet that was checked against the DAT (see the `cue`

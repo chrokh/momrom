@@ -4,7 +4,18 @@
 //! cargo run -p momrom-core --example check_dats -- ~/dats
 //! cargo run -p momrom-core --example check_dats -- --details ~/dats
 //! cargo run -p momrom-core --example check_dats -- --details --all ~/dats
+//! cargo run -p momrom-core --example check_dats -- --bios ~/dats
+//! cargo run -p momrom-core --example check_dats -- --bios-list <list> ~/dats
 //! ```
+//!
+//! `--bios` lists where each BIOS entry would be copied (issue #59): under
+//! an emulator's name, or under its own name in its system's folder.
+//! `--bios-list <file>` also compares that with a front end's list of BIOS
+//! files and their MD5s, which the developer downloads (e.g. Batocera's
+//! `batocera-systems`): any text with blocks `{ ... }` that each hold a
+//! `"file": "bios/<path>"` and one or more MD5s. A BIOS that a rule names
+//! but the list names otherwise is a problem. The list is only read, never
+//! stored.
 //!
 //! The argument is a No-Intro P/C XML DAT or a Redump DAT, or a folder of them. Prints
 //! one line per DAT, and with `--details` also the notes and the most common
@@ -51,8 +62,20 @@ fn main() -> ExitCode {
     let mut details = false;
     let mut all = false;
     let mut path = None;
-    for arg in std::env::args_os().skip(1) {
-        if arg == "--details" {
+    let mut bios = false;
+    let mut bios_list = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--bios" {
+            bios = true;
+        } else if arg == "--bios-list" {
+            bios = true;
+            let Some(file) = args.next() else {
+                path = None;
+                break;
+            };
+            bios_list = Some(PathBuf::from(file));
+        } else if arg == "--details" {
             details = true;
         } else if arg == "--all" {
             details = true;
@@ -65,7 +88,9 @@ fn main() -> ExitCode {
         }
     }
     let Some(path) = path else {
-        eprintln!("usage: check_dats [--details] [--all] <DAT file or folder>");
+        eprintln!(
+            "usage: check_dats [--details] [--all] [--bios] [--bios-list <file>] <DAT file or folder>"
+        );
         return ExitCode::FAILURE;
     };
 
@@ -164,6 +189,29 @@ fn main() -> ExitCode {
             print_details(d, all);
         }
     }
+    if bios {
+        let list = match bios_list.as_deref().map(std::fs::read_to_string) {
+            None => None,
+            Some(Ok(text)) => {
+                let list = md5_list(&text);
+                if list.is_empty() {
+                    eprintln!(
+                        "{} The BIOS list holds no `\"file\": \"bios/...\"` entries with an MD5. Is it the right file?",
+                        paint(ERROR, "✗")
+                    );
+                    return ExitCode::FAILURE;
+                }
+                Some(list)
+            }
+            Some(Err(e)) => {
+                eprintln!("{} {e}", paint(ERROR, "✗"));
+                return ExitCode::FAILURE;
+            }
+        };
+        for d in &dats {
+            problems.extend(print_bios(d, list.as_ref()));
+        }
+    }
 
     for p in &problems {
         println!("{} {p}", paint(ERROR, "✗"));
@@ -202,6 +250,116 @@ fn main() -> ExitCode {
         println!("{}", paint(ERROR, "✗ Problems found"));
         ExitCode::FAILURE
     }
+}
+
+/// The paths below `bios/` a front end's list gives each MD5.
+fn md5_list(text: &str) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for block in text.split('{').filter_map(|b| b.split('}').next()) {
+        let Some(file) = block.split("\"file\"").nth(1) else {
+            continue;
+        };
+        let Some(path) = file.split('"').nth(1).and_then(|p| p.strip_prefix("bios/")) else {
+            continue;
+        };
+        let words = block.split(|c: char| !c.is_ascii_hexdigit());
+        for md5 in words.filter(|w| w.len() == 32) {
+            out.entry(md5.to_ascii_lowercase())
+                .or_default()
+                .push(path.to_string());
+        }
+    }
+    out
+}
+
+/// Print where each BIOS entry of `d` goes and, with a list, whether the
+/// list agrees. Returns the problems.
+fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let entries: Vec<_> = d.games.iter().filter(|g| g.is_bios).collect();
+    // Every file name the list knows, for any file.
+    let known: std::collections::BTreeSet<&str> = list
+        .iter()
+        .flat_map(|l| l.values().flatten())
+        .filter_map(|p| p.rsplit('/').next())
+        .collect();
+    if entries.is_empty() {
+        return problems;
+    }
+    println!(
+        "{}  {}",
+        paint(BOLD, d.system.short_name()),
+        paint(DIM, format!("{} BIOS entries", entries.len()))
+    );
+    for game in entries {
+        for rom in &game.roms {
+            let Some(path) = momrom_core::output::rom_path(d, game, rom, None) else {
+                println!(
+                    "  {} {}  {}",
+                    paint(ERROR, "✗"),
+                    game.name,
+                    paint(DIM, "unsafe name")
+                );
+                continue;
+            };
+            let below: Vec<String> = path
+                .iter()
+                .skip(1)
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            let below = below.join("/");
+            // momrom puts every BIOS in a folder for its system, while a
+            // front end's list may want it directly in `bios/` or in a
+            // folder of its own: the file name is what has to match.
+            let name = below.rsplit('/').next().unwrap_or(&below).to_string();
+            let same = |paths: &Vec<String>| {
+                paths
+                    .iter()
+                    .any(|p| p.rsplit('/').next() == Some(name.as_str()))
+            };
+            let named = momrom_core::output::standard_name(d, game).is_some();
+            let md5: Option<String> = rom
+                .md5
+                .map(|m| m.iter().map(|b| format!("{b:02x}")).collect());
+            let listed = list.zip(md5.as_ref()).and_then(|(l, m)| l.get(m));
+            let (mark, note) = match (named, listed) {
+                (true, Some(paths)) if same(paths) => (paint(OK, "✓"), String::new()),
+                (true, Some(paths)) => {
+                    problems.push(format!(
+                        "{}: {} is named {below}, the list says {}",
+                        d.system.short_name(),
+                        game.name,
+                        paths.join(", ")
+                    ));
+                    (paint(ERROR, "✗"), format!("list: {}", paths.join(", ")))
+                }
+                (false, Some(paths)) if !same(paths) => {
+                    (paint(WARN, "?"), format!("list: {}", paths.join(", ")))
+                }
+                (true, None) if known.contains(name.as_str()) => {
+                    problems.push(format!(
+                        "{}: {} is named {below}, but the list has another file under that name",
+                        d.system.short_name(),
+                        game.name
+                    ));
+                    (
+                        paint(ERROR, "✗"),
+                        "the list has another file under this name".to_string(),
+                    )
+                }
+                (true, None) if list.is_some() => (paint(WARN, "?"), "not in the list".to_string()),
+                (true, _) => (paint(OK, "✓"), String::new()),
+                (false, _) => (paint(DIM, "·"), String::new()),
+            };
+            println!(
+                "  {mark} {}  →  bios/{below}  {}",
+                game.name,
+                paint(DIM, note)
+            );
+        }
+    }
+    println!();
+    problems
 }
 
 /// The DAT files read for a system, the main one first.
