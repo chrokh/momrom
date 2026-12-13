@@ -199,11 +199,13 @@ fn push_rom(game: &mut Option<RawGame>, e: &BytesStart<'_>) -> Result<(), DatErr
         None => None,
     };
 
+    let md5 = attr(e, "md5")?.and_then(|s| parse_hex(&s));
     let rom = Rom {
         name,
         size,
         crc32,
         sha1,
+        md5,
         status,
         generated: None,
         other_form_of: None,
@@ -213,10 +215,15 @@ fn push_rom(game: &mut Option<RawGame>, e: &BytesStart<'_>) -> Result<(), DatErr
 }
 
 pub(super) fn parse_sha1(s: &str) -> Option<[u8; 20]> {
-    if s.len() != 40 || !s.is_ascii() {
+    parse_hex(s)
+}
+
+/// `N` bytes written as `2 * N` hex digits.
+pub(super) fn parse_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    if s.len() != 2 * N || !s.is_ascii() {
         return None;
     }
-    let mut out = [0u8; 20];
+    let mut out = [0u8; N];
     for (i, byte) in out.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
     }

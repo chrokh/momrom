@@ -108,6 +108,7 @@ mod tests {
             size: data.len() as u64,
             crc32: Some(crc32fast::hash(data)),
             sha1: Some(sha1::Sha1::digest(data).into()),
+            md5: None,
             status: DumpStatus::Good,
             generated: None,
             other_form_of: None,

@@ -64,8 +64,8 @@ pub use report::{
 
 /// The root folder for games, with one folder per system.
 pub const ROMS_FOLDER: &str = "roms";
-/// The root folder for BIOS files, under their standard names, with no
-/// subfolders.
+/// The root folder for BIOS files: under the names emulators look for, or
+/// under their DAT names in a folder per system (see [`standard_name`]).
 pub const BIOS_FOLDER: &str = "bios";
 /// The root folder for input files whose content is not in the output.
 pub const LEFTOVERS_FOLDER: &str = "leftovers";
@@ -383,7 +383,7 @@ pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter
         }
         add_game(&mut plan, found, false);
     }
-    add_bios(&mut plan, &mut add_game, dats, matched);
+    add_bios(&mut plan, &mut add_game, matched);
     plan
 }
 
@@ -428,7 +428,7 @@ pub fn plan_1g1r(
             }));
         }
     }
-    add_bios(&mut plan, &mut add_game, dats, matched);
+    add_bios(&mut plan, &mut add_game, matched);
     excluded.append(&mut plan.excluded);
     excluded.sort_by_key(|e| (e.dat, e.game));
     not_chosen.sort_by_key(|n| (n.dat, n.game));
@@ -437,26 +437,16 @@ pub fn plan_1g1r(
     plan
 }
 
-/// Plan the found BIOS entries: the ones with a standard name are copied,
-/// the others are left out ([`Exclusion::NoStandardName`]), in both
-/// commands. BIOS entries are never filtered otherwise.
+/// Plan the found BIOS entries: every one is copied, in both commands,
+/// under the name an emulator looks for or under its own name in its
+/// system's folder (see [`rom_path`]). BIOS entries are never filtered.
 fn add_bios(
     plan: &mut Plan,
     add_game: &mut impl FnMut(&mut Plan, &FoundGame, bool),
-    dats: &[Dat],
     matched: &MatchReport,
 ) {
     for found in &matched.bios {
-        let dat = &dats[found.dat];
-        if standard_name(dat.system, &dat.game(found.game).name).is_some() {
-            add_game(plan, found, false);
-        } else {
-            plan.excluded.push(ExcludedGame {
-                dat: found.dat,
-                game: found.game,
-                reason: Exclusion::NoStandardName,
-            });
-        }
+        add_game(plan, found, false);
     }
 }
 
@@ -793,11 +783,10 @@ fn file_format(
 }
 
 /// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`.
-/// A BIOS entry goes in `bios/`, under the name emulators look for
-/// (`bios/gba_bios.bin`, or in a folder below it for the few emulators
-/// that want one, see [`standard_name`]). The plans leave out a
-/// BIOS with no standard name; if asked, its path is
-/// `bios/<system>/<ROM name>`. The ROMs of a cartridge
+/// A BIOS entry goes in `bios/`, under the name emulators look for when a
+/// rule picks it (`bios/gba_bios.bin`, or in a folder below it for the few
+/// emulators that want one, see [`standard_name`]), and otherwise under its
+/// own name in its system's folder, `bios/<system>/<ROM name>`. The ROMs of a cartridge
 /// game are alternatives, so they go side by side without a game folder.
 /// The files of a disc game are parts, so they go in a folder named after
 /// the game: `roms/<system>/<game name>/<ROM name>`. A PSP disc is one
@@ -814,10 +803,10 @@ fn file_format(
 /// `None` if a name from the DAT is not a plain file name.
 pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
     if game.is_bios
-        && let Some(name) = standard_name(dat.system, &game.name)
+        && let Some(name) = standard_name(dat, game)
     {
         // A few emulators look in a folder of their own below `bios/`
-        // (`ps2/`, `GC/USA/`), written with `/` in the table.
+        // (`GC/EUR/`), written with `/` in the rules.
         let mut path = PathBuf::from(BIOS_FOLDER);
         for part in name.split('/') {
             path.push(safe_name(part)?);
