@@ -383,7 +383,7 @@ pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter
         }
         add_game(&mut plan, found, false);
     }
-    add_bios(&mut plan, &mut add_game, matched);
+    add_bios(&mut plan, &mut add_game, dats, matched, None);
     plan
 }
 
@@ -409,11 +409,13 @@ pub fn plan_1g1r(
     };
     let mut excluded = Vec::new();
     let mut not_chosen = Vec::new();
+    let mut systems = HashSet::new();
     for c in choices {
         if let Some(chosen) = c.chosen
             && let Some(f) = found.get(&(c.dat, chosen))
         {
             add_game(&mut plan, f, true);
+            systems.insert(dats[c.dat].system);
         }
         excluded.extend(c.left_out.iter().map(|(game, reason)| ExcludedGame {
             dat: c.dat,
@@ -428,7 +430,7 @@ pub fn plan_1g1r(
             }));
         }
     }
-    add_bios(&mut plan, &mut add_game, matched);
+    add_bios(&mut plan, &mut add_game, dats, matched, Some(&systems));
     excluded.append(&mut plan.excluded);
     excluded.sort_by_key(|e| (e.dat, e.game));
     not_chosen.sort_by_key(|n| (n.dat, n.game));
@@ -437,16 +439,32 @@ pub fn plan_1g1r(
     plan
 }
 
-/// Plan the found BIOS entries: every one is copied, in both commands,
-/// under the name an emulator looks for or under its own name in its
-/// system's folder (see [`rom_path`]). BIOS entries are never filtered.
+/// Plan the found BIOS entries, under the name an emulator looks for or
+/// under their own name in their system's folder (see [`rom_path`]).
+/// `clean` copies every one (`systems` is `None`). `1g1r` copies those
+/// for the `systems` it copies games of (see [`bios::system_of`]), and
+/// leaves the others out ([`Exclusion::NoGamesOfSystem`]). Regions,
+/// languages and types never filter a BIOS.
 fn add_bios(
     plan: &mut Plan,
     add_game: &mut impl FnMut(&mut Plan, &FoundGame, bool),
+    dats: &[Dat],
     matched: &MatchReport,
+    systems: Option<&HashSet<System>>,
 ) {
     for found in &matched.bios {
-        add_game(plan, found, false);
+        let dat = &dats[found.dat];
+        let wanted =
+            systems.is_none_or(|s| s.contains(&bios::system_of(dat, dat.game(found.game))));
+        if wanted {
+            add_game(plan, found, false);
+        } else {
+            plan.excluded.push(ExcludedGame {
+                dat: found.dat,
+                game: found.game,
+                reason: Exclusion::NoGamesOfSystem,
+            });
+        }
     }
 }
 

@@ -145,6 +145,8 @@ pub enum Exclusion {
     Region,
     /// None of its languages is in `--languages`.
     Language,
+    /// A BIOS entry for a system that `1g1r` copies no game of.
+    NoGamesOfSystem,
 }
 
 impl Filter {
