@@ -18,6 +18,9 @@ use crate::ui::{self, BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 pub struct Dats {
     pub loaded: Loaded,
     folder: Option<PathBuf>,
+    /// The user chose to go on without the missing DATs: this run does not
+    /// ask again, also when it starts over with DATs they added.
+    declined: std::cell::Cell<bool>,
 }
 
 fn interactive() -> bool {
@@ -57,6 +60,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     Some(Dats {
         loaded,
         folder: is_folder.then_some(path),
+        declined: std::cell::Cell::new(false),
     })
 }
 
@@ -95,6 +99,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
                 unused_in_zips: 0,
             },
             Wait::ForAny,
+            &dats.declined,
         );
         if !loaded.dats.is_empty() {
             return Some(loaded);
@@ -258,6 +263,9 @@ fn guess_systems(input: &Path, matched: &MatchReport) -> guess::Guess {
 /// download pages. Returns the DATs read again when the user added some,
 /// so the run can start over with them (nothing has been written yet).
 pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
+    if dats.declined.get() {
+        return None;
+    }
     let guess = guess_systems(input, matched);
     let offer = Offer::new(&guess, &dats.loaded.dats);
     if offer.needed.is_empty() && !offer.maybe_cartridges {
@@ -289,6 +297,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
                     unused_in_zips: 0,
                 },
                 Wait::ForAll,
+                &dats.declined,
             );
             if dat_files(&loaded) > before {
                 println!(
@@ -704,7 +713,13 @@ fn print_pages(offer: &Offer) {
 /// then the DAT folder; then wait for the user, read the folder again and
 /// say what is still missing, until nothing is or the user goes on
 /// without it. The user may also add DATs without opening anything.
-fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
+fn guide(
+    path: &Path,
+    offer: &Offer,
+    mut loaded: Loaded,
+    wait: Wait,
+    declined: &std::cell::Cell<bool>,
+) -> Loaded {
     let pages = pages(offer);
     println!();
     if pages.len() > 1 {
@@ -753,21 +768,32 @@ fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
         .filter(|&s| !offer.is_maybe(s))
         .collect();
     loop {
-        let answer = prompt(&format!(
-            "  Press Enter when you have put all necessary DATs in the DAT folder ({}) {}",
-            ui::safe(path.display()),
-            match wait {
-                Wait::ForAny => "(q = quit) ",
-                Wait::ForAll => "(c = continue without them) ",
-            }
-        ));
-        // One letter per prompt, for what it does: the first run can only
-        // quit, a later one goes on with the DATs it has.
-        let leave: &[&str] = match wait {
-            Wait::ForAny => &["q", "quit"],
-            Wait::ForAll => &["c", "continue"],
+        // The first run can quit, or go on once it has some DATs; a later
+        // run goes on with the DATs it has.
+        let first = wait == Wait::ForAny;
+        let can_continue = !first || !loaded.dats.is_empty();
+        let keys = match (first, can_continue) {
+            (true, false) => "(q = quit) ",
+            (true, true) => "(c = continue without them, q = quit) ",
+            (false, _) => "(c = continue without them) ",
         };
-        if answer.as_deref().is_none_or(|a| leave.contains(&a)) {
+        let answer = prompt(&format!(
+            "  Press Enter when you have put all necessary DATs in the DAT folder ({}) {keys}",
+            ui::safe(path.display()),
+        ));
+        let quit = first && matches!(answer.as_deref(), Some("q" | "quit"));
+        let go_on = can_continue && matches!(answer.as_deref(), Some("c" | "continue"));
+        if quit {
+            // Quitting stops the run, even with some DATs there.
+            println!();
+            return Loaded {
+                dats: Vec::new(),
+                skipped: Vec::new(),
+                unused_in_zips: 0,
+            };
+        }
+        if answer.is_none() || go_on {
+            declined.set(true);
             println!();
             return loaded;
         }
@@ -780,13 +806,9 @@ fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
             }
         }
         print_dats(path, &loaded);
-        if wait == Wait::ForAny {
-            if loaded.dats.is_empty() {
-                println!("  {}", paint(WARN, "⚠ No DATs there yet."));
-                continue;
-            }
-            println!();
-            return loaded;
+        if first && loaded.dats.is_empty() {
+            println!("  {}", paint(WARN, "⚠ No DATs there yet."));
+            continue;
         }
         let still = dat::needed(systems.iter().copied(), &loaded.dats);
         if still.is_empty() {
