@@ -65,16 +65,16 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
    If momrom later finds files that look like games for a system you have no DAT for (by their names, or for disc images by their first sectors), it says so and offers the pages again. Already have your DATs somewhere else? Pass the folder with `--dat ~/dats`.
 
    For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT. momrom takes any of them, and warns you if the one you have only recognizes some kinds of files.
-3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
+3. **Look at the report first.** Add `--report-only`: momrom copies nothing and only writes the reports (see [Reports](#reports)) into the output folder, so you can check which games you have and which version it would pick:
 
    ```sh
-   momrom 1g1r --regions Europe,USA,World --languages En --dry-run ~/messy-roms ~/collection
+   momrom 1g1r --regions Europe,USA,World --languages En --report-only ~/messy-roms ~/collection
    ```
 
-   If you leave out `--regions` or `--languages`, momrom lists every region and language in your DATs, so you can pick.
+   If you leave out `--regions` or `--languages`, momrom lists every region and language in your DATs, so you can pick. Not happy with the result? Change the options and run again into the same folder: the new reports replace the old ones.
 
-   The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip, 7z or rar, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
-4. **Run it for real** by dropping `--dry-run`. Run `momrom 1g1r --help` for every option.
+   The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip, 7z or rar, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A run with `--report-only` counts too, so the real run after it is quick.
+4. **Run it for real** by dropping `--report-only`. The folder with only the reports in it is fine for that. Run `momrom 1g1r --help` for every option.
 
 ## BIOS files
 
@@ -125,10 +125,10 @@ PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc,
 
 ## Reports
 
-The terminal only shows a summary. A real run also writes four spreadsheets (CSV files) into the output folder, so you can see exactly what happened:
+The terminal only shows a summary. Every run also writes four spreadsheets (CSV files) into the output folder, so you can see exactly what happened. With `--report-only` they show what a real run would do, and read the same:
 
-- **`momrom-games.csv`** lists every game in your DATs: whether it was copied, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
-- **`momrom-bios.csv`** does the same for the BIOS files in your DATs: whether each was copied or is missing, where it went, and the name an emulator looks for it under (`gba_bios.bin`), also for the ones you don't have, so you can see what your device still lacks. In `1g1r`, a BIOS for a system you copy no games of is `not needed`.
+- **`momrom-games.csv`** lists every game in your DATs: whether it goes into the collection, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
+- **`momrom-bios.csv`** does the same for the BIOS files in your DATs: whether each goes into the collection or is missing, where it went, and the name an emulator looks for it under (`gba_bios.bin`), also for the ones you don't have, so you can see what your device still lacks. In `1g1r`, a BIOS for a system you copy no games of is `not needed`.
 - **`momrom-files.csv`** lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
 - **`momrom-incomplete.csv`** lists, for every disc game you have only part of, each file that is missing, with its size and CRC32 from the DAT, so you know what to look for, and why: `not found` (nothing with that name or content), `differs` (you have a file with that name, but it is another dump) or `cue sheet not written` (all you lack is Redump's own cue sheet, which momrom cannot write for this disc).
 
@@ -148,7 +148,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 - If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only files it replaces.
 - There is no sync mode. To get a different result, such as other regions first, run it into a new folder.
 - The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`). A copy is always checked against the file itself, so the cache can never put a wrong file in your collection. If you think the cache is wrong anyway, `--no-cache` reads every file again and stores the fresh checksums in its place.
-- `--dry-run` shows what would happen without writing anything to the output folder.
+- `--report-only` copies nothing and writes only the reports. If the folder already holds a collection and the new options would pick other files, it stops like a real run, and the old reports stay as they are.
 
 ## What momrom does not do
 
