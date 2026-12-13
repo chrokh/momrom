@@ -608,7 +608,7 @@ fn exclusion_reason(e: &Exclusion) -> &'static str {
         Exclusion::Type(t) => t.flag_name(),
         Exclusion::Region => "region not wanted",
         Exclusion::Language => "language not wanted",
-        Exclusion::NoGamesOfSystem => "no games of its system copied",
+        Exclusion::NoGamesOfSystem => "no game of system copied",
     }
 }
 
