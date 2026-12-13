@@ -97,6 +97,14 @@ const STANDARD_NAMES: &[(System, &str, &str)] = &[
         "ps2-0230j-20080220",
         "ps2/ps2-0230j-20080220.bin",
     ),
+    // Dolphin looks for the console's boot ROM (IPL) in one folder per
+    // region, which Batocera and Knulli keep as `bios/GC/<region>/`. Each
+    // path can hold one file, so each gets the newest retail version for
+    // it: NTSC 1.2 (two board revisions) for USA and Japan, PAL 1.2 for
+    // Europe. The DVD drive firmware and development units have no name.
+    (System::GameCube, "gc-ntsc-12-001", "GC/USA/IPL.bin"),
+    (System::GameCube, "gc-ntsc-12-101", "GC/JAP/IPL.bin"),
+    (System::GameCube, "gc-pal-12", "GC/EUR/IPL.bin"),
 ];
 
 /// The file name emulators look for the BIOS entry `game` of `system`
@@ -139,13 +147,16 @@ mod tests {
     }
 
     #[test]
-    fn playstation_2_bios_files_go_in_a_folder_of_their_own() {
+    fn playstation_2_and_gamecube_bios_files_go_in_folders_of_their_own() {
         let ps2 = System::PlayStation2;
         assert_eq!(
             standard_name(ps2, "ps2-0230e-20080220"),
             Some("ps2/ps2-0230e-20080220.bin")
         );
         assert_eq!(standard_name(ps2, "ps2-dvd-302e"), None);
+        let gc = System::GameCube;
+        assert_eq!(standard_name(gc, "gc-pal-12"), Some("GC/EUR/IPL.bin"));
+        assert_eq!(standard_name(gc, "gc-dvd-20020823"), None);
         assert_eq!(standard_name(ps2, "ps2-0100j-20000117"), None);
 
         let text = "clrmamepro (\n\tname \"Sony - PlayStation 2 - BIOS Images\"\n\tauthor \"redump.org\"\n)\ngame (\n\tname \"ps2-0230e-20080220\"\n\trom ( name ps2-0230e-20080220.bin size 4 crc 00000000 )\n)\n";
