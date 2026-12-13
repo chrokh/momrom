@@ -66,7 +66,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
 /// DATs. Returns the DATs once there are some; `None` after telling the
 /// user to run the same command again.
 pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
-    let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
+    let guess = guess_systems(input, matched);
     let offer = Offer::new(&guess, &[]);
     println!();
     println!(
@@ -238,12 +238,27 @@ fn print_unplaced(guess: &Guess) {
 
 const WHY_DATS: &str = "momrom recognizes a game by its checksum, so it needs each system's DAT: a list of every known game and its checksums.";
 
+/// [`guess::systems_of`] with a progress line: it reads the start of
+/// disc images, which takes a while for a large collection.
+fn guess_systems(input: &Path, matched: &MatchReport) -> guess::Guess {
+    let mut progress = ui::ProgressLine::new();
+    if !matched.unknown.is_empty() {
+        progress.show(&format!(
+            "  Looking at the {} not recognized to guess which DATs are missing...",
+            ui::plural(matched.unknown.len(), "file", "files")
+        ));
+    }
+    let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
+    progress.clear();
+    guess
+}
+
 /// After matching: if files that were not recognized seem to be for
 /// systems with no DAT, say so and, on a terminal, offer to open the
 /// download pages. Returns the DATs read again when the user added some,
 /// so the run can start over with them (nothing has been written yet).
 pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loaded> {
-    let guess = guess::systems_of(input, matched.unknown.iter().map(|u| &u.source));
+    let guess = guess_systems(input, matched);
     let offer = Offer::new(&guess, &dats.loaded.dats);
     if offer.needed.is_empty() && !offer.maybe_cartridges {
         return None;

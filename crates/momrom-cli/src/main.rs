@@ -255,7 +255,10 @@ fn main() -> ExitCode {
             }
         };
 
+        let mut progress = ui::ProgressLine::new();
+        progress.show("  Matching the files against the DATs...");
         let matched = matching::match_files(&loaded.dats, &index, &report);
+        progress.clear();
         println!();
         print_matches(&args.input, &loaded.dats, &report, &matched, args.verbose);
         if let Some(new) = dats::missing(&dats, &args.input, &matched) {
