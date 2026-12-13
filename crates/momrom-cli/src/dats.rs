@@ -104,6 +104,11 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
         if !loaded.dats.is_empty() {
             return Some(loaded);
         }
+        println!(
+            "  Stopped. Run the same command again once the DATs are in {}.",
+            paint(BOLD, ui::safe(folder.display()))
+        );
+        return None;
     } else {
         println!();
         print_pages(&offer);
@@ -117,6 +122,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
 }
 
 /// The DATs to offer, from a guess, in three kinds (see [`Tier`]).
+#[derive(Clone)]
 struct Offer {
     needed: DatsNeeded,
     /// Systems that only folder names point to.
@@ -709,6 +715,44 @@ fn print_pages(offer: &Offer) {
     }
 }
 
+/// The steps: each page with what to download there, then where to put
+/// the files.
+fn print_steps(path: &Path, pages: &[Page]) {
+    for (i, page) in pages.iter().enumerate() {
+        println!();
+        let heading = if pages.len() > 1 {
+            format!("Step {} of {}: ", i + 1, pages.len())
+        } else {
+            String::new()
+        };
+        print_page(&heading, page);
+    }
+    println!();
+    println!(
+        "  Then put the downloaded files in {}. Zip files can stay zipped.",
+        paint(BOLD, ui::safe(path.display()))
+    );
+    println!();
+}
+
+/// What is left of `offer` once `dats` are there: the steps shown again
+/// when DATs are still missing.
+fn rest_of(offer: &Offer, dats: &[dat::Dat]) -> Offer {
+    let systems: Vec<System> = offer.needed.all().map(|n| n.system).collect();
+    let cartridge_dat_missing = System::ALL
+        .into_iter()
+        .filter(|s| s.dat_group() == dat::DatGroup::NoIntro)
+        .any(|s| !dats.iter().any(|d| d.system == s));
+    let needed = dat::needed(systems, dats);
+    Offer {
+        maybe_cartridges: offer.maybe_cartridges
+            && cartridge_dat_missing
+            && needed.no_intro.is_empty(),
+        needed,
+        ..offer.clone()
+    }
+}
+
 /// Show the pages one at a time, offering to open each in the browser,
 /// then the DAT folder; then wait for the user, read the folder again and
 /// say what is still missing, until nothing is or the user goes on
@@ -733,21 +777,7 @@ fn guide(
         println!("  the DAT folder for you.");
     }
     println!("  {}", paint(DIM, "momrom never downloads DATs itself."));
-    for (i, page) in pages.iter().enumerate() {
-        println!();
-        let heading = if pages.len() > 1 {
-            format!("Step {} of {}: ", i + 1, pages.len())
-        } else {
-            String::new()
-        };
-        print_page(&heading, page);
-    }
-    println!();
-    println!(
-        "  Then put the downloaded files in {}. Zip files can stay zipped.",
-        paint(BOLD, ui::safe(path.display()))
-    );
-    println!();
+    print_steps(path, &pages);
     let question = if pages.len() > 1 {
         "  Open both download pages and the DAT folder? [Y/n] "
     } else {
@@ -821,6 +851,9 @@ fn guide(
             "  {}",
             paint(WARN, format!("⚠ Still missing: {}", names.join(", ")))
         );
+        println!();
+        println!("  {}", paint(BOLD, "What is left to do:"));
+        print_steps(path, &self::pages(&rest_of(offer, &loaded.dats)));
     }
 }
 
