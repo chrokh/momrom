@@ -646,9 +646,12 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
         ));
     }
     if !needed.redump.is_empty() {
-        let steps: Vec<String> = needed
-            .redump
-            .iter()
+        // The DATs that are needed first, then those only for users with
+        // games for the system.
+        let mut redump: Vec<&Needed> = needed.redump.iter().collect();
+        redump.sort_by_key(|n| offer.is_maybe(n.system));
+        let steps: Vec<String> = redump
+            .into_iter()
             .map(|n| {
                 let what = if n.bios {
                     format!("the BIOS DAT for {}", n.system.dat_name())
@@ -670,6 +673,10 @@ fn pages(offer: &Offer) -> Vec<(String, &'static str, Vec<String>)> {
             dat::REDUMP_DOWNLOAD_URL,
             steps,
         ));
+    }
+    // A page that is only for users who have such games comes last.
+    if needed.no_intro.is_empty() && offer.maybe_cartridges && pages.len() == 2 {
+        pages.swap(0, 1);
     }
     pages
 }

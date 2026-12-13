@@ -129,6 +129,12 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     // The .sg file already brings No-Intro's pack, so cartridges get no line.
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
     assert!(stdout.contains("If you have PSP games"), "{stdout}");
+    // On Redump's page, the DATs that are needed come first.
+    let needed = stdout
+        .find("Download the DAT for Sony - PlayStation.")
+        .unwrap();
+    let first_maybe = stdout.find("If you have ").unwrap();
+    assert!(needed < first_maybe, "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
 }
 
