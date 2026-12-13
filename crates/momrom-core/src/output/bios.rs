@@ -73,6 +73,30 @@ const STANDARD_NAMES: &[(System, &str, &str)] = &[
     (System::PlayStation, "ps-30e", "scph5502.bin"),
     (System::PlayStation, "ps-41a", "scph7001.bin"),
     (System::PlayStation, "psone-45a", "scph101.bin"),
+    // PCSX2 reads any BIOS in its own folder and lets the user pick one;
+    // Batocera and Knulli look for these, under Redump's own names, in
+    // `bios/ps2/`. The DVD player ROMs in the same DAT are not a BIOS
+    // PCSX2 boots, so they have no name.
+    (
+        System::PlayStation2,
+        "ps2-0230a-20080220",
+        "ps2/ps2-0230a-20080220.bin",
+    ),
+    (
+        System::PlayStation2,
+        "ps2-0230e-20080220",
+        "ps2/ps2-0230e-20080220.bin",
+    ),
+    (
+        System::PlayStation2,
+        "ps2-0250e-20100415",
+        "ps2/ps2-0250e-20100415.bin",
+    ),
+    (
+        System::PlayStation2,
+        "ps2-0230j-20080220",
+        "ps2/ps2-0230j-20080220.bin",
+    ),
 ];
 
 /// The file name emulators look for the BIOS entry `game` of `system`
@@ -112,5 +136,27 @@ mod tests {
         let firmware = "[BIOS] Nintendo DS Firmware (World) (En,Ja,Fr,De,Es,It) (2005-12-07)";
         assert_eq!(standard_name(ds, firmware), None);
         assert_eq!(standard_name(System::GameBoyAdvance, arm7), None);
+    }
+
+    #[test]
+    fn playstation_2_bios_files_go_in_a_folder_of_their_own() {
+        let ps2 = System::PlayStation2;
+        assert_eq!(
+            standard_name(ps2, "ps2-0230e-20080220"),
+            Some("ps2/ps2-0230e-20080220.bin")
+        );
+        assert_eq!(standard_name(ps2, "ps2-dvd-302e"), None);
+        assert_eq!(standard_name(ps2, "ps2-0100j-20000117"), None);
+
+        let text = "clrmamepro (\n\tname \"Sony - PlayStation 2 - BIOS Images\"\n\tauthor \"redump.org\"\n)\ngame (\n\tname \"ps2-0230e-20080220\"\n\trom ( name ps2-0230e-20080220.bin size 4 crc 00000000 )\n)\n";
+        let dat = crate::dat::Dat::parse_str(text).unwrap();
+        let game = &dat.games[0];
+        let path = super::super::rom_path(&dat, game, &game.roms[0], None).unwrap();
+        assert_eq!(
+            path,
+            std::path::Path::new("bios")
+                .join("ps2")
+                .join("ps2-0230e-20080220.bin")
+        );
     }
 }
