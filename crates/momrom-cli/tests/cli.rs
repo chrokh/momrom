@@ -94,7 +94,7 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     std::fs::create_dir_all(dir.join("dats")).unwrap();
     std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
     let out = momrom()
-        .args(["clean", "--dry-run"])
+        .args(["clean", "--report-only"])
         .arg(&input)
         .arg(dir.join("out"))
         .env("NO_COLOR", "1")
@@ -147,7 +147,7 @@ fn without_dat_the_dats_folder_next_to_the_input_is_used() {
     std::fs::create_dir_all(dir.join("dats")).unwrap();
     std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
     let out = momrom()
-        .args(["clean", "--dry-run"])
+        .args(["clean", "--report-only"])
         .arg(&input)
         .arg(dir.join("out"))
         .env("NO_COLOR", "1")
@@ -395,7 +395,7 @@ fn clean_copies_verified_files_with_dat_names() {
     let lines: Vec<_> = report.lines().collect();
     assert_eq!(lines[0], "system,game,group,status,output,source");
     assert!(
-        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),copied,roms"),
+        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),taken,roms"),
         "{report}"
     );
     assert_eq!(
@@ -483,8 +483,8 @@ fn hostile_names_are_escaped_in_the_terminal_and_the_reports() {
 }
 
 #[test]
-fn dry_run_writes_nothing() {
-    let run = clean_run("dry", &matching_dat(), &["--dry-run"]);
+fn report_only_writes_only_the_reports() {
+    let run = clean_run("report-only", &matching_dat(), &["--report-only"]);
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains("1 file would be copied"),
@@ -496,9 +496,51 @@ fn dry_run_writes_nothing() {
         "{}",
         run.stdout
     );
-    // No report either.
-    assert!(!run.stdout.contains("momrom-games.csv"), "{}", run.stdout);
-    assert!(!run.dir.join("out").exists());
+    assert!(
+        run.stdout.contains("Report only: nothing was copied."),
+        "{}",
+        run.stdout
+    );
+    // The reports, and nothing else.
+    let out = run.dir.join("out");
+    let mut names: Vec<String> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "momrom-files.csv",
+            "momrom-games.csv",
+            "momrom-incomplete.csv"
+        ]
+    );
+    // They describe the plan, as a real run's would.
+    let games = std::fs::read_to_string(out.join("momrom-games.csv")).unwrap();
+    assert!(
+        games.contains("snes,Space Game (USA),Space Game (USA),taken,roms"),
+        "{games}"
+    );
+
+    // The same command without the flag fits the folder and copies.
+    let real = momrom()
+        .arg("clean")
+        .arg("--dat")
+        .arg(run.dir.join("snes.dat"))
+        .arg(run.dir.join("in"))
+        .arg(&out)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&real.stdout);
+    assert!(real.status.success(), "{stdout}");
+    assert!(stdout.contains("1 file copied"), "{stdout}");
+    assert!(!stdout.contains("Report only"), "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(out.join("momrom-games.csv")).unwrap(),
+        games
+    );
 }
 
 #[test]
@@ -577,7 +619,7 @@ fn the_same_run_continues_and_a_folder_that_does_not_fit_is_refused() {
 
     // Running the same command again copies nothing and gives the same
     // reports.
-    for extra in [&["--dry-run"][..], &[][..]] {
+    for extra in [&["--report-only"][..], &[][..]] {
         let (ok, stdout, stderr) = again(extra);
         assert!(ok, "{stdout}{stderr}");
         assert!(
@@ -591,10 +633,10 @@ fn the_same_run_continues_and_a_folder_that_does_not_fit_is_refused() {
         report
     );
 
-    // A file this run would not write: refused before writing, also for a
-    // dry run, and left alone.
+    // A file this run would not write: refused before writing, also with
+    // --report-only, and left alone.
     std::fs::write(output.join("keep.txt"), b"mine").unwrap();
-    for extra in [&["--dry-run"][..], &[][..]] {
+    for extra in [&["--report-only"][..], &[][..]] {
         let (ok, stdout, stderr) = again(extra);
         assert!(!ok, "{stdout}");
         assert!(
@@ -629,7 +671,7 @@ fn output_folder_is_checked_before_anything_else() {
 fn a_second_run_uses_the_checksum_cache() {
     let dat = matching_dat();
     // --no-cache reads everything and stores what it read.
-    let first = clean_run("cache-1", &dat, &["--dry-run", "--no-cache"]);
+    let first = clean_run("cache-1", &dat, &["--report-only", "--no-cache"]);
     assert!(
         !first.stdout.contains("unchanged since the last run"),
         "{}",
@@ -641,7 +683,7 @@ fn a_second_run_uses_the_checksum_cache() {
         let out = momrom()
             .arg("clean")
             .args(extra)
-            .args(["--dry-run", "--dat"])
+            .args(["--report-only", "--dat"])
             .arg(first.dir.join("snes.dat"))
             .arg(&input)
             .arg(first.dir.join("out"))
@@ -688,7 +730,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     let lines: Vec<_> = games.lines().collect();
     assert_eq!(lines.len(), 2, "{games}");
     assert!(
-        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),best match copied,"),
+        lines[1].starts_with("snes,Space Game (USA),Space Game (USA),best match,"),
         "{games}"
     );
 
@@ -702,7 +744,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
     assert!(run.stdout.contains("🟡 1"), "{}", run.stdout);
     let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     assert!(
-        games.contains("snes,Space Game (USA),Space Game (USA),alternative match copied,"),
+        games.contains("snes,Space Game (USA),Space Game (USA),alternative match,"),
         "{games}"
     );
 
@@ -711,7 +753,7 @@ fn one_game_one_rom_copies_the_best_version_with_a_traffic_light() {
         "1g1r",
         "1g1r-orange",
         &dat,
-        &["--regions", "europe", "--languages", "en", "--dry-run"],
+        &["--regions", "europe", "--languages", "en", "--report-only"],
     );
     assert!(run.stdout.contains("🟠 1"), "{}", run.stdout);
     assert!(!run.dir.join("out").join("snes").exists());
@@ -725,14 +767,14 @@ fn languages_filter_versions_and_unknown_ones_are_rejected() {
         "1g1r",
         "lang-en",
         &dat,
-        &["--regions", "usa", "--languages", "en", "--dry-run"],
+        &["--regions", "usa", "--languages", "en", "--report-only"],
     );
     assert!(run.stdout.contains("🟢 1"), "{}", run.stdout);
     let run = run_command(
         "clean",
         "lang-xx",
         &dat,
-        &["--languages", "xx", "--dry-run"],
+        &["--languages", "xx", "--report-only"],
     );
     assert!(!run.success);
     assert!(
@@ -904,7 +946,7 @@ fn a_game_list_picks_only_the_games_on_it() {
     );
     let games = std::fs::read_to_string(run.dir.join("out").join("momrom-games.csv")).unwrap();
     assert!(
-        games.contains("snes,Space Game (USA),Space Game (USA),best match copied,"),
+        games.contains("snes,Space Game (USA),Space Game (USA),best match,"),
         "{games}"
     );
     assert!(
@@ -1000,7 +1042,7 @@ fn cartridge_dumps_that_cannot_be_placed_get_one_line() {
     std::fs::create_dir_all(dir.join("dats")).unwrap();
     std::fs::write(dir.join("dats").join("snes.dat"), matching_dat()).unwrap();
     let out = momrom()
-        .args(["clean", "--dry-run"])
+        .args(["clean", "--report-only"])
         .arg(&input)
         .arg(dir.join("out"))
         .env("NO_COLOR", "1")
@@ -1062,7 +1104,7 @@ fn with_the_pack_there_it_is_not_offered_again() {
         ],
     );
     let out = momrom()
-        .args(["clean", "--dry-run"])
+        .args(["clean", "--report-only"])
         .arg(&input)
         .arg(dir.join("out"))
         .env("NO_COLOR", "1")

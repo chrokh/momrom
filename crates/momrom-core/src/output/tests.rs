@@ -627,7 +627,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     let matched = matching::match_files(&d, &index, &scan);
     let p = plan_clean(&d, &scan, &matched, &Filter::default());
 
-    // A dry run has outcomes too.
+    // A run with --report-only has outcomes too.
     let dry = outcomes(&d, &scan, &matched, &p, None);
     let out = dir.join("out");
     let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
@@ -670,7 +670,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
     assert_eq!(
         lines[1],
         format!(
-            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",copied,{},usa.sfc"#,
+            r#"snes,"Game (Japan, USA)","Game (Japan, USA)",taken,{},usa.sfc"#,
             csv_path(&["roms", "snes", "Game (Japan, USA).sfc"])
         )
     );
@@ -683,7 +683,7 @@ fn every_dat_entry_gets_an_outcome_and_a_report_row() {
         r#"snes,Game (USA) (Beta),"Game (Japan, USA)",filtered out,,beta.sfc"#
     );
     assert!(
-        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),copied,roms"),
+        lines[4].starts_with("snes,Two Parts (USA),Two Parts (USA),taken,roms"),
         "{}",
         lines[4]
     );
@@ -1460,7 +1460,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
     assert_eq!(
         lines[1],
         format!(
-            "snes,Game (USA) (Rev 1),Game (USA),best match copied,{},game rev1.sfc",
+            "snes,Game (USA) (Rev 1),Game (USA),best match,{},game rev1.sfc",
             csv_path(&["roms", "snes", "Game (USA) (Rev 1).sfc"])
         )
     );
@@ -1829,7 +1829,7 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(
         games.contains(&format!(
-            "psx,Quest (Europe),Quest,copied,{},\n",
+            "psx,Quest (Europe),Quest,taken,{},\n",
             csv_path(&["roms", "psx", "Quest (Europe).m3u"])
         )),
         "{games}"
@@ -2615,7 +2615,7 @@ fn psp_discs_go_straight_in_the_system_folder() {
     let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
     assert!(
         games.contains(&format!(
-            "psp,Quest (Europe),Quest,copied,{},",
+            "psp,Quest (Europe),Quest,taken,{},",
             csv_path(&["roms", "psp", "Quest (Europe).iso"])
         )),
         "{games}"
