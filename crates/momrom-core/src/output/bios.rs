@@ -3,18 +3,19 @@
 //! Every BIOS entry momrom can prove (by its checksum) is copied, to exactly
 //! one place:
 //!
+//! Always in a folder for its system, `bios/<system folder>/` (Chris,
+//! 2026-12-13: a tidy folder the user keeps, rather than the exact layout of
+//! one front end):
+//!
 //! - **Under the name an emulator looks for**, when a rule below picks out
-//!   exactly one entry of the user's DAT for that name: `bios/gba_bios.bin`,
-//!   `bios/scph5501.bin`. libretro's cores look for
-//!   BIOS files in one folder under fixed names, and the front ends built on
-//!   them (Batocera, Knulli, Recalbox, ROCKNIX, muOS, RetroDECK and others)
-//!   use the same `bios/` folder and names. Where an emulator looks in a
-//!   folder of its own, the name holds it, written with `/`.
-//! - **Otherwise under its own name from the DAT, in a folder for its
-//!   system**: `bios/<system folder>/<ROM name>`, e.g. `bios/nds/...`. The
-//!   file is kept, so the user never loses a BIOS they had, and an emulator
-//!   that takes any file in its folder finds it there: PCSX2 reads every
-//!   BIOS in `bios/ps2/`, so PlayStation 2 needs no rule at all.
+//!   exactly one entry of the user's DAT for that name: `bios/gba/gba_bios.bin`,
+//!   `bios/psx/scph5501.bin`. These are libretro's names, which Batocera,
+//!   Knulli, Recalbox, ROCKNIX, muOS, RetroDECK and others use too; on the
+//!   device the user moves them up into `bios/`.
+//! - **Otherwise under its own name from the DAT**:
+//!   `bios/<system folder>/<ROM name>`, e.g. `bios/nds/...`. The file is
+//!   kept, so the user never loses a BIOS they had. PCSX2 reads every BIOS
+//!   in `bios/ps2/`, so PlayStation 2 needs no rule at all.
 //!
 //! The rules hold only the emulators' side, from their documentation: the
 //! file name, and what the file is, described as hardware (which device,
@@ -200,11 +201,10 @@ fn rules(system: System) -> Vec<Rule> {
             file: "syscard3.pce",
         }],
         System::Atari5200 => vec![named(Sys(System::Atari5200), &["USA"], "5200.rom")],
-        // blueMSX's folder, where Batocera looks.
         System::ColecoVision => vec![named(
             Sys(System::ColecoVision),
             &["USA", "Europe"],
-            "Machines/COL - ColecoVision/coleco.rom",
+            "coleco.rom",
         )],
         System::Intellivision => vec![
             N {
@@ -710,9 +710,7 @@ mod tests {
             for rule in &rules(*system) {
                 let (Rule::Named { file, .. } | Rule::Coded { file, .. }) = rule;
                 assert!(seen.insert(*file), "{file} twice for {system:?}");
-                for part in file.split('/') {
-                    assert!(super::super::safe_name(part).is_some(), "{file}");
-                }
+                assert!(super::super::safe_name(file).is_some(), "{file}");
             }
         }
     }

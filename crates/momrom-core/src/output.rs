@@ -64,8 +64,8 @@ pub use report::{
 
 /// The root folder for games, with one folder per system.
 pub const ROMS_FOLDER: &str = "roms";
-/// The root folder for BIOS files: under the names emulators look for, or
-/// under their DAT names in a folder per system (see [`standard_name`]).
+/// The root folder for BIOS files, with one folder per system: under the
+/// names emulators look for, or under their DAT names (see [`standard_name`]).
 pub const BIOS_FOLDER: &str = "bios";
 /// The root folder for input files whose content is not in the output.
 pub const LEFTOVERS_FOLDER: &str = "leftovers";
@@ -783,10 +783,10 @@ fn file_format(
 }
 
 /// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`.
-/// A BIOS entry goes in `bios/`, under the name emulators look for when a
-/// rule picks it (`bios/gba_bios.bin`, or in a folder below it for the few
-/// emulators that want one, see [`standard_name`]), and otherwise under its
-/// own name in its system's folder, `bios/<system>/<ROM name>`. The ROMs of a cartridge
+/// A BIOS entry goes in its system's folder below `bios/`, under the name
+/// emulators look for when a rule picks it (`bios/gba/gba_bios.bin`, see
+/// [`standard_name`]), and otherwise under its own name,
+/// `bios/<system>/<ROM name>`. The ROMs of a cartridge
 /// game are alternatives, so they go side by side without a game folder.
 /// The files of a disc game are parts, so they go in a folder named after
 /// the game: `roms/<system>/<game name>/<ROM name>`. A PSP disc is one
@@ -802,17 +802,6 @@ fn file_format(
 ///
 /// `None` if a name from the DAT is not a plain file name.
 pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -> Option<PathBuf> {
-    if game.is_bios
-        && let Some(name) = standard_name(dat, game)
-    {
-        // A few emulators look in a folder of their own below `bios/`
-        // written with `/` in the rules.
-        let mut path = PathBuf::from(BIOS_FOLDER);
-        for part in name.split('/') {
-            path.push(safe_name(part)?);
-        }
-        return Some(path);
-    }
     let root = if game.is_bios {
         BIOS_FOLDER
     } else {
@@ -821,6 +810,12 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
     let mut path = Path::new(root).join(system_folder(dat));
     if dat.system.is_disc() && !game.is_bios {
         path = game_folder(dat, game)?;
+    }
+    if game.is_bios
+        && let Some(standard) = standard_name(dat, game)
+    {
+        path.push(safe_name(standard)?);
+        return Some(path);
     }
     let name = safe_name(&rom.name)?;
     let name = match header {

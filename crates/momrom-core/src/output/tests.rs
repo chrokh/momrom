@@ -2109,7 +2109,7 @@ fn a_full_disk_is_its_own_error() {
 }
 
 #[test]
-fn bios_files_a_rule_names_go_straight_in_bios_and_others_in_a_system_folder() {
+fn bios_files_go_in_a_system_folder_under_a_rule_name_or_their_dat_name() {
     let known = rom(1024, 70);
     let other = rom(1024, 71);
     let d = Dat::parse_str(&format!(
@@ -2161,7 +2161,7 @@ fn bios_files_a_rule_names_go_straight_in_bios_and_others_in_a_system_folder() {
         let g = &d.games[i];
         rom_path(&d, g, &g.roms[0], None).unwrap()
     };
-    assert_eq!(path(0), Path::new("bios").join("gba_bios.bin"));
+    assert_eq!(path(0), Path::new("bios").join("gba").join("gba_bios.bin"));
     assert_eq!(
         path(1),
         Path::new("bios")
@@ -2227,7 +2227,7 @@ fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
         [
             Path::new("roms/psx/Quest (Europe)/Quest (Europe).cue").to_path_buf(),
             Path::new("roms/psx/Quest (Europe)/Quest (Europe).bin").to_path_buf(),
-            Path::new("bios/scph5501.bin").to_path_buf(),
+            Path::new("bios/psx/scph5501.bin").to_path_buf(),
             // No rule names it, so it keeps its own name.
             Path::new("bios/psx/ps-99x.bin").to_path_buf(),
         ]

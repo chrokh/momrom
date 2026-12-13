@@ -277,9 +277,12 @@ fn md5_list(text: &str) -> BTreeMap<String, Vec<String>> {
 fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<String> {
     let mut problems = Vec::new();
     let entries: Vec<_> = d.games.iter().filter(|g| g.is_bios).collect();
-    // Every path the list knows, for any file.
-    let known: std::collections::BTreeSet<&String> =
-        list.iter().flat_map(|l| l.values().flatten()).collect();
+    // Every file name the list knows, for any file.
+    let known: std::collections::BTreeSet<&str> = list
+        .iter()
+        .flat_map(|l| l.values().flatten())
+        .filter_map(|p| p.rsplit('/').next())
+        .collect();
     if entries.is_empty() {
         return problems;
     }
@@ -305,13 +308,22 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect();
             let below = below.join("/");
+            // momrom puts every BIOS in a folder for its system, while a
+            // front end's list may want it directly in `bios/` or in a
+            // folder of its own: the file name is what has to match.
+            let name = below.rsplit('/').next().unwrap_or(&below).to_string();
+            let same = |paths: &Vec<String>| {
+                paths
+                    .iter()
+                    .any(|p| p.rsplit('/').next() == Some(name.as_str()))
+            };
             let named = momrom_core::output::standard_name(d, game).is_some();
             let md5: Option<String> = rom
                 .md5
                 .map(|m| m.iter().map(|b| format!("{b:02x}")).collect());
             let listed = list.zip(md5.as_ref()).and_then(|(l, m)| l.get(m));
             let (mark, note) = match (named, listed) {
-                (true, Some(paths)) if paths.contains(&below) => (paint(OK, "✓"), String::new()),
+                (true, Some(paths)) if same(paths) => (paint(OK, "✓"), String::new()),
                 (true, Some(paths)) => {
                     problems.push(format!(
                         "{}: {} is named {below}, the list says {}",
@@ -321,10 +333,10 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
                     ));
                     (paint(ERROR, "✗"), format!("list: {}", paths.join(", ")))
                 }
-                (false, Some(paths)) if !paths.contains(&below) => {
+                (false, Some(paths)) if !same(paths) => {
                     (paint(WARN, "?"), format!("list: {}", paths.join(", ")))
                 }
-                (true, None) if known.contains(&below) => {
+                (true, None) if known.contains(name.as_str()) => {
                     problems.push(format!(
                         "{}: {} is named {below}, but the list has another file under that name",
                         d.system.short_name(),
