@@ -1011,3 +1011,67 @@ fn cartridge_dumps_that_cannot_be_placed_get_one_line() {
     // A .rom is no disc image.
     assert!(!stdout.contains("Redump"), "{stdout}");
 }
+
+/// No-Intro's daily pack: a zip with the DATs of several systems.
+fn write_pack(path: &std::path::Path, dats: &[(&str, String)]) {
+    use std::io::Write;
+    let file = std::fs::File::create(path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, text) in dats {
+        zip.start_file(format!("Pack/No-Intro/{name}"), options)
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+#[test]
+fn with_the_pack_there_it_is_not_offered_again() {
+    let dir = temp_dir("pack-there");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    // A file for a system with no DAT in the pack, and one that could be
+    // any cartridge dump.
+    std::fs::write(input.join("Old Game (Japan).sg"), b"efgh").unwrap();
+    std::fs::write(input.join("Thing.rom"), b"ijkl").unwrap();
+    std::fs::create_dir_all(dir.join("dats")).unwrap();
+    let nes = DAT.replace(
+        "Nintendo - Super Nintendo Entertainment System",
+        "Nintendo - Nintendo Entertainment System (Headerless)",
+    );
+    write_pack(
+        &dir.join("dats").join("No-Intro Love Pack (PC).zip"),
+        &[
+            (
+                "Nintendo - Super Nintendo Entertainment System (Parent-Clone).dat",
+                DAT.to_string(),
+            ),
+            (
+                "Nintendo - Nintendo Entertainment System (Headerless) (Parent-Clone).dat",
+                nes,
+            ),
+        ],
+    );
+    let out = momrom()
+        .args(["clean", "--dry-run"])
+        .arg(&input)
+        .arg(dir.join("out"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("2 DATs"), "{stdout}");
+    assert!(!stdout.contains("op=daily"), "{stdout}");
+    assert!(!stdout.contains("Cartridge systems"), "{stdout}");
+    assert!(
+        stdout.contains("Your No-Intro zip has no DAT momrom can use for SG-1000"),
+        "{stdout}"
+    );
+}

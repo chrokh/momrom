@@ -137,6 +137,10 @@ struct Offer {
     maybe_cartridges: bool,
     /// Nothing was placed at all (the first run): every page is offered.
     every: bool,
+    /// Cartridge systems the files point to whose DAT is not in the user's
+    /// No-Intro pack: downloading the pack again would not help, so they
+    /// are only mentioned, not offered or waited for.
+    not_in_pack: Vec<System>,
 }
 
 /// How sure momrom is that a DAT is needed.
@@ -184,15 +188,13 @@ impl Offer {
         if every {
             systems = System::ALL.to_vec();
         }
-        let needed = dat::needed(systems, dats);
+        let mut needed = dat::needed(systems, dats);
+        let not_in_pack = take_not_in_pack(&mut needed, dats);
         let unplaced_cartridges = guess
             .unplaced
             .keys()
             .any(|e| CARTRIDGE_EXTENSIONS.contains(&e.as_str()));
-        let cartridge_dat_missing = System::ALL
-            .into_iter()
-            .filter(|s| s.dat_group() == dat::DatGroup::NoIntro)
-            .any(|s| !dats.iter().any(|d| d.system == s));
+        let cartridge_dat_missing = cartridge_dat_missing(dats);
         Offer {
             maybe_cartridges: unplaced_cartridges
                 && cartridge_dat_missing
@@ -201,6 +203,7 @@ impl Offer {
             probable,
             maybe,
             every,
+            not_in_pack,
         }
     }
 
@@ -275,6 +278,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
     let guess = guess_systems(input, matched);
     let offer = Offer::new(&guess, &dats.loaded.dats);
     if offer.needed.is_empty() && !offer.maybe_cartridges {
+        print_not_in_pack(&offer);
         return None;
     }
     println!();
@@ -593,6 +597,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
         println!();
         print_unplaced(guess);
     }
+    print_not_in_pack(offer);
 }
 
 /// The line that stands for every cartridge system in the "maybe" part.
@@ -735,16 +740,78 @@ fn print_steps(path: &Path, pages: &[Page]) {
     println!();
 }
 
+/// Whether No-Intro's daily pack is there: a zip from which No-Intro DATs
+/// of more than one system were read (a single DAT downloaded from
+/// Dat-o-Matic comes in a zip too). The pack holds every cartridge DAT
+/// No-Intro has.
+fn has_pack(dats: &[dat::Dat]) -> bool {
+    let zip_of = |d: &dat::Dat| {
+        d.source.as_deref().and_then(|p| {
+            p.ancestors()
+                .skip(1)
+                .find(|a| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")))
+                .map(Path::to_path_buf)
+        })
+    };
+    let mut zips: Vec<(PathBuf, System)> = dats
+        .iter()
+        .filter(|d| d.system.dat_group() == dat::DatGroup::NoIntro)
+        .filter_map(|d| zip_of(d).map(|z| (z, d.system)))
+        .collect();
+    zips.sort();
+    zips.dedup();
+    zips.windows(2).any(|w| w[0].0 == w[1].0)
+}
+
+/// Whether some cartridge system may still lack its DAT: never once the
+/// pack is there (downloading it again gives nothing new).
+fn cartridge_dat_missing(dats: &[dat::Dat]) -> bool {
+    !has_pack(dats)
+        && System::ALL
+            .into_iter()
+            .filter(|s| s.dat_group() == dat::DatGroup::NoIntro)
+            .any(|s| !dats.iter().any(|d| d.system == s))
+}
+
+/// With the pack there, the cartridge DATs still needed are not in it:
+/// take them out of what is offered.
+fn take_not_in_pack(needed: &mut DatsNeeded, dats: &[dat::Dat]) -> Vec<System> {
+    if !has_pack(dats) {
+        return Vec::new();
+    }
+    let mut systems: Vec<System> = needed.no_intro.drain(..).map(|n| n.system).collect();
+    systems.dedup();
+    systems
+}
+
+/// Says which systems have no DAT in the user's No-Intro zip.
+fn print_not_in_pack(offer: &Offer) {
+    if offer.not_in_pack.is_empty() {
+        return;
+    }
+    let names: Vec<&str> = offer.not_in_pack.iter().map(|s| s.short_name()).collect();
+    println!();
+    println!(
+        "  {}",
+        paint(
+            WARN,
+            format!(
+                "⚠ Your No-Intro zip has no DAT momrom can use for {}, so their games can't be recognized.",
+                names.join(", ")
+            )
+        )
+    );
+}
+
 /// What is left of `offer` once `dats` are there: the steps shown again
 /// when DATs are still missing.
 fn rest_of(offer: &Offer, dats: &[dat::Dat]) -> Offer {
     let systems: Vec<System> = offer.needed.all().map(|n| n.system).collect();
-    let cartridge_dat_missing = System::ALL
-        .into_iter()
-        .filter(|s| s.dat_group() == dat::DatGroup::NoIntro)
-        .any(|s| !dats.iter().any(|d| d.system == s));
-    let needed = dat::needed(systems, dats);
+    let cartridge_dat_missing = cartridge_dat_missing(dats);
+    let mut needed = dat::needed(systems, dats);
+    let not_in_pack = take_not_in_pack(&mut needed, dats);
     Offer {
+        not_in_pack,
         maybe_cartridges: offer.maybe_cartridges
             && cartridge_dat_missing
             && needed.no_intro.is_empty(),
@@ -798,30 +865,19 @@ fn guide(
         .filter(|&s| !offer.is_maybe(s))
         .collect();
     loop {
-        // The first run can quit, or go on once it has some DATs; a later
-        // run goes on with the DATs it has.
+        // Going on needs some DATs; quitting is Ctrl-C, as anywhere.
         let first = wait == Wait::ForAny;
         let can_continue = !first || !loaded.dats.is_empty();
-        let keys = match (first, can_continue) {
-            (true, false) => "(q = quit) ",
-            (true, true) => "(c = continue without them, q = quit) ",
-            (false, _) => "(c = continue without them) ",
+        let keys = if can_continue {
+            " (c = continue without them)"
+        } else {
+            ""
         };
         let answer = prompt(&format!(
-            "  Press Enter when you have put all necessary DATs in the DAT folder ({}) {keys}",
+            "  Press Enter when you have put all necessary DATs in the DAT folder ({}){keys} ",
             ui::safe(path.display()),
         ));
-        let quit = first && matches!(answer.as_deref(), Some("q" | "quit"));
         let go_on = can_continue && matches!(answer.as_deref(), Some("c" | "continue"));
-        if quit {
-            // Quitting stops the run, even with some DATs there.
-            println!();
-            return Loaded {
-                dats: Vec::new(),
-                skipped: Vec::new(),
-                unused_in_zips: 0,
-            };
-        }
         if answer.is_none() || go_on {
             declined.set(true);
             println!();
