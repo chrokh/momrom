@@ -49,6 +49,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 - **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
 - **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
+- **Ready for your handheld.** Games are unpacked from their archives and copied into `roms/<system>/` under their names from the DAT, and BIOS files into `bios/`. This is the layout most handheld front ends use, so you can copy both folders straight to the SD card.
 - **`clean --copy-leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
 - **Supported systems:** 64 of them, every system on [Batocera's list](https://wiki.batocera.org/systems) that came out in 2004 or earlier, has a No-Intro or Redump DAT, and whose files momrom can read and check as they are. Cartridges: NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, 64DD, Nintendo DS, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600, 5200 and Jaguar, ColecoVision, Intellivision, Vectrex, Odyssey², Videopac+, Supervision, Channel F, Astrocade, VC 4000, Adventure Vision, CreatiVision, Arcadia 2001, PV-1000, Super Cassette Vision, Game Pocket Computer, Pico, Super A'can, Loopy, Satellaview, Sufami Turbo, V.Smile, Game.com, Gamate, Game Master, Mega Duck and GP32. Discs: PlayStation, PlayStation 2, PSP, Mega-CD, Saturn, PC Engine CD, PC-FX, Neo Geo CD, 3DO, Amiga CD32, Amiga CDTV, CD-i, Jaguar CD and GameCube. Newer systems are left out on purpose: their games are encrypted, and momrom never deals with keys.
 
@@ -56,7 +57,14 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 1. **Install momrom.** Download the archive for your computer from the [releases page](https://github.com/chrokh/momrom/releases), unpack it, and put `momrom` somewhere on your `PATH`. Or [build it from source](#building-from-source).
    - On macOS the binary is not signed, so the first run is blocked. Run `xattr -d com.apple.quarantine momrom` once, or allow it under System Settings → Privacy & Security.
-2. **Get the DATs.** momrom needs a DAT for each system: a list of every known game with its checksums. Cartridge systems use No-Intro's Parent/Clone XML DATs, disc-based systems (PlayStation, Saturn, GameCube and the others on discs) use Redump's. You download them yourself, and momrom helps: run it without `--dat`, and the first time it looks at the names in your folder (and, for disc images with a file type many systems share such as `.bin` and `.iso`, at their first sectors), tells you which systems it found, and offers to open their download pages and a folder for the DATs, `dats` next to your ROM folder (`~/roms` gets `~/dats`; it asks first, and you can pick another). No-Intro's daily pack has every cartridge DAT in one zip (choose the type "P/C", then Request and Download); on Redump's page you download the DAT for each disc-based system. Drop the files in the folder, zipped as they are, and press Enter. Later, if files momrom did not recognize look like games for a system you have no DAT for (by their names, e.g. `.sg` or a `psx/` folder, or by their content, e.g. a disc's volume header), it says so and offers the pages again. It keeps apart what it knows (a file type only one system uses, or content only one system has) from what it guesses (a folder name), and for disc images it can't place, it reminds you of the disc-based systems you may want DATs for. This only decides which DATs it suggests; a file is still recognized only by its checksum. For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT, and momrom takes any of them; the daily pack picks the best by itself. For NES the headerless one is best: with the headered one, only files that have a header are recognized. For Nintendo DS, the decrypted DAT recognizes decrypted files (the usual kind) and the encrypted DAT encrypted ones. momrom never decrypts anything, so it can't turn one kind into the other, but if you have both kinds, use both DATs: momrom reads them together (also from the daily pack) and copies one file per game. If you pick the wrong one, momrom tells you which one it needs. You can also keep DATs in a folder of your own and pass it with `--dat ~/dats`.
+2. **Get the DATs.** momrom needs a DAT for each system: the list of every known game with its checksums. You download them yourself, and momrom shows you where:
+   - Run momrom without `--dat`. It offers to open the download pages and a folder for the DATs (`dats` next to your ROM folder), and says what to click on each page.
+   - Cartridge systems are all in one zip from No-Intro. Disc-based systems have one DAT each on Redump.
+   - Put the files in the folder, zips as they are, and press Enter.
+
+   If momrom later finds files that look like games for a system you have no DAT for (by their names, or for disc images by their first sectors), it says so and offers the pages again. Already have your DATs somewhere else? Pass the folder with `--dat ~/dats`.
+
+   For NES, Nintendo 64 and Nintendo DS, No-Intro has more than one DAT. momrom takes any of them, and warns you if the one you have only recognizes some kinds of files.
 3. **Try a dry run.** Add `--dry-run` to see what would happen without copying anything:
 
    ```sh
@@ -67,24 +75,6 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
    The first run reads every file that could be a game in your DATs, which can take a while for a big collection. (Files that can't be, judged by their size, or by the checksum stored in the zip, 7z or rar, are skipped without being read.) momrom remembers the checksums, so later runs only read files that are new or changed and are much faster. A dry run counts too, so the real run after it is quick.
 4. **Run it for real** by dropping `--dry-run`. Run `momrom 1g1r --help` for every option.
-
-## What you get
-
-```
-collection/
-├── roms/snes/Space Station (Japan, USA).sfc
-├── roms/gba/...
-├── roms/psx/Quest (Europe).m3u
-├── roms/psx/Quest (Europe)/Quest (Europe) (Disc 1).cue, .bin, ...
-├── roms/psp/Quest (Europe).iso
-├── bios/gba_bios.bin, scph5501.bin, ...
-├── leftovers/        clean --copy-leftovers only: everything else, with its original folders
-├── momrom-games.csv
-├── momrom-files.csv
-└── momrom-incomplete.csv
-```
-
-`roms/` and `bios/` match the folders of handhelds such as Knulli.
 
 ## BIOS files
 
@@ -123,7 +113,7 @@ momrom picks the best version of each game among your files, exactly as without 
 PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. momrom treats them a little differently from cartridges:
 
 - **Every file is needed.** A disc with a track missing can't be played, so it is left out (and listed as `incomplete`) unless you add `--include incomplete`. `1g1r` always prefers a complete version.
-- **Each game gets its own folder**, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in Knulli and can switch discs.
+- **Each game gets its own folder**, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in your game list and the emulator can switch discs.
 - **Missing or renamed cue sheets are fine.** A cue sheet only lists the track files by name, so momrom writes Redump's cue sheet itself, but only if it matches the checksum in the DAT exactly.
 - **CHD files work as they are.** momrom reads the tracks inside a `.chd` and checks each against the DAT. A disc found as a CHD is copied as that one file, with no cue sheet, since the CHD holds everything the emulator needs.
 - **ECM files are unpacked.** A `.bin.ecm` is a track with its error correction data stripped out to save space. No emulator can read it, so momrom rebuilds the original `.bin`, checks it against the DAT and copies that. You no longer need to run `unecm` first.
