@@ -707,21 +707,15 @@ fn print_pages(offer: &Offer) {
 fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
     let pages = pages(offer);
     println!();
-    if pages.len() > 1 {
-        // At most two: No-Intro's daily pack and Redump's page.
-        println!(
-            "  These DATs are on two websites. momrom takes you through them one step at a time:"
-        );
-        println!("  each step shows a page's address and what to download there, and can open it.");
-    } else {
-        println!("  These DATs are on one website. momrom shows its address and what to download");
-        println!("  there, and can open it in your browser.");
-    }
     println!(
-        "  Then put the downloaded files in the DAT folder. {}",
-        paint(DIM, "(momrom never downloads DATs itself.)")
+        "  {} {}",
+        if pages.len() > 1 {
+            "How to get them, in two steps:"
+        } else {
+            "How to get them:"
+        },
+        paint(DIM, "(momrom never downloads DATs itself)")
     );
-    let mut opened = false;
     for (i, page) in pages.iter().enumerate() {
         println!();
         let heading = if pages.len() > 1 {
@@ -730,21 +724,25 @@ fn guide(path: &Path, offer: &Offer, mut loaded: Loaded, wait: Wait) -> Loaded {
             String::new()
         };
         print_page(&heading, page);
-        let answer = prompt("  Open this page in your browser? [Y/n] ");
-        if answer.is_some() && !matches!(answer.as_deref(), Some("n" | "no")) {
-            open(page.url.as_ref(), false);
-            opened = true;
-        }
-    }
-    if opened {
-        open(path.as_os_str(), true);
     }
     println!();
     println!(
-        "  Put the downloaded files in {}{}. Zip files can stay zipped.",
-        paint(BOLD, ui::safe(path.display())),
-        if opened { " (opened for you)" } else { "" }
+        "  Then put the downloaded files in {}. Zip files can stay zipped.",
+        paint(BOLD, ui::safe(path.display()))
     );
+    println!();
+    let question = if pages.len() > 1 {
+        "  Open both download pages and the DAT folder? [Y/n] "
+    } else {
+        "  Open the download page and the DAT folder? [Y/n] "
+    };
+    let answer = prompt(question);
+    if answer.is_some() && !matches!(answer.as_deref(), Some("n" | "no")) {
+        for page in &pages {
+            open(page.url.as_ref(), false);
+        }
+        open(path.as_os_str(), true);
+    }
     // Only the DATs that the files point to are waited for, not "maybe".
     let systems: Vec<System> = offer
         .needed
