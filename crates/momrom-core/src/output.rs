@@ -793,8 +793,9 @@ fn file_format(
 }
 
 /// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`.
-/// A BIOS entry goes straight in `bios/`, under the name emulators look for
-/// (`bios/gba_bios.bin`, see [`standard_name`]). The plans leave out a
+/// A BIOS entry goes in `bios/`, under the name emulators look for
+/// (`bios/gba_bios.bin`, or in a folder below it for the few emulators
+/// that want one, see [`standard_name`]). The plans leave out a
 /// BIOS with no standard name; if asked, its path is
 /// `bios/<system>/<ROM name>`. The ROMs of a cartridge
 /// game are alternatives, so they go side by side without a game folder.
@@ -815,7 +816,13 @@ pub fn rom_path(dat: &Dat, game: &Game, rom: &Rom, header: Option<HeaderKind>) -
     if game.is_bios
         && let Some(name) = standard_name(dat.system, &game.name)
     {
-        return Some(Path::new(BIOS_FOLDER).join(name));
+        // A few emulators look in a folder of their own below `bios/`
+        // (`ps2/`, `GC/USA/`), written with `/` in the table.
+        let mut path = PathBuf::from(BIOS_FOLDER);
+        for part in name.split('/') {
+            path.push(safe_name(part)?);
+        }
+        return Some(path);
     }
     let root = if game.is_bios {
         BIOS_FOLDER

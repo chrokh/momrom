@@ -10,11 +10,17 @@
 //! or checksums are copied from other projects' lists. The content is still
 //! verified against the DAT like every copy, so the table only decides the
 //! name.
+//!
+//! A few emulators look in a folder of their own instead: PCSX2 (PlayStation
+//! 2) and Dolphin (GameCube, one folder per region). For those the name is
+//! the path Batocera and Knulli use below `bios/`, with `/` between folders
+//! (`GC/EUR/IPL.bin`), as Chris decided on 2026-12-13.
 
 use crate::dat::System;
 
 /// `(system, DAT entry name, standard file name)`. The entry name is
-/// compared exactly, as the DAT spells it.
+/// compared exactly, as the DAT spells it. The file name may start with
+/// folders, separated by `/`.
 const STANDARD_NAMES: &[(System, &str, &str)] = &[
     (
         System::GameBoy,
@@ -89,7 +95,9 @@ mod tests {
         for (system, game, name) in STANDARD_NAMES {
             assert!(names.insert(*name), "{name} is listed twice");
             assert!(entries.insert((*system, *game)), "{game} is listed twice");
-            assert!(super::super::safe_name(name).is_some(), "{name}");
+            for part in name.split('/') {
+                assert!(super::super::safe_name(part).is_some(), "{name}");
+            }
             assert!(game.starts_with("[BIOS]") || system.is_disc(), "{game}");
         }
     }
