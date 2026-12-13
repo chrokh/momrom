@@ -200,4 +200,4 @@ Before committing, run `cargo fmt --all`, `cargo clippy --workspace --all-target
 
 ## README tone
 
-English, friendly and concrete. Explain the problem with an example and lead with the traffic light. Compare respectfully with igir and Retool. Do not cite specific igir issues.
+English, friendly and concrete. Explain the problem with an example and lead with the traffic light. Lead with what the user wants to do (Chris, 2026-12-13): "To add games later, ...", "To remove a game, ...", not a statement about momrom ("Adding games later is easy."). Compare respectfully with igir and Retool. Do not cite specific igir issues.

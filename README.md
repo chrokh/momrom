@@ -101,12 +101,12 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En --games ha
 
 momrom picks the best version of each game among your files, exactly as without a list, and leaves everything else out. The reports only list the games on your list, so a game you don't have shows up as `not found`.
 
-- **Write the title without tags.** Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game.
-- **Whole titles only.** `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`: those are games of their own, and come along only if you write their title.
-- **A system is optional.** A line without one picks the game on every system you have a DAT for. `snes/Ball Game` picks only the SNES one. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
-- **Typos stop the run, with suggestions,** before your files are read. momrom never guesses, and it never changes your list.
-- **BIOS files come along for the systems of the games on your list**, so the handheld has what its games need, and nothing for systems it has no games of.
-- **Adding games later is easy.** Add lines and run the same command into the same folder: only the new games are copied. Removing a game from the list doesn't work the same way, however. momrom never deletes or replaces anything except its own reports, so it can't take that game's copy away again: the run stops instead. Run into a new folder then.
+- **To write a game,** write its title without tags. Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game. Only whole titles count: `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`, which are games of their own.
+- **To pick a game on one system only,** put the system in front: `snes/Ball Game`. A line without one picks the game on every system you have a DAT for. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
+- **If you made a typo,** the run stops before your files are read and suggests titles that are close. momrom never guesses, and it never changes your list.
+- **BIOS files come along** for the systems of the games on your list, so the handheld has what its games need, and nothing for systems it has no games of.
+- **To add games later,** add lines to the list and run the same command into the same folder. Only the new games are copied.
+- **To remove a game,** take it off the list and run into a new folder. momrom never deletes anything from a folder it has filled (only its reports are replaced), so in the old folder the run stops and tells you which copy is no longer on the plan.
 
 ## Disc games
 
