@@ -149,6 +149,36 @@ pub fn columns(rows: &[Vec<Option<Cell>>]) -> Vec<String> {
         .collect()
 }
 
+/// `❌ error:`, after a blank line, so an error stands apart from the
+/// step it stopped.
+pub fn error_mark() -> String {
+    format!("\n{}", paint(ERROR, "❌ error:"))
+}
+
+/// Words laid out in columns, like `ls`: filled top to bottom, then left
+/// to right, as many columns as fit in 80 characters after `indent`.
+pub fn grid(items: &[String], indent: usize) -> Vec<String> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let gap = 3;
+    let cell = items.iter().map(|i| width(i)).max().unwrap_or(0) + gap;
+    let columns = ((80 - indent.min(40)) / cell).max(1);
+    let rows = items.len().div_ceil(columns);
+    (0..rows)
+        .map(|r| {
+            let mut line = " ".repeat(indent);
+            for c in 0..columns {
+                if let Some(item) = items.get(c * rows + r) {
+                    line.push_str(item);
+                    line.push_str(&" ".repeat(cell - width(item)));
+                }
+            }
+            line.trim_end().to_string()
+        })
+        .collect()
+}
+
 /// How many columns `text` takes in a terminal: emoji take two, other
 /// characters one. Enough for momrom's own marks and words.
 pub fn width(text: &str) -> usize {

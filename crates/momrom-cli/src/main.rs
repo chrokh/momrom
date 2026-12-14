@@ -122,7 +122,7 @@ fn main() -> ExitCode {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
             Ok(order) => ("1g1r", &a.common, Some(order), false, a.games.as_deref()),
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+                eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         },
@@ -134,7 +134,7 @@ fn main() -> ExitCode {
     // Before anything else, also with --report-only, so the user learns early
     // that a real run would stop.
     if let Err(e) = output::check_folders(&args.input, &args.output) {
-        eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+        eprintln!("{} {}", ui::error_mark(), ui::safe(e));
         return ExitCode::FAILURE;
     }
 
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
                     report
                 }
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+                    eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             };
@@ -183,16 +183,15 @@ fn main() -> ExitCode {
         // user's call: there are no defaults. Checked once the DATs are read,
         // so the error can list what they contain, but before scanning.
         if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
-            let list = |set: std::collections::BTreeSet<String>| {
-                set.into_iter().collect::<Vec<_>>().join(", ")
-            };
+            let list =
+                |set: std::collections::BTreeSet<String>| set.into_iter().collect::<Vec<_>>();
             let (what, example, known) = match (&args.regions, &args.languages) {
                 (None, None) => (
                     "the regions and languages",
                     "--regions Europe,USA,World --languages Sv,En",
                     vec![
                         ("Regions", list(dat::regions_in(&loaded.dats))),
-                        ("Languages", select::language_list(&loaded.dats).join(", ")),
+                        ("Languages", select::language_list(&loaded.dats)),
                     ],
                 ),
                 (None, _) => (
@@ -203,15 +202,20 @@ fn main() -> ExitCode {
                 _ => (
                     "the languages",
                     "--languages Sv,En",
-                    vec![("Languages", select::language_list(&loaded.dats).join(", "))],
+                    vec![("Languages", select::language_list(&loaded.dats))],
                 ),
             };
             eprintln!(
                 "{} 1g1r needs {what} you want, best first, e.g. {example}",
-                paint(ERROR, "❌ error:")
+                ui::error_mark()
             );
             for (name, values) in known {
-                eprintln!("  {name} in your DATs: {}", ui::safe(values));
+                let values: Vec<String> = values.iter().map(ui::safe).collect();
+                eprintln!();
+                eprintln!("  {}", paint(BOLD, format!("{name} in your DATs:")));
+                for line in ui::grid(&values, 4) {
+                    eprintln!("{line}");
+                }
             }
             return ExitCode::FAILURE;
         }
@@ -221,7 +225,7 @@ fn main() -> ExitCode {
             Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
                 Ok(r) => Some(r),
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+                    eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             },
@@ -232,7 +236,7 @@ fn main() -> ExitCode {
             Some(given) => match select::resolve_languages(given, &loaded.dats) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+                    eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             },
@@ -254,7 +258,7 @@ fn main() -> ExitCode {
                 report
             }
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+                eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         };
@@ -353,7 +357,7 @@ fn copy_files(
     let existing = match checked {
         Ok(existing) => existing,
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(&e));
+            eprintln!("{} {}", ui::error_mark(), ui::safe(&e));
             if let output::FolderError::DoesNotFit { files, .. } = &e {
                 for f in files {
                     eprintln!(
@@ -386,7 +390,7 @@ fn copy_files(
             if args.report_only {
                 println!("  {} A real run would stop: {message}", paint(WARN, "❗"));
             } else {
-                eprintln!("{} {message}", paint(ERROR, "❌ error:"));
+                eprintln!("{} {message}", ui::error_mark());
                 return ExitCode::FAILURE;
             }
         }
@@ -419,7 +423,7 @@ fn copy_files(
         match result {
             Ok(report) => Some(report),
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+                eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         }
@@ -627,7 +631,7 @@ fn copy_files(
         Err(e) => {
             eprintln!(
                 "{} could not write the reports: {}",
-                paint(ERROR, "❌ error:"),
+                ui::error_mark(),
                 ui::safe(e)
             );
             return ExitCode::FAILURE;
@@ -1124,7 +1128,7 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
         Err(e) => {
             eprintln!(
                 "{} could not read the game list: {}",
-                paint(ERROR, "❌ error:"),
+                ui::error_mark(),
                 ui::safe(e)
             );
             return None;
@@ -1134,7 +1138,7 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
     if list.entries.is_empty() {
         eprintln!(
             "{} the game list names no games. Write one title per line, e.g. `Quest`, or `snes/Quest` for one system.",
-            paint(ERROR, "❌ error:")
+            ui::error_mark()
         );
         return None;
     }
@@ -1149,7 +1153,7 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
             Some(game_list::retain(dats, &picked))
         }
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(&e));
+            eprintln!("{} {}", ui::error_mark(), ui::safe(&e));
             for u in &e.0 {
                 eprintln!(
                     "    line {}: {}  {}",

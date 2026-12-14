@@ -373,6 +373,11 @@ const REGIONS: &[&str] = &[
 ];
 
 /// `USA`, `Japan, USA`, `Europe, Brazil`.
+/// Whether `s` is a region momrom knows (`USA`, `Europe`, ...).
+pub fn is_region(s: &str) -> bool {
+    REGIONS.contains(&s)
+}
+
 fn is_region_list(s: &str) -> bool {
     !s.is_empty() && s.split(',').all(|r| REGIONS.contains(&r.trim()))
 }
@@ -425,10 +430,14 @@ fn is_language_list(s: &str) -> bool {
             let base_ok = base.len() == 2
                 && base.as_bytes()[0].is_ascii_uppercase()
                 && base.as_bytes()[1].is_ascii_lowercase();
+            // A country (`En-GB`) or a script (`Zh-Hant`), never a word
+            // such as Sega's card format in `(Ep-MyCard)`.
             let suffix_ok = parts.next().is_none_or(|suf| {
-                !suf.is_empty()
-                    && suf.as_bytes()[0].is_ascii_uppercase()
-                    && suf.bytes().all(|b| b.is_ascii_alphabetic())
+                let b = suf.as_bytes();
+                (b.len() == 2 && b.iter().all(u8::is_ascii_uppercase))
+                    || (b.len() == 4
+                        && b[0].is_ascii_uppercase()
+                        && b[1..].iter().all(u8::is_ascii_lowercase))
             });
             base_ok && suffix_ok
         })
@@ -740,6 +749,14 @@ mod tests {
         let t = NameTags::parse("4 Games on One Pak (Cartoon Movies) (USA)");
         assert_eq!(t.regions, ["USA"]);
         assert!(t.other.is_empty());
+    }
+
+    #[test]
+    fn a_card_format_is_not_a_language() {
+        let t = NameTags::parse("Game (Japan) (Ep-MyCard)");
+        assert!(t.languages.is_empty());
+        let t = NameTags::parse("Game (Taiwan) (Zh-Hant,En-GB)");
+        assert_eq!(t.languages, ["Zh-Hant", "En-GB"]);
     }
 
     #[test]

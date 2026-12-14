@@ -41,7 +41,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     let loaded = match read(&path, is_folder) {
         Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+            eprintln!("{} {}", ui::error_mark(), ui::safe(e));
             return None;
         }
     };
@@ -52,7 +52,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     if loaded.dats.is_empty() && !is_folder {
         eprintln!(
             "{} {}",
-            paint(ERROR, "❌ error:"),
+            ui::error_mark(),
             ui::safe(DatError::NoDatsFound { dir: path })
         );
         return None;
@@ -114,7 +114,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     }
     eprintln!(
         "{} no DATs to work with yet. Download them into {}, then run the same command again.",
-        paint(ERROR, "❌ error:"),
+        ui::error_mark(),
         ui::safe(folder.display())
     );
     None
@@ -356,7 +356,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
 /// error has been printed.
 fn choose_folder(input: &Path, output: &Path, interactive: bool) -> Option<PathBuf> {
     let error = |e: &dyn std::fmt::Display| {
-        eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
+        eprintln!("{} {}", ui::error_mark(), ui::safe(e));
     };
     let Some(suggested) = dat::default_dir(input) else {
         error(&"the input folder has no folder around it for the DATs; give one with --dat");
