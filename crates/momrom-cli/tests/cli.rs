@@ -50,7 +50,7 @@ fn without_dats_the_input_is_looked_at_and_its_pages_listed() {
     assert!(stdout.contains("op=daily"), "{stdout}");
     assert!(stdout.contains("redump.org/downloads"), "{stdout}");
     assert!(
-        stdout.contains("• Sony - PlayStation, and its BIOS DAT"),
+        stdout.contains("🔹 Sony - PlayStation, and its BIOS DAT"),
         "{stdout}"
     );
     assert!(!stdout.contains("Portable"), "{stdout}");
@@ -77,7 +77,10 @@ fn without_dats_and_nothing_placed_every_page_is_listed() {
     assert!(!out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("op=daily"), "{stdout}");
-    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
+    assert!(
+        stdout.contains("❓ Sony - PlayStation Portable"),
+        "{stdout}"
+    );
     assert!(stdout.contains("Sony - PlayStation Portable"), "{stdout}");
 }
 
@@ -125,15 +128,18 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     assert!(needed < probable && probable < discs, "{stdout}");
     assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
     assert!(stdout[discs..].contains("PSP"), "{stdout}");
-    assert!(stdout[discs..].contains("? PSP"), "{stdout}");
+    assert!(stdout[discs..].contains("❓ PSP"), "{stdout}");
     // The .sg file already brings No-Intro's pack, so cartridges get no line.
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
-    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
+    assert!(
+        stdout.contains("❓ Sony - PlayStation Portable"),
+        "{stdout}"
+    );
     // On Redump's page, the DATs that are needed come first.
     let needed = stdout
-        .find("• Sony - PlayStation, and its BIOS DAT")
+        .find("🔹 Sony - PlayStation, and its BIOS DAT")
         .unwrap();
-    let first_maybe = stdout.find("? Sony - PlayStation Portable").unwrap();
+    let first_maybe = stdout.find("❓ Sony - PlayStation Portable").unwrap();
     assert!(needed < first_maybe, "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
 }
@@ -160,7 +166,7 @@ fn without_dat_the_dats_folder_next_to_the_input_is_used() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(stdout.contains("dats"), "{stdout}");
-    assert!(stdout.contains("✓ SNES"), "{stdout}");
+    assert!(stdout.contains("✅ SNES"), "{stdout}");
     assert!(!stdout.contains("without a DAT"), "{stdout}");
 }
 
@@ -313,7 +319,7 @@ fn scanning_lists_only_files_that_could_not_be_read() {
     // error text, which the reports do not hold.
     assert_eq!(text.matches("broken.zip").count(), 1, "{text}");
     assert!(
-        text.contains("broken.zip  damaged or unsupported zip archive"),
+        text.contains("broken.zip\n       damaged or unsupported zip archive"),
         "{text}"
     );
     assert_eq!(
@@ -644,7 +650,7 @@ fn the_same_run_continues_and_a_folder_that_does_not_fit_is_refused() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("keep.txt  not part of this run"),
+            stderr.contains("keep.txt\n       not part of this run"),
             "{stderr}"
         );
     }
@@ -1052,7 +1058,7 @@ fn cartridge_dumps_that_cannot_be_placed_get_one_line() {
     let maybe = stdout
         .find("1 file (.rom) could be a cartridge dump.")
         .unwrap_or_else(|| panic!("{stdout}"));
-    assert!(stdout[maybe..].contains("? Cartridge systems"), "{stdout}");
+    assert!(stdout[maybe..].contains("❓ Cartridge systems"), "{stdout}");
     assert!(
         stdout.contains("Only if you have cartridge games."),
         "{stdout}"
@@ -1116,8 +1122,8 @@ fn with_the_pack_there_it_is_not_offered_again() {
         "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout.contains("✓ NES "), "{stdout}");
-    assert!(stdout.contains("✓ SNES "), "{stdout}");
+    assert!(stdout.contains("✅ NES "), "{stdout}");
+    assert!(stdout.contains("✅ SNES "), "{stdout}");
     assert!(!stdout.contains("op=daily"), "{stdout}");
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
     assert!(

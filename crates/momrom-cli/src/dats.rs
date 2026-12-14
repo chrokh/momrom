@@ -41,7 +41,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     let loaded = match read(&path, is_folder) {
         Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+            eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
             return None;
         }
     };
@@ -52,7 +52,7 @@ pub fn load(given: Option<&Path>, input: &Path, output: &Path) -> Option<Dats> {
     if loaded.dats.is_empty() && !is_folder {
         eprintln!(
             "{} {}",
-            paint(ERROR, "✗ error:"),
+            paint(ERROR, "❌ error:"),
             ui::safe(DatError::NoDatsFound { dir: path })
         );
         return None;
@@ -114,7 +114,7 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     }
     eprintln!(
         "{} no DATs to work with yet. Download them into {}, then run the same command again.",
-        paint(ERROR, "✗ error:"),
+        paint(ERROR, "❌ error:"),
         ui::safe(folder.display())
     );
     None
@@ -289,7 +289,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         paint(
             WARN,
             format!(
-                "⚠ {} not recognized. Some may be games for systems you have no DAT for.",
+                "❗ {} not recognized. Some may be games for systems you have no DAT for.",
                 ui::plural(matched.unknown.len(), "file was", "files were")
             )
         )
@@ -356,7 +356,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
 /// error has been printed.
 fn choose_folder(input: &Path, output: &Path, interactive: bool) -> Option<PathBuf> {
     let error = |e: &dyn std::fmt::Display| {
-        eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+        eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
     };
     let Some(suggested) = dat::default_dir(input) else {
         error(&"the input folder has no folder around it for the DATs; give one with --dat");
@@ -524,7 +524,7 @@ fn print_offer(guess: &Guess, offer: &Offer) {
             "  Very likely needed (some of your files have a file type or content that only these systems use):"
         );
         for n in sure {
-            line(n, INFO, "•");
+            line(n, INFO, "🔹");
         }
     }
     let probable = of(Tier::Probable);
@@ -534,7 +534,7 @@ fn print_offer(guess: &Guess, offer: &Offer) {
             "  Probably needed (some of your files are in folders named after these systems):"
         );
         for n in probable {
-            line(n, INFO, "•");
+            line(n, INFO, "🔹");
         }
     }
     let unplaced: usize = guess.unplaced.values().sum();
@@ -569,7 +569,7 @@ fn print_offer(guess: &Guess, offer: &Offer) {
             };
             println!("    {}", paint(DIM, text));
             for n in maybe {
-                line(n, DIM, "?");
+                line(n, DIM, "❓");
             }
         }
         if offer.maybe_cartridges {
@@ -595,7 +595,11 @@ fn print_offer(guess: &Guess, offer: &Offer) {
                     )
                 )
             );
-            println!("    {} {}", paint(DIM, "?"), paint(BOLD, CARTRIDGE_SYSTEMS));
+            println!(
+                "    {} {}",
+                paint(DIM, "❓"),
+                paint(BOLD, CARTRIDGE_SYSTEMS)
+            );
         }
     } else if unplaced > 0 {
         println!();
@@ -684,7 +688,7 @@ fn pages(offer: &Offer) -> Vec<Page> {
         let mut steps = Vec::new();
         if !sure.is_empty() {
             steps.push("Download the DAT of each of these systems:".to_string());
-            steps.extend(sure.iter().map(|s| line(s, "•")));
+            steps.extend(sure.iter().map(|s| line(s, "🔹")));
         }
         if !maybe.is_empty() {
             steps.push(if sure.is_empty() {
@@ -692,7 +696,7 @@ fn pages(offer: &Offer) -> Vec<Page> {
             } else {
                 "If you have games for any of these systems, download their DATs too:".to_string()
             });
-            steps.extend(maybe.iter().map(|s| line(s, "?")));
+            steps.extend(maybe.iter().map(|s| line(s, "❓")));
         }
         pages.push(Page {
             title: "Redump: one DAT per disc-based system".to_string(),
@@ -800,7 +804,7 @@ fn print_not_in_pack(offer: &Offer) {
         paint(
             WARN,
             format!(
-                "⚠ Your No-Intro zip has no DAT momrom can use for {}, so their games can't be recognized.",
+                "❗ Your No-Intro zip has no DAT momrom can use for {}, so their games can't be recognized.",
                 names.join(", ")
             )
         )
@@ -891,25 +895,25 @@ fn guide(
         match read(path, true) {
             Ok(new) => loaded = new,
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗"), ui::safe(e));
+                eprintln!("{} {}", paint(ERROR, "❌"), ui::safe(e));
                 continue;
             }
         }
         print_dats(path, &loaded);
         if first && loaded.dats.is_empty() {
-            println!("  {}", paint(WARN, "⚠ No DATs there yet."));
+            println!("  {}", paint(WARN, "❗ No DATs there yet."));
             continue;
         }
         let still = dat::needed(systems.iter().copied(), &loaded.dats);
         if still.is_empty() {
-            println!("  {}", paint(OK, "✓ Every DAT your input needs is there."));
+            println!("  {}", paint(OK, "✅ Every DAT your input needs is there."));
             println!();
             return loaded;
         }
         let names: Vec<String> = still.all().map(needed_name).collect();
         println!(
             "  {}",
-            paint(WARN, format!("⚠ Still missing: {}", names.join(", ")))
+            paint(WARN, format!("❗ Still missing: {}", names.join(", ")))
         );
         println!();
         println!("  {}", paint(BOLD, "What is left to do:"));
@@ -981,13 +985,13 @@ fn print_dats(path: &Path, loaded: &Loaded) {
         let file = files.join(" + ");
         let mut line = format!(
             "  {} {}   {counts}   {}",
-            paint(OK, "✓"),
+            paint(OK, "✅"),
             paint(BOLD, format!("{:<width$}", d.system.short_name())),
             paint(DIM, file),
         );
         if !d.warnings.is_empty() {
             let notes = ui::plural(d.warnings.len(), "note", "notes");
-            line.push_str(&format!("  {}", paint(WARN, format!("⚠ {notes}"))));
+            line.push_str(&format!("  {}", paint(WARN, format!("❗ {notes}"))));
         }
         println!("{line}");
     }
@@ -996,7 +1000,7 @@ fn print_dats(path: &Path, loaded: &Loaded) {
             "  {}",
             paint(
                 DIM,
-                "⚠ notes are small gaps in No-Intro's data that momrom works around."
+                "❗ notes are small gaps in No-Intro's data that momrom works around."
             )
         );
     }
@@ -1012,7 +1016,7 @@ fn print_dats(path: &Path, loaded: &Loaded) {
             paint(
                 WARN,
                 format!(
-                    "⚠ {}: this is the headered DAT, so files without a header are not recognized. The headerless DAT recognizes both.",
+                    "❗ {}: this is the headered DAT, so files without a header are not recognized. The headerless DAT recognizes both.",
                     d.system.short_name()
                 )
             )
@@ -1030,7 +1034,7 @@ fn print_dats(path: &Path, loaded: &Loaded) {
             paint(
                 WARN,
                 format!(
-                    "⚠ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted: put the decrypted DAT next to it to recognize those too.",
+                    "❗ {}: this is the encrypted DAT, so only encrypted files are recognized. Most collections are decrypted: put the decrypted DAT next to it to recognize those too.",
                     d.system.short_name()
                 )
             )
@@ -1043,7 +1047,7 @@ fn print_dats(path: &Path, loaded: &Loaded) {
     if loaded.unused_in_zips > 0 {
         println!(
             "  {} {}",
-            paint(DIM, "•"),
+            paint(DIM, "🔹"),
             paint(
                 DIM,
                 format!(
@@ -1057,7 +1061,7 @@ fn print_dats(path: &Path, loaded: &Loaded) {
         println!();
         println!(
             "  {} {}",
-            paint(DIM, "✗"),
+            paint(DIM, "❌"),
             paint(
                 DIM,
                 format!(
@@ -1072,7 +1076,11 @@ fn print_dats(path: &Path, loaded: &Loaded) {
                 .file_name()
                 .map(|f| ui::safe(f.to_string_lossy()))
                 .unwrap_or_default();
-            println!("    {}  {}", file, paint(DIM, ui::safe(s.short_reason())));
+            println!(
+                "     {}\n       {}",
+                file,
+                paint(DIM, ui::safe(s.short_reason()))
+            );
         }
     }
 }

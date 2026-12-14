@@ -122,7 +122,7 @@ fn main() -> ExitCode {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
             Ok(order) => ("1g1r", &a.common, Some(order), false, a.games.as_deref()),
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         },
@@ -134,7 +134,7 @@ fn main() -> ExitCode {
     // Before anything else, also with --report-only, so the user learns early
     // that a real run would stop.
     if let Err(e) = output::check_folders(&args.input, &args.output) {
-        eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+        eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
         return ExitCode::FAILURE;
     }
 
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
                     report
                 }
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             };
@@ -208,7 +208,7 @@ fn main() -> ExitCode {
             };
             eprintln!(
                 "{} 1g1r needs {what} you want, best first, e.g. {example}",
-                paint(ERROR, "✗ error:")
+                paint(ERROR, "❌ error:")
             );
             for (name, values) in known {
                 eprintln!("  {name} in your DATs: {}", ui::safe(values));
@@ -221,7 +221,7 @@ fn main() -> ExitCode {
             Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
                 Ok(r) => Some(r),
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             },
@@ -232,7 +232,7 @@ fn main() -> ExitCode {
             Some(given) => match select::resolve_languages(given, &loaded.dats) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             },
@@ -254,7 +254,7 @@ fn main() -> ExitCode {
                 report
             }
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         };
@@ -353,11 +353,11 @@ fn copy_files(
     let existing = match checked {
         Ok(existing) => existing,
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(&e));
+            eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(&e));
             if let output::FolderError::DoesNotFit { files, .. } = &e {
                 for f in files {
                     eprintln!(
-                        "    {}  {}",
+                        "     {}\n       {}",
                         ui::safe(f.path.display()),
                         paint(DIM, f.misfit.kind())
                     );
@@ -369,7 +369,7 @@ fn copy_files(
     if existing.files() > 0 {
         println!(
             "  {} {} ({}) already in the output from an earlier run",
-            paint(OK, "✓"),
+            paint(OK, "✅"),
             ui::plural(existing.files(), "file", "files"),
             ui::bytes(existing.bytes()),
         );
@@ -384,9 +384,9 @@ fn copy_files(
                 ui::bytes(space.available)
             );
             if args.report_only {
-                println!("  {} A real run would stop: {message}", paint(WARN, "⚠"));
+                println!("  {} A real run would stop: {message}", paint(WARN, "❗"));
             } else {
-                eprintln!("{} {message}", paint(ERROR, "✗ error:"));
+                eprintln!("{} {message}", paint(ERROR, "❌ error:"));
                 return ExitCode::FAILURE;
             }
         }
@@ -394,7 +394,7 @@ fn copy_files(
         // Not knowing is no reason to stop; a full disk still stops the copying.
         Err(e) => println!(
             "  {} could not check the free space: {}",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::safe(e)
         ),
     }
@@ -419,7 +419,7 @@ fn copy_files(
         match result {
             Ok(report) => Some(report),
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         }
@@ -446,7 +446,7 @@ fn copy_files(
     };
     println!(
         "  {} {} {verb} ({})",
-        paint(OK, "✓"),
+        paint(OK, "✅"),
         ui::plural(files, "file", "files"),
         ui::bytes(bytes)
     );
@@ -468,7 +468,7 @@ fn copy_files(
         };
         println!(
             "  {} {} {verb} by momrom (cue sheets that match the DAT, and playlists)",
-            paint(OK, "✓"),
+            paint(OK, "✅"),
             ui::plural(generated, "file", "files"),
         );
     }
@@ -484,7 +484,7 @@ fn copy_files(
     if followers > 0 {
         println!(
             "  {} {} {verb} with their discs, under the disc's name",
-            paint(OK, "✓"),
+            paint(OK, "✅"),
             ui::plural(followers, ".sbi file", ".sbi files"),
         );
     }
@@ -501,7 +501,7 @@ fn copy_files(
     if kept > 0 {
         println!(
             "  {} {} {verb} to {leftovers_folder} ({})",
-            paint(OK, "✓"),
+            paint(OK, "✅"),
             ui::plural(kept, "other file", "other files"),
             ui::bytes(kept_bytes)
         );
@@ -518,11 +518,15 @@ fn copy_files(
     if !failed.is_empty() {
         eprintln!(
             "  {} {} could not be copied:",
-            paint(ERROR, "✗"),
+            paint(ERROR, "❌"),
             ui::plural(failed.len(), "game", "games")
         );
         for (game, error) in &failed {
-            eprintln!("    {}  {}", ui::safe(game), paint(DIM, ui::safe(error)));
+            eprintln!(
+                "     {}\n       {}",
+                ui::safe(game),
+                paint(DIM, ui::safe(error))
+            );
         }
     }
 
@@ -545,21 +549,21 @@ fn copy_files(
     if !followers_failed.is_empty() {
         eprintln!(
             "  {} {} could not be copied with their discs:",
-            paint(ERROR, "✗"),
+            paint(ERROR, "❌"),
             ui::plural(followers_failed.len(), "file", "files")
         );
         for (name, error) in &followers_failed {
-            eprintln!("    {name}  {}", paint(DIM, ui::safe(error)));
+            eprintln!("     {name}\n       {}", paint(DIM, ui::safe(error)));
         }
     }
     if !not_kept.is_empty() {
         eprintln!(
             "  {} {} could not be copied to {leftovers_folder}:",
-            paint(ERROR, "✗"),
+            paint(ERROR, "❌"),
             ui::plural(not_kept.len(), "file", "files")
         );
         for (name, error) in &not_kept {
-            eprintln!("    {name}  {}", paint(DIM, ui::safe(error)));
+            eprintln!("     {name}\n       {}", paint(DIM, ui::safe(error)));
         }
     }
 
@@ -567,7 +571,7 @@ fn copy_files(
     if left_behind > 0 {
         println!(
             "  {} {} not in the output.",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::plural(left_behind, "other file is", "other files are"),
         );
         println!("    To copy them too, run the same command again with --copy-leftovers.");
@@ -583,7 +587,7 @@ fn copy_files(
         };
         println!(
             "  {} Every input file {state} in the output.",
-            paint(OK, "✓")
+            paint(OK, "✅")
         );
     }
 
@@ -605,17 +609,14 @@ fn copy_files(
                 "{}",
                 ui::heading("📄", "Reports", Some(&ui::safe(args.output.display())))
             );
-            let names: Vec<String> = paths
-                .iter()
-                .filter_map(|p| p.file_name())
-                .map(|f| ui::safe(f.to_string_lossy()))
-                .collect();
-            println!("  {}", names.join("   "));
+            for name in paths.iter().filter_map(|p| p.file_name()) {
+                println!("  {}", ui::safe(name.to_string_lossy()));
+            }
             if args.report_only {
                 println!();
                 println!(
                     "{} {}",
-                    paint(WARN, "⚠"),
+                    paint(WARN, "❗"),
                     paint(
                         BOLD,
                         "Report only: nothing was copied. Run the same command without --report-only to copy."
@@ -626,7 +627,7 @@ fn copy_files(
         Err(e) => {
             eprintln!(
                 "{} could not write the reports: {}",
-                paint(ERROR, "✗ error:"),
+                paint(ERROR, "❌ error:"),
                 ui::safe(e)
             );
             return ExitCode::FAILURE;
@@ -877,7 +878,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
     for ((none, name), line) in names.into_iter().zip(ui::columns(&rows)) {
         println!(
             "  {} {}   {}",
-            paint(if none { DIM } else { OK }, "✓"),
+            if none { "➖" } else { "✅" },
             paint(BOLD, name),
             line.trim_end()
         );
@@ -890,7 +891,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
         .collect();
     let mut lines = vec![(
         Some(ui::Cell::line(
-            "✓",
+            "✅",
             OK,
             identified.len(),
             "file identified",
@@ -902,7 +903,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
     if duplicates > 0 {
         lines.push((
             Some(ui::Cell::line(
-                "•",
+                "🔹",
                 INFO,
                 duplicates,
                 "duplicate",
@@ -917,7 +918,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
     if strays > 0 {
         lines.push((
             Some(ui::Cell::line(
-                "?",
+                "❓",
                 WARN,
                 strays,
                 "track of discs whose data track was not found",
@@ -930,7 +931,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
     if unknown > 0 {
         lines.push((
             Some(ui::Cell::line(
-                "?",
+                "❓",
                 WARN,
                 unknown,
                 "file not recognized",
@@ -977,7 +978,7 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
         let mut cache = Cache::load(p).unwrap_or_else(|e| {
             println!(
                 "  {} could not read the checksum cache {}: {}",
-                paint(WARN, "⚠"),
+                paint(WARN, "❗"),
                 ui::safe(p.display()),
                 ui::safe(e)
             );
@@ -1019,7 +1020,7 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
         progress.clear();
         println!(
             "  {} could not save the checksum cache {}: {}",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::safe(path.display()),
             ui::safe(e)
         );
@@ -1037,7 +1038,7 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
-    println!("  {} {summary}", paint(OK, "✓"));
+    println!("  {} {summary}", paint(OK, "✅"));
     // Files whose size (or stored CRC32) no DAT has are not read at all;
     // only those that could match are hashed, or taken from the cache.
     if !report.unread.is_empty() || report.from_cache > 0 {
@@ -1064,18 +1065,18 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
             .max(ui::count(report.unread.len()).len());
         for line in [checked, skipped] {
             let pad = width - line.find(' ').unwrap_or(0);
-            println!("    {}{line}", " ".repeat(pad));
+            println!("     {}{line}", " ".repeat(pad));
         }
     }
     if !report.problems.is_empty() {
         println!(
             "  {} {} could not be read:",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::plural(report.problems.len(), "file", "files")
         );
         for p in &report.problems {
             println!(
-                "    {}  {}",
+                "     {}\n       {}",
                 problem_name(input, p),
                 paint(DIM, ui::safe(&p.reason))
             );
@@ -1107,7 +1108,7 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
         Err(e) => {
             eprintln!(
                 "{} could not read the game list: {}",
-                paint(ERROR, "✗ error:"),
+                paint(ERROR, "❌ error:"),
                 ui::safe(e)
             );
             return None;
@@ -1117,7 +1118,7 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
     if list.entries.is_empty() {
         eprintln!(
             "{} the game list names no games. Write one title per line, e.g. `Quest`, or `snes/Quest` for one system.",
-            paint(ERROR, "✗ error:")
+            paint(ERROR, "❌ error:")
         );
         return None;
     }
@@ -1125,14 +1126,14 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
         Ok(picked) => {
             println!(
                 "  {} {} picked by {}",
-                paint(OK, "✓"),
+                paint(OK, "✅"),
                 ui::plural(picked.len(), "game", "games"),
                 ui::plural(list.entries.len(), "line", "lines"),
             );
             Some(game_list::retain(dats, &picked))
         }
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(&e));
+            eprintln!("{} {}", paint(ERROR, "❌ error:"), ui::safe(&e));
             for u in &e.0 {
                 eprintln!(
                     "    line {}: {}  {}",

@@ -13,7 +13,7 @@ pub const WARN: Style = AnsiColor::Yellow.on_default().bold();
 pub const ERROR: Style = AnsiColor::Red.on_default().bold();
 pub const INFO: Style = AnsiColor::Cyan.on_default().bold();
 
-/// Wrap `text` in `style`, e.g. `paint(OK, "✓")`.
+/// Wrap `text` in `style`, e.g. `paint(OK, "✅")`.
 pub fn paint(style: Style, text: impl std::fmt::Display) -> String {
     format!("{style}{text}{style:#}")
 }
@@ -83,7 +83,7 @@ impl Cell {
         }
     }
 
-    /// `✓ 8 files identified`: a mark in `mark_style`, then the number and
+    /// `✅ 8 files identified`: a mark in `mark_style`, then the number and
     /// its word.
     pub fn line(mark: &str, mark_style: Style, n: usize, one: &str, many: &str) -> Cell {
         Cell {
