@@ -818,7 +818,7 @@ fn print_totals(
         let is = if report_only { "would be" } else { "is" };
         for line in [
             format!("🟢 the best version {is} copied"),
-            format!("🟡 another version {is} copied (a better one is missing)"),
+            format!("🟡 the best version you have {is} copied (a better one is missing)"),
             format!("🟠 nothing {is} copied (only versions you left out were found)"),
             format!("🔴 nothing {is} copied (no version was found)"),
         ] {
