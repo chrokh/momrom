@@ -87,7 +87,7 @@ pub enum FolderError {
     /// The output folder holds files that this run would not write, or
     /// with other content, so it is not an earlier run of the same plan.
     #[error(
-        "the output folder {} holds {} that this run would not write, so it cannot continue there. momrom never overwrites or deletes files; choose a new folder, or move {} out of this one.",
+        "the output folder {} holds {} that this run would not write, so it cannot continue there. momrom never overwrites or deletes files other than its own reports; choose a new folder, or move {} out of this one.",
         path.display(),
         if files.len() == 1 { "a file".to_string() } else { format!("{} files", files.len()) },
         if files.len() == 1 { "it" } else { "them" }

@@ -101,12 +101,12 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En --games ha
 
 momrom picks the best version of each game among your files, exactly as without a list, and leaves everything else out. The reports only list the games on your list, so a game you don't have shows up as `not found`.
 
-- **Write the title without tags.** Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game.
-- **Whole titles only.** `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`: those are games of their own, and come along only if you write their title.
-- **A system is optional.** A line without one picks the game on every system you have a DAT for. `snes/Ball Game` picks only the SNES one. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
-- **Typos stop the run, with suggestions,** before your files are read. momrom never guesses, and it never changes your list.
-- **BIOS files come along for the systems of the games on your list**, so the handheld has what its games need, and nothing for systems it has no games of.
-- **Adding games later is easy.** Add lines and run the same command into the same folder: only the new games are copied. Removing a line makes the run stop, since momrom never deletes anything; use a new folder then.
+- **To include a game,** write its title without tags. Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game. Only whole titles count: `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`, which are games of their own.
+- **To pick a game on one system only,** put the system in front: `snes/Ball Game`. A line without one picks the game on every system you have a DAT for. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
+- **If you made a typo,** the run stops before your files are read and suggests titles that are close. momrom never guesses, and it never changes your list.
+- **BIOS files come along** for the systems of the games on your list, so the handheld has what its games need, and nothing for systems it has no games of.
+- **To add games later,** add lines to the list and run the same command into the same folder. Only the new games are copied.
+- **To remove a game,** take it off the list and run into a new folder. momrom never deletes anything from a folder it has filled (only its reports are replaced), so in the old folder the run stops and tells you which copy is no longer on the plan.
 
 ## Disc games
 
@@ -145,7 +145,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 - momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM and ZSO images that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
 - **A run that stopped can be continued.** If the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The same works after you add files to the input. The reports then cover everything, as if the run had never stopped.
-- If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only files it replaces.
+- If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only exception: every run, also with `--report-only`, writes its four `momrom-*.csv` reports over the old ones. Copy them somewhere else first if you want to compare runs.
 - There is no sync mode. To get a different result, such as other regions first, run it into a new folder.
 - The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`). A copy is always checked against the file itself, so the cache can never put a wrong file in your collection. If you think the cache is wrong anyway, `--no-cache` reads every file again and stores the fresh checksums in its place.
 - `--report-only` copies nothing and writes only the reports. If the folder already holds a collection and the new options would pick other files, it stops like a real run, and the old reports stay as they are.
