@@ -156,22 +156,33 @@ pub fn error_mark() -> String {
 }
 
 /// Words laid out in columns, like `ls`: filled top to bottom, then left
-/// to right, as many columns as fit in 80 characters after `indent`.
+/// to right, each column as wide as its widest word, as many columns as
+/// fit in 80 characters after `indent`.
 pub fn grid(items: &[String], indent: usize) -> Vec<String> {
-    if items.is_empty() {
-        return Vec::new();
-    }
-    let gap = 3;
-    let cell = items.iter().map(|i| width(i)).max().unwrap_or(0) + gap;
-    let columns = ((80 - indent.min(40)) / cell).max(1);
-    let rows = items.len().div_ceil(columns);
+    const GAP: usize = 3;
+    let room = 80 - indent.min(40);
+    // Each column as wide as its widest word; as many columns as fit.
+    let layout = |columns: usize| {
+        let rows = items.len().div_ceil(columns);
+        let widths: Vec<usize> = items
+            .chunks(rows.max(1))
+            .map(|column| column.iter().map(|i| width(i)).max().unwrap_or(0))
+            .collect();
+        (rows, widths)
+    };
+    let fits = |widths: &[usize]| widths.iter().sum::<usize>() + GAP * (widths.len() - 1) <= room;
+    let (rows, widths) = (1..=items.len())
+        .rev()
+        .map(layout)
+        .find(|(_, widths)| fits(widths))
+        .unwrap_or_else(|| layout(1));
     (0..rows)
         .map(|r| {
             let mut line = " ".repeat(indent);
-            for c in 0..columns {
+            for (c, w) in widths.iter().enumerate() {
                 if let Some(item) = items.get(c * rows + r) {
                     line.push_str(item);
-                    line.push_str(&" ".repeat(cell - width(item)));
+                    line.push_str(&" ".repeat(w - width(item) + GAP));
                 }
             }
             line.trim_end().to_string()
@@ -332,6 +343,18 @@ mod tests {
             .map(|l| anstream::adapter::strip_str(l).to_string())
             .collect();
         assert_eq!(lines, ["12 games   1 BIOS", " 1 game          "]);
+    }
+
+    #[test]
+    fn grid_fills_columns_like_ls() {
+        let items: Vec<String> = ["Ar", "Ca", "En (En-GB, En-US)", "Fi", "Ja"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(grid(&items, 2), ["  Ar   Ca   En (En-GB, En-US)   Fi   Ja"]);
+        let long: Vec<String> = (0..30).map(|i| format!("Region {i:02}")).collect();
+        let lines = grid(&long, 4);
+        assert!(lines.iter().all(|l| width(l) <= 80));
+        assert!(lines[0].starts_with("    Region 00   Region"));
     }
 
     #[test]
