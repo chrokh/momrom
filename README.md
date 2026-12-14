@@ -101,7 +101,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En --games ha
 
 momrom picks the best version of each game among your files, exactly as without a list, and leaves everything else out. The reports only list the games on your list, so a game you don't have shows up as `not found`.
 
-- **To write a game,** write its title without tags. Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game. Only whole titles count: `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`, which are games of their own.
+- **To include a game,** write its title without tags. Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game. Only whole titles count: `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`, which are games of their own.
 - **To pick a game on one system only,** put the system in front: `snes/Ball Game`. A line without one picks the game on every system you have a DAT for. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
 - **If you made a typo,** the run stops before your files are read and suggests titles that are close. momrom never guesses, and it never changes your list.
 - **BIOS files come along** for the systems of the games on your list, so the handheld has what its games need, and nothing for systems it has no games of.
