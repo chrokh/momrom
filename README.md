@@ -44,13 +44,13 @@ momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-roms ~/collection
 ```
 
-- **Identifies files by checksum**, not by filename, inside zip, 7z and rar archives and compressed disc images (CHD, ECM, CSO, ZSO) too.
-- **Uses No-Intro Parent/Clone DATs for cartridges and Redump DATs for discs.** You download them yourself. momrom tells you which ones you need.
-- **Opinionated, with few options.** Demos, betas, prototypes and the like are left out unless you ask for them with `--include`.
-- **You say which regions and languages you want, best first.** `1g1r` has no hidden defaults for them: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
-- **`clean` keeps everything by default.** Every region and language is copied; `--regions` and `--languages` only filter, they don't rank. Demos, betas and the like are still left out unless you `--include` them.
-- **Ready for your handheld.** Games are unpacked from their archives and copied into `roms/<system>/` under their names from the DAT, and BIOS files into `bios/`. This is the layout most handheld front ends use, so you can copy both folders straight to the SD card.
-- **`clean --copy-leftovers` leaves nothing behind.** Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so afterwards you can delete your messy folder.
+- **To have your files recognized,** you don't need to rename or unpack anything. momrom goes by checksum, not by name, also inside zip, 7z and rar archives and compressed disc images (CHD, ECM, CSO, ZSO).
+- **To know which DATs to get,** just run momrom. It uses No-Intro's Parent/Clone DATs for cartridges and Redump's DATs for discs, tells you which ones you need, and opens the download pages. The download itself is yours.
+- **To choose regions and languages,** list them best first. `1g1r` has no hidden defaults: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
+- **To keep every region and language,** use `clean`. It copies them all; there `--regions` and `--languages` only filter, they don't rank.
+- **To get demos, betas or prototypes too,** add them with `--include`. Both commands leave them out otherwise.
+- **To put the collection on a handheld,** copy `roms/` and `bios/` to its SD card. Games are unpacked and copied into `roms/<system>/` under their names from the DAT, and BIOS files into `bios/`, the layout most handheld front ends use.
+- **To delete your messy folder afterwards,** use `clean --copy-leftovers`. Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so nothing is lost.
 - **Supported systems:** 65 of them, every system on [Batocera's list](https://wiki.batocera.org/systems) that came out in 2004 or earlier, has a No-Intro or Redump DAT, and whose files momrom can read and check as they are. Cartridges: NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, 64DD, Nintendo DS, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600, 5200 and Jaguar, ColecoVision, Intellivision, Vectrex, Odyssey², Videopac+, Supervision, Channel F, Astrocade, VC 4000, Adventure Vision, CreatiVision, Arcadia 2001, PV-1000, Super Cassette Vision, Game Pocket Computer, Pico, Super A'can, Loopy, Satellaview, Sufami Turbo, V.Smile, Game.com, Gamate, Game Master, Mega Duck and GP32. Discs: PlayStation, PlayStation 2, PSP, Mega-CD, Saturn, PC Engine CD, PC-FX, Neo Geo CD, 3DO, Amiga CD32, Amiga CDTV, CD-i, Jaguar CD, FM Towns and GameCube. Newer systems are left out on purpose: their games are encrypted, and momrom never deals with keys.
 
 ## Getting started
@@ -80,9 +80,11 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 Some systems need a BIOS file, and emulators look for it in one `bios/` folder under a fixed name, such as `gba_bios.bin` for the Game Boy Advance or `scph5501.bin` for the PlayStation. These are the names libretro's cores (RetroArch) use, and front ends such as Batocera, Knulli, Recalbox and ROCKNIX use them too.
 
-momrom recognizes BIOS files in your folder by their checksum, like games, whatever they are called. `clean` copies every one of them, so you never lose a BIOS you had. `1g1r` copies those for the systems it copies games of (a CD add-on's BIOS counts for the CD system). When it can tell for certain which file an emulator looks for, the file gets that name (`bios/gba/gba_bios.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. Every BIOS goes in a folder for its system, so `bios/` stays tidy; on your device, move the files an emulator asks for up into its `bios/` folder. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
-
-For PlayStation BIOS files, add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
+- **To keep every BIOS you have,** use `clean`. momrom recognizes BIOS files by their checksum, like games, whatever they are called, and `clean` copies every one of them.
+- **To get only the BIOS files your games need,** use `1g1r`. It copies those for the systems it copies games of (a CD add-on's BIOS counts for the CD system).
+- **To find the files an emulator asks for,** look in `bios/<system>/`. When momrom can tell for certain which file an emulator looks for, the file gets that name (`bios/gba/gba_bios.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. On your device, move the named files up into its `bios/` folder. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
+- **To see what your device still lacks,** open `momrom-bios.csv` (see [Reports](#reports)).
+- **For PlayStation BIOS files,** add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
 
 ## A handful of games for a handheld
 
@@ -110,27 +112,27 @@ momrom picks the best version of each game among your files, exactly as without 
 
 ## Disc games
 
-PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. momrom treats them a little differently from cartridges:
+PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. Each game gets its own folder, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in your game list and the emulator can switch discs.
 
-- **Every file is needed.** A disc with a track missing can't be played, so it is left out (and listed as `incomplete`) unless you add `--include incomplete`. `1g1r` always prefers a complete version.
-- **Each game gets its own folder**, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in your game list and the emulator can switch discs.
-- **Missing or renamed cue sheets are fine.** A cue sheet only lists the track files by name, so momrom writes Redump's cue sheet itself, but only if it matches the checksum in the DAT exactly.
-- **CHD files work as they are.** momrom reads the tracks inside a `.chd` and checks each against the DAT. A disc found as a CHD is copied as that one file, with no cue sheet, since the CHD holds everything the emulator needs.
-- **ECM files are unpacked.** A `.bin.ecm` is a track with its error correction data stripped out to save space. No emulator can read it, so momrom rebuilds the original `.bin`, checks it against the DAT and copies that. You no longer need to run `unecm` first.
-- **`.sbi` files come along.** Some European games need a small `.sbi` file next to the disc, with the same name. If yours has the same name as the disc's files, momrom copies it with the disc, under the new name.
-- **PSP games are one `.iso` each.** They go straight into `roms/psp/`, with no folder of their own and no playlist, since PPSSPP reads the `.iso` directly. Compressed images work too: a `.cso` or a `.chd` is checked against the DAT by the `.iso` inside it and copied as it is, since PPSSPP reads both. A `.zso` is unpacked to the `.iso`, since not every front end reads it.
-- **Groups come from the names.** Redump DATs don't say which releases are the same game, so momrom groups them by title, ignoring regions, languages, revisions and the like (`group` in the reports). A game sold under different titles in different regions counts as two games.
+- **If a disc has a track missing,** it can't be played, so it is left out and listed as `incomplete`. To copy it anyway, add `--include incomplete`. `1g1r` always prefers a complete version. `momrom-incomplete.csv` says which files you lack.
+- **If your cue sheets are missing or renamed,** that's fine. A cue sheet only lists the track files by name, so momrom writes Redump's cue sheet itself, but only if it matches the checksum in the DAT exactly.
+- **If you have CHD files,** keep them as they are. momrom reads the tracks inside a `.chd` and checks each against the DAT. A disc found as a CHD is copied as that one file, with no cue sheet, since the CHD holds everything the emulator needs.
+- **If you have ECM files,** you no longer need to run `unecm` first. A `.bin.ecm` is a track with its error correction data stripped out to save space, and no emulator can read it, so momrom rebuilds the original `.bin`, checks it against the DAT and copies that.
+- **If a game needs an `.sbi` file,** as some European games do, keep it next to the disc with the same name as the disc's files. momrom copies it with the disc, under the new name.
+- **For PSP games,** each disc is one `.iso`, which goes straight into `roms/psp/`, with no folder of its own and no playlist, since PPSSPP reads the `.iso` directly. A `.cso` or a `.chd` is checked against the DAT by the `.iso` inside it and copied as it is, since PPSSPP reads both. A `.zso` is unpacked to the `.iso`, since not every front end reads it.
+- **If a game you expected as one shows up as two,** that is because Redump DATs don't say which releases are the same game. momrom groups them by title, ignoring regions, languages, revisions and the like (`group` in the reports), so a game sold under different titles in different regions counts as two games.
 
 `clean --copy-leftovers` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
 
 ## Reports
 
-The terminal only shows a summary. Every run also writes four spreadsheets (CSV files) into the output folder, so you can see exactly what happened. With `--report-only` they show what a real run would do, and read the same:
+The terminal only shows a summary. Every run also writes four spreadsheets (CSV files) into the output folder, so you can see exactly what happened. With `--report-only` they show what a real run would do, and read the same.
 
-- **`momrom-games.csv`** lists every game in your DATs: whether it goes into the collection, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found` to see what you are missing.
-- **`momrom-bios.csv`** does the same for the BIOS files in your DATs: whether each goes into the collection or is missing, where it went, and the name an emulator looks for it under (`gba_bios.bin`), also for the ones you don't have, so you can see what your device still lacks. In `1g1r`, a BIOS for a system you copy no games of is `not needed`.
-- **`momrom-files.csv`** lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
-- **`momrom-incomplete.csv`** lists, for every disc game you have only part of, each file that is missing, with its size and CRC32 from the DAT, so you know what to look for, and why: `not found` (nothing with that name or content), `differs` (you have a file with that name, but it is another dump) or `cue sheet not written` (all you lack is Redump's own cue sheet, which momrom cannot write for this disc).
+- **To see which games you have and which you are missing,** open `momrom-games.csv`. It lists every game in your DATs: whether it goes into the collection, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found`.
+- **To see which BIOS files you have,** open `momrom-bios.csv`. It lists the BIOS files in your DATs: whether each goes into the collection or is missing, where it went, and the name an emulator looks for it under (`gba_bios.bin`), also for the ones you don't have. In `1g1r`, a BIOS for a system you copy no games of is `not needed`.
+- **To find out what happened to one of your files,** open `momrom-files.csv`. It lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
+- **To complete a disc game you have only part of,** open `momrom-incomplete.csv`. It lists each missing file with its size and CRC32 from the DAT, so you know what to look for, and why it is missing: `not found` (nothing with that name or content), `differs` (you have a file with that name, but it is another dump) or `cue sheet not written` (all you lack is Redump's own cue sheet, which momrom cannot write for this disc).
+- **To compare two runs,** copy the reports somewhere else first. Every run, also with `--report-only`, writes new ones over the old.
 
 Every cell holds one value, so the files sort and filter well in any spreadsheet program.
 
@@ -144,11 +146,13 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 - Files found in zip, 7z and rar archives are unpacked, so each copy is the plain ROM.
 - momrom only writes copies, into a new or empty output folder, or one where it can pick up an earlier run (see below). The only files it writes itself are the reports, playlists for games on several discs, and cue sheets and decoded ECM and ZSO images that match the DAT byte for byte.
 - Copies are plain files: no hard links, symlinks or moves, so your collection keeps working even if you delete the originals.
-- **A run that stopped can be continued.** If the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The same works after you add files to the input. The reports then cover everything, as if the run had never stopped.
-- If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only exception: every run, also with `--report-only`, writes its four `momrom-*.csv` reports over the old ones. Copy them somewhere else first if you want to compare runs.
-- There is no sync mode. To get a different result, such as other regions first, run it into a new folder.
-- The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`). A copy is always checked against the file itself, so the cache can never put a wrong file in your collection. If you think the cache is wrong anyway, `--no-cache` reads every file again and stores the fresh checksums in its place.
-- `--report-only` copies nothing and writes only the reports. If the folder already holds a collection and the new options would pick other files, it stops like a real run, and the old reports stay as they are.
+- **To continue a run that stopped,** say because the disk filled up or your laptop went to sleep, run the same command again into the same folder. Before writing anything, momrom works out what the whole run would write and compares it with what is in the folder. Files that are already there with exactly the right content are kept, and only the rest is copied. The reports then cover everything, as if the run had never stopped.
+- **To add files you found later,** put them in the input and run the same command again into the same folder. Only what is new is copied.
+- If anything in the folder doesn't fit, momrom stops before writing and lists what doesn't fit. That could be a file from somewhere else, a copy cut short, or a file this run would not write (say, after changing `--regions`). momrom never overwrites or deletes a file to make room. Its own reports are the only files it replaces.
+- **To get a different result,** such as other regions first, run into a new folder. There is no sync mode, since it would mean deleting files from your collection.
+- The only thing momrom writes outside the output folder is a checksum cache, so the next run doesn't have to read every file again. It lives in your user cache folder (for example `~/.cache/momrom`). A copy is always checked against the file itself, so the cache can never put a wrong file in your collection.
+- **If you think the cache is wrong anyway,** add `--no-cache`. momrom then reads every file again and stores the fresh checksums in its place.
+- **To try other options on a finished collection,** use `--report-only` into a new folder. Into the old one it stops like a real run when the new options would pick other files, and the old reports stay as they are.
 
 ## What momrom does not do
 
