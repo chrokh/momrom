@@ -369,7 +369,7 @@ fn copy_files(
     if existing.files() > 0 {
         println!(
             "  {} {} ({}) already in the output from an earlier run",
-            paint(OK, "✅"),
+            paint(OK, "✓ "),
             ui::plural(existing.files(), "file", "files"),
             ui::bytes(existing.bytes()),
         );
@@ -446,7 +446,7 @@ fn copy_files(
     };
     println!(
         "  {} {} {verb} ({})",
-        paint(OK, "✅"),
+        paint(OK, "✓ "),
         ui::plural(files, "file", "files"),
         ui::bytes(bytes)
     );
@@ -468,7 +468,7 @@ fn copy_files(
         };
         println!(
             "  {} {} {verb} by momrom (cue sheets that match the DAT, and playlists)",
-            paint(OK, "✅"),
+            paint(OK, "✓ "),
             ui::plural(generated, "file", "files"),
         );
     }
@@ -484,7 +484,7 @@ fn copy_files(
     if followers > 0 {
         println!(
             "  {} {} {verb} with their discs, under the disc's name",
-            paint(OK, "✅"),
+            paint(OK, "✓ "),
             ui::plural(followers, ".sbi file", ".sbi files"),
         );
     }
@@ -501,7 +501,7 @@ fn copy_files(
     if kept > 0 {
         println!(
             "  {} {} {verb} to {leftovers_folder} ({})",
-            paint(OK, "✅"),
+            paint(OK, "✓ "),
             ui::plural(kept, "other file", "other files"),
             ui::bytes(kept_bytes)
         );
@@ -574,7 +574,7 @@ fn copy_files(
             paint(WARN, "❗"),
             ui::plural(left_behind, "other file is", "other files are"),
         );
-        println!("    To copy them too, run the same command again with --copy-leftovers.");
+        println!("     To copy them too, run the same command again with --copy-leftovers.");
     } else if choices.is_none()
         && failed.is_empty()
         && not_kept.is_empty()
@@ -587,7 +587,7 @@ fn copy_files(
         };
         println!(
             "  {} Every input file {state} in the output.",
-            paint(OK, "✅")
+            paint(OK, "✓ ")
         );
     }
 
@@ -894,7 +894,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
     for ((none, name), line) in names.into_iter().zip(ui::columns(&rows)) {
         println!(
             "  {} {}   {}",
-            if none { "➖" } else { "✅" },
+            paint(if none { DIM } else { OK }, "✓ "),
             paint(BOLD, name),
             line.trim_end()
         );
@@ -907,7 +907,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
         .collect();
     let mut lines = vec![(
         Some(ui::Cell::line(
-            "✅",
+            "✓",
             OK,
             identified.len(),
             "file identified",
@@ -1054,7 +1054,7 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
-    println!("  {} {summary}", paint(OK, "✅"));
+    println!("  {} {summary}", paint(OK, "✓ "));
     // Files whose size (or stored CRC32) no DAT has are not read at all;
     // only those that could match are hashed, or taken from the cache.
     if !report.unread.is_empty() || report.from_cache > 0 {
@@ -1142,7 +1142,7 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
         Ok(picked) => {
             println!(
                 "  {} {} picked by {}",
-                paint(OK, "✅"),
+                paint(OK, "✓ "),
                 ui::plural(picked.len(), "game", "games"),
                 ui::plural(list.entries.len(), "line", "lines"),
             );

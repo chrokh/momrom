@@ -13,7 +13,7 @@ pub const WARN: Style = AnsiColor::Yellow.on_default().bold();
 pub const ERROR: Style = AnsiColor::Red.on_default().bold();
 pub const INFO: Style = AnsiColor::Cyan.on_default().bold();
 
-/// Wrap `text` in `style`, e.g. `paint(OK, "✅")`.
+/// Wrap `text` in `style`, e.g. `paint(OK, "✓ ")`.
 pub fn paint(style: Style, text: impl std::fmt::Display) -> String {
     format!("{style}{text}{style:#}")
 }
@@ -83,7 +83,7 @@ impl Cell {
         }
     }
 
-    /// `✅ 8 files identified`: a mark in `mark_style`, then the number and
+    /// `✓ 8 files identified`: a mark in `mark_style`, then the number and
     /// its word.
     pub fn line(mark: &str, mark_style: Style, n: usize, one: &str, many: &str) -> Cell {
         Cell {
@@ -113,7 +113,7 @@ pub fn columns(rows: &[Vec<Option<Cell>>]) -> Vec<String> {
             if let Some(c) = cell {
                 number_width[i] = number_width[i].max(count(c.n).chars().count());
                 label_width[i] = label_width[i].max(c.label.chars().count());
-                mark_width[i] = mark_width[i].max(c.mark.chars().count());
+                mark_width[i] = mark_width[i].max(width(&c.mark));
             }
         }
     }
@@ -129,7 +129,8 @@ pub fn columns(rows: &[Vec<Option<Cell>>]) -> Vec<String> {
                             let style = if c.n == 0 { DIM } else { c.style };
                             let mut text = String::new();
                             if mw > 0 {
-                                let mark = format!("{:<mw$}", c.mark);
+                                let pad = mw - width(&c.mark);
+                                let mark = format!("{}{}", c.mark, " ".repeat(pad));
                                 text.push_str(&paint(c.mark_style, mark));
                                 text.push(' ');
                             }
@@ -146,6 +147,20 @@ pub fn columns(rows: &[Vec<Option<Cell>>]) -> Vec<String> {
             cells.join("   ")
         })
         .collect()
+}
+
+/// How many columns `text` takes in a terminal: emoji take two, other
+/// characters one. Enough for momrom's own marks and words.
+pub fn width(text: &str) -> usize {
+    text.chars()
+        .map(|c| {
+            if (c as u32) >= 0x1F000 || "✅❌❓❗➖".contains(c) {
+                2
+            } else {
+                1
+            }
+        })
+        .sum()
 }
 
 /// A status line that is redrawn in place. Only drawn when standard output

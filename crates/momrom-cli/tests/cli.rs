@@ -166,7 +166,7 @@ fn without_dat_the_dats_folder_next_to_the_input_is_used() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(stdout.contains("dats"), "{stdout}");
-    assert!(stdout.contains("✅ SNES"), "{stdout}");
+    assert!(stdout.contains("✓  SNES"), "{stdout}");
     assert!(!stdout.contains("without a DAT"), "{stdout}");
 }
 
@@ -1122,8 +1122,8 @@ fn with_the_pack_there_it_is_not_offered_again() {
         "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout.contains("✅ NES "), "{stdout}");
-    assert!(stdout.contains("✅ SNES "), "{stdout}");
+    assert!(stdout.contains("✓  NES "), "{stdout}");
+    assert!(stdout.contains("✓  SNES "), "{stdout}");
     assert!(!stdout.contains("op=daily"), "{stdout}");
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
     assert!(

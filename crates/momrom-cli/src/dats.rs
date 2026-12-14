@@ -906,7 +906,7 @@ fn guide(
         }
         let still = dat::needed(systems.iter().copied(), &loaded.dats);
         if still.is_empty() {
-            println!("  {}", paint(OK, "✅ Every DAT your input needs is there."));
+            println!("  {}", paint(OK, "✓  Every DAT your input needs is there."));
             println!();
             return loaded;
         }
@@ -985,7 +985,7 @@ fn print_dats(path: &Path, loaded: &Loaded) {
         let file = files.join(" + ");
         let mut line = format!(
             "  {} {}   {counts}   {}",
-            paint(OK, "✅"),
+            paint(OK, "✓ "),
             paint(BOLD, format!("{:<width$}", d.system.short_name())),
             paint(DIM, file),
         );
