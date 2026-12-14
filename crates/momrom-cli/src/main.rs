@@ -654,16 +654,22 @@ fn print_totals(
         .iter()
         .map(|o| ((o.dat, o.game), &o.status))
         .collect();
-    let bios: Vec<usize> = (0..dats.len())
-        .map(|i| {
-            outcomes
-                .iter()
-                .filter(|o| o.dat == i && dats[i].game(o.game).is_bios)
-                .filter(|o| matches!(o.status, Status::Copied))
-                .count()
-        })
-        .collect();
-    let any_bios = bios.iter().any(|&n| n > 0);
+    // BIOS files found per system: copied, and (in 1g1r, for a system it
+    // copies no game of) left out.
+    let bios_count = |want: fn(&Status) -> bool| -> Vec<usize> {
+        (0..dats.len())
+            .map(|i| {
+                outcomes
+                    .iter()
+                    .filter(|o| o.dat == i && dats[i].game(o.game).is_bios && want(&o.status))
+                    .count()
+            })
+            .collect()
+    };
+    let bios = bios_count(|s| matches!(s, Status::Copied));
+    let bios_skipped = bios_count(|s| matches!(s, Status::LeftOut(_) | Status::NotChosen(_)));
+    let any_bios = bios.iter().chain(&bios_skipped).any(|&n| n > 0);
+    let any_skipped = bios_skipped.iter().any(|&n| n > 0);
     let copied = if report_only { "to copy" } else { "copied" };
 
     // Per system: the numbers of each column, then the BIOS count.
@@ -741,6 +747,7 @@ fn print_totals(
         .map(|d| d.system.short_name().to_string())
         .collect();
     let mut bios = bios;
+    let mut bios_skipped = bios_skipped;
     if dats.len() > 1 {
         let width = numbers[0].len();
         numbers.push(
@@ -750,36 +757,45 @@ fn print_totals(
         );
         names.push("TOTAL".to_string());
         bios.push(bios.iter().sum());
+        bios_skipped.push(bios_skipped.iter().sum());
     }
-    let rows: Vec<Vec<Option<ui::Cell>>> = numbers
-        .iter()
-        .zip(&bios)
-        .map(|(n, &b)| {
-            let mut row: Vec<Option<ui::Cell>> = n
-                .iter()
-                .zip(&columns)
-                .enumerate()
-                .map(|(c, (&n, &(mark, label, style)))| {
-                    let label = if c == 0 && choices.is_none() {
-                        format!("{} {label}", if n == 1 { "game" } else { "games" })
-                    } else {
-                        label.to_string()
-                    };
-                    Some(ui::Cell {
-                        mark: mark.to_string(),
-                        mark_style: anstyle::Style::new(),
-                        n,
-                        label,
-                        style,
+    let rows: Vec<Vec<Option<ui::Cell>>> =
+        numbers
+            .iter()
+            .zip(bios.iter().zip(&bios_skipped))
+            .map(|(n, (&b, &skipped))| {
+                let mut row: Vec<Option<ui::Cell>> = n
+                    .iter()
+                    .zip(&columns)
+                    .enumerate()
+                    .map(|(c, (&n, &(mark, label, style)))| {
+                        let label = if c == 0 && choices.is_none() {
+                            format!("{} {label}", if n == 1 { "game" } else { "games" })
+                        } else {
+                            label.to_string()
+                        };
+                        Some(ui::Cell {
+                            mark: mark.to_string(),
+                            mark_style: anstyle::Style::new(),
+                            n,
+                            label,
+                            style,
+                        })
                     })
-                })
-                .collect();
-            if any_bios {
-                row.push((b > 0).then(|| ui::Cell::counted(b, "BIOS", "BIOS")));
-            }
-            row
-        })
-        .collect();
+                    .collect();
+                if any_bios {
+                    let found = b + skipped > 0;
+                    let label = format!("BIOS {copied}");
+                    row.push(found.then(|| ui::Cell::counted(b, &label, &label)));
+                    if any_skipped {
+                        row.push(found.then(|| {
+                            ui::Cell::counted(skipped, "BIOS not needed", "BIOS not needed")
+                        }));
+                    }
+                }
+                row
+            })
+            .collect();
     let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
     let lines = ui::columns(&rows);
     let total_at = (dats.len() > 1).then_some(dats.len());
