@@ -40,7 +40,7 @@ Games you would never want (only in regions you didn't pick, or only as betas an
 # Keep every verified file, just cleaned up and properly named:
 momrom clean --dat ~/dats ~/messy-roms ~/clean-roms
 
-# The same, plus every other file in leftovers/, so you can delete the messy folder:
+# The same, plus every file not in the collection in leftovers/, so you can delete the messy folder:
 momrom clean --dat ~/dats --copy-leftovers ~/messy-roms ~/clean-roms
 
 # Or one copy per game, picked from what you have:
