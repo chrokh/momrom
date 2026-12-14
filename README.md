@@ -11,7 +11,7 @@
 
 ## The problem
 
-You have a messy folder of ROMs: loose files, zips, 7z and rar archives and duplicates collected over the years, with names like `plumber3 (fixed).nes` and `space_game_final.zip`. momrom helps with two things.
+You have a messy folder of ROMs: loose files, zips, 7z and rar archives and duplicates collected over the years. momrom helps with two things.
 
 ### Clean up everything you have
 
@@ -47,9 +47,9 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 - **To have your files recognized,** you don't need to rename or unpack anything. momrom goes by checksum, not by name, also inside zip, 7z and rar archives and compressed disc images (CHD, ECM, CSO, ZSO).
 - **To know which DATs to get,** just run momrom. It uses No-Intro's Parent/Clone DATs for cartridges and Redump's DATs for discs, tells you which ones you need, and opens the download pages. The download itself is yours.
 - **To choose regions and languages,** list them best first. `1g1r` has no hidden defaults: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
-- **To keep every region and language,** use `clean`. It copies them all; there `--regions` and `--languages` only filter, they don't rank.
-- **To get demos, betas or prototypes too,** add them with `--include`. Both commands leave them out otherwise.
-- **To put the collection on a handheld,** copy `roms/` and `bios/` to its SD card. Games are unpacked and copied into `roms/<system>/` under their names from the DAT, and BIOS files into `bios/`, the layout most handheld front ends use.
+- **To keep every region and language,** use `clean` without `--regions` and `--languages`. If you add them to `clean`, it copies only the regions and languages you list, in no particular order, and leaves the rest out.
+- **To get demos, betas and the like too,** name them with `--include`, for example `--include beta,proto`. Both commands leave them out otherwise. The types are `demo`, `sample`, `kiosk`, `promo`, `beta`, `proto`, `program`, `test`, `enhancement-chip`, `unofficial` and `incomplete` (disc games with a file missing).
+- **To get a tidy folder,** use `clean`. Games are unpacked and copied into `roms/<system>/` under their names from the DAT, and BIOS files into `bios/<system>/`. The system folders have the names Batocera uses (`snes`, `megadrive`, `psx`, ...).
 - **To delete your messy folder afterwards,** use `clean --copy-leftovers`. Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so nothing is lost.
 - **Supported systems:** 65 of them, every system on [Batocera's list](https://wiki.batocera.org/systems) that came out in 2004 or earlier, has a No-Intro or Redump DAT, and whose files momrom can read and check as they are. Cartridges: NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, 64DD, Nintendo DS, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600, 5200 and Jaguar, ColecoVision, Intellivision, Vectrex, Odyssey², Videopac+, Supervision, Channel F, Astrocade, VC 4000, Adventure Vision, CreatiVision, Arcadia 2001, PV-1000, Super Cassette Vision, Game Pocket Computer, Pico, Super A'can, Loopy, Satellaview, Sufami Turbo, V.Smile, Game.com, Gamate, Game Master, Mega Duck and GP32. Discs: PlayStation, PlayStation 2, PSP, Mega-CD, Saturn, PC Engine CD, PC-FX, Neo Geo CD, 3DO, Amiga CD32, Amiga CDTV, CD-i, Jaguar CD, FM Towns and GameCube. Newer systems are left out on purpose: their games are encrypted, and momrom never deals with keys.
 
@@ -78,13 +78,12 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 ## BIOS files
 
-Some systems need a BIOS file, and emulators look for it in one `bios/` folder under a fixed name, such as `gba_bios.bin` for the Game Boy Advance or `scph5501.bin` for the PlayStation. These are the names libretro's cores (RetroArch) use, and front ends such as Batocera, Knulli, Recalbox and ROCKNIX use them too.
+momrom recognizes BIOS files by their checksum, like games, whatever they are called, and copies them into a folder for their system, `bios/<system>/`.
 
-- **To keep every BIOS you have,** use `clean`. momrom recognizes BIOS files by their checksum, like games, whatever they are called, and `clean` copies every one of them.
+- **To keep every BIOS you have,** use `clean`. It copies every one of them.
 - **To get only the BIOS files your games need,** use `1g1r`. It copies those for the systems it copies games of (a CD add-on's BIOS counts for the CD system).
-- **To find the files an emulator asks for,** look in `bios/<system>/`. When momrom can tell for certain which file an emulator looks for, the file gets that name (`bios/gba/gba_bios.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. On your device, move the named files up into its `bios/` folder. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
-- **To see what your device still lacks,** open `momrom-bios.csv` (see [Reports](#reports)).
-- **For PlayStation BIOS files,** add Redump's BIOS DAT (`Sony - PlayStation - BIOS Images`) next to the main one. momrom reads it along with the main DAT.
+- **To find a BIOS by the name emulators use,** look for that name in `bios/<system>/`. When momrom can tell for certain which file it is, the file gets the name libretro's cores use (`bios/gba/gba_bios.bin`, `bios/psx/scph5501.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
+- **To see which BIOS files you are missing,** open `momrom-bios.csv` (see [Reports](#reports)).
 
 ## A handful of games for a handheld
 
@@ -106,7 +105,7 @@ momrom picks the best version of each game among your files, exactly as without 
 - **To include a game,** write its title without tags. Case, punctuation and an article written first or last (`The Legend of Rocks`, `Legend of Rocks, The`) don't matter, and `Quest (USA)` works too. A version sold under another title, such as a Japanese one, counts as the same game. Only whole titles count: `Quest` never picks `Quest Collection` or `2 Games in 1 - Quest + Ball Game`, which are games of their own.
 - **To pick a game on one system only,** put the system in front: `snes/Ball Game`. A line without one picks the game on every system you have a DAT for. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
 - **If you made a typo,** the run stops before your files are read and suggests titles that are close. momrom never guesses, and it never changes your list.
-- **BIOS files come along** for the systems of the games on your list, so the handheld has what its games need, and nothing for systems it has no games of.
+- **BIOS files come along** for the systems of the games on your list, and none for other systems.
 - **To add games later,** add lines to the list and run the same command into the same folder. Only the new games are copied.
 - **To remove a game,** take it off the list and run into a new folder. momrom never deletes anything from a folder it has filled (only its reports are replaced), so in the old folder the run stops and tells you which copy is no longer on the plan.
 
