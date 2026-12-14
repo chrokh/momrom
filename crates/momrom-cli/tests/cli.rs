@@ -336,9 +336,8 @@ fn matching_reports_games_and_unknown_files() {
     // verifies it.
     let dat = DAT.replace(r#"size="4" crc="00000000""#, r#"size="4" crc="ed82cd11""#);
     let (text, _) = clean_scan_with("match", &dat, &[]);
-    assert!(text.contains("Matching"), "{text}");
+    assert!(text.contains("MATCHING"), "{text}");
     assert!(text.contains("1 of 1 game"), "{text}");
-    assert!(text.contains("1 version"), "{text}");
     assert!(text.contains("1 file identified"), "{text}");
     assert!(!text.contains("not recognized"), "{text}");
     // Results are games, not files.
@@ -349,7 +348,7 @@ fn matching_reports_games_and_unknown_files() {
 fn unknown_files_are_counted_not_listed() {
     let (text, _) = clean_scan("leftovers", &[]);
     assert!(text.contains("1 file not recognized"), "{text}");
-    assert!(text.contains("(see momrom-files.csv)"), "{text}");
+    assert!(text.contains("see momrom-files.csv"), "{text}");
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
 }
 
@@ -362,7 +361,8 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
     // The terminal gets totals; every DAT entry goes to the report.
     assert!(
-        run.stdout.contains("snes  1 copied · 1 missing"),
+        run.stdout
+            .contains("SNES   1 game copied   0 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -490,7 +490,8 @@ fn report_only_writes_only_the_reports() {
         run.stdout
     );
     assert!(
-        run.stdout.contains("snes  1 to copy · 1 missing"),
+        run.stdout
+            .contains("SNES   1 game to copy   0 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -549,7 +550,7 @@ fn filters_leave_out_versions() {
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 filtered out · 1 missing"),
+            .contains("SNES   0 games copied   1 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -561,7 +562,7 @@ fn filters_leave_out_versions() {
     let run = clean_run("filter-region", &matching_dat(), &["--regions", "europe"]);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 filtered out · 1 missing"),
+            .contains("SNES   0 games copied   1 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -572,7 +573,7 @@ fn filters_leave_out_versions() {
     let run = clean_run("filter-language", &dat, &["--languages", "fr"]);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 filtered out · 1 missing"),
+            .contains("SNES   0 games copied   1 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -693,7 +694,7 @@ fn a_second_run_uses_the_checksum_cache() {
     };
     let text = again(&[]);
     assert!(
-        text.contains("1 not read again (unchanged since the last run)"),
+        text.contains("1 from the cache (unchanged since the last run)"),
         "{text}"
     );
     let text = again(&["--no-cache"]);
@@ -701,7 +702,7 @@ fn a_second_run_uses_the_checksum_cache() {
     // Its fresh checksums are used by the next run.
     let text = again(&[]);
     assert!(
-        text.contains("1 not read again (unchanged since the last run)"),
+        text.contains("1 from the cache (unchanged since the last run)"),
         "{text}"
     );
 }
@@ -939,7 +940,7 @@ fn a_game_list_picks_only_the_games_on_it() {
     );
     // Other Game has no allowed version, but it is on the list: red.
     assert!(
-        run.stdout.contains("🟢 1  🟡 0  🟠 0  🔴 1"),
+        run.stdout.contains("🟢 1   🟡 0   🟠 0   🔴 1"),
         "{}",
         run.stdout
     );
@@ -1115,7 +1116,8 @@ fn with_the_pack_there_it_is_not_offered_again() {
         "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout.contains("2 DATs"), "{stdout}");
+    assert!(stdout.contains("✓ NES "), "{stdout}");
+    assert!(stdout.contains("✓ SNES "), "{stdout}");
     assert!(!stdout.contains("op=daily"), "{stdout}");
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
     assert!(

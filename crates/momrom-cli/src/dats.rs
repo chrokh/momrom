@@ -73,17 +73,16 @@ pub fn first_run(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loa
     let guess = guess_systems(input, matched);
     let offer = Offer::new(&guess, &[]);
     println!();
+    println!("{}", ui::heading("📥", "DATs needed", None));
     println!(
-        "{}",
+        "  {}",
         paint(BOLD, "momrom needs DATs to recognize your games.")
     );
     println!("  {}", paint(DIM, WHY_DATS));
     if !offer.every {
         println!();
-        println!(
-            "  momrom guessed which DATs you need from the names of your files (their file types and folders) and, for disc images with a file type that many systems share, from their first sectors."
-        );
-        print_offer(&guess, &offer, INFO, "•");
+        println!("  {GUESSED}");
+        print_offer(&guess, &offer);
     }
     let folder = dats.folder.as_deref()?;
     if interactive() {
@@ -250,6 +249,8 @@ fn print_unplaced(guess: &Guess) {
     );
 }
 
+const GUESSED: &str = "momrom guessed which DATs you need from the names of your files (their file types and folders) and, for disc images with a file type that many systems share, from their first sectors.";
+
 const WHY_DATS: &str = "momrom recognizes a game by its checksum, so it needs each system's DAT: a list of every known game and its checksums.";
 
 /// [`guess::systems_of`] with a progress line: it reads the start of
@@ -282,18 +283,21 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
         return None;
     }
     println!();
+    println!("{}", ui::heading("📥", "Missing DATs", None));
     println!(
-        "{}",
+        "  {}",
         paint(
             WARN,
             format!(
-                "⚠ {} not recognized. Some may be games for systems you have no DAT for.\n  momrom guessed which DATs you may need from the names of your files (their file types and folders) and, for disc images with a file type that many systems share, from their first sectors.",
+                "⚠ {} not recognized. Some may be games for systems you have no DAT for.",
                 ui::plural(matched.unknown.len(), "file was", "files were")
             )
         )
     );
     println!("  {}", paint(DIM, WHY_DATS));
-    print_offer(&guess, &offer, WARN, "✗");
+    println!();
+    println!("  {GUESSED}");
+    print_offer(&guess, &offer);
     let folder = dats.folder.as_deref().filter(|f| f.is_dir());
     match folder {
         Some(folder) if interactive() => {
@@ -331,7 +335,7 @@ pub fn missing(dats: &Dats, input: &Path, matched: &MatchReport) -> Option<Loade
                     paint(
                         DIM,
                         format!(
-                            "Put them in {}, then run the same command again.",
+                            "Put them in the DAT folder ({}), then run the same command again.",
                             ui::safe(f.display())
                         )
                     )
@@ -482,7 +486,7 @@ fn why(guess: &Guess, system: System) -> String {
 /// The DATs offered, in up to three parts: those the files' extensions
 /// show are needed, those only folder names point to, and the disc-based
 /// systems momrom cannot tell apart by name.
-fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) {
+fn print_offer(guess: &Guess, offer: &Offer) {
     let width = offer
         .needed
         .all()
@@ -520,7 +524,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
             "  Very likely needed (some of your files have a file type or content that only these systems use):"
         );
         for n in sure {
-            line(n, color, mark);
+            line(n, INFO, "•");
         }
     }
     let probable = of(Tier::Probable);
@@ -530,7 +534,7 @@ fn print_offer(guess: &Guess, offer: &Offer, color: anstyle::Style, mark: &str) 
             "  Probably needed (some of your files are in folders named after these systems):"
         );
         for n in probable {
-            line(n, WARN, "?");
+            line(n, INFO, "•");
         }
     }
     let unplaced: usize = guess.unplaced.values().sum();
@@ -944,18 +948,27 @@ fn open(target: &std::ffi::OsStr, folder: bool) {
 /// List the DATs read from `path`.
 fn print_dats(path: &Path, loaded: &Loaded) {
     println!(
-        "{}  {}",
-        paint(BOLD, "📚 DATs"),
-        paint(DIM, ui::safe(path.display()))
+        "{}",
+        ui::heading("📚", "DATs", Some(&ui::safe(path.display())))
     );
 
     let width = loaded
         .dats
         .iter()
-        .map(|d| d.system.short_name().len())
+        .map(|d| d.system.short_name().chars().count())
         .max()
         .unwrap_or(0);
-    for d in &loaded.dats {
+    let rows: Vec<Vec<Option<ui::Cell>>> = loaded
+        .dats
+        .iter()
+        .map(|d| {
+            vec![
+                Some(ui::Cell::counted(d.groups.len(), "game", "games")),
+                Some(ui::Cell::counted(d.games.len(), "version", "versions")),
+            ]
+        })
+        .collect();
+    for (d, counts) in loaded.dats.iter().zip(ui::columns(&rows)) {
         let mut files: Vec<String> = d
             .source
             .iter()
@@ -967,11 +980,9 @@ fn print_dats(path: &Path, loaded: &Loaded) {
         files.dedup();
         let file = files.join(" + ");
         let mut line = format!(
-            "  {} {}  {:>13}  {:>14}  {}",
+            "  {} {}   {counts}   {}",
             paint(OK, "✓"),
             paint(BOLD, format!("{:<width$}", d.system.short_name())),
-            ui::plural(d.groups.len(), "game", "games"),
-            ui::plural(d.games.len(), "version", "versions"),
             paint(DIM, file),
         );
         if !d.warnings.is_empty() {
@@ -1029,14 +1040,15 @@ fn print_dats(path: &Path, loaded: &Loaded) {
     if loaded.dats.is_empty() {
         println!("  {}", paint(DIM, "No DATs yet."));
     }
-    if !loaded.dats.is_empty() {
+    if loaded.unused_in_zips > 0 {
         println!(
-            "  {}",
+            "  {} {}",
+            paint(DIM, "•"),
             paint(
                 DIM,
                 format!(
-                    "Using {} for the systems momrom supports. Other DATs are not used.",
-                    ui::plural(dat_files(loaded), "DAT", "DATs")
+                    "{} in zip files not used (other systems, or other sets of files)",
+                    ui::plural(loaded.unused_in_zips, "other DAT", "other DATs")
                 )
             )
         );

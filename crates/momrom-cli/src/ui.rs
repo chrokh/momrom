@@ -51,6 +51,103 @@ pub fn bytes(n: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// A section heading: `📦 COPYING  out`, the title in capitals and bold,
+/// the path (if any) dimmed.
+pub fn heading(emoji: &str, title: &str, detail: Option<&str>) -> String {
+    let title = paint(BOLD, format!("{emoji} {}", title.to_uppercase()));
+    match detail {
+        Some(detail) => format!("{title}  {}", paint(DIM, detail)),
+        None => title,
+    }
+}
+
+/// One cell of [`columns`]: an optional mark in front, a number and the
+/// word after it (`🟢 12`, `4 games copied`).
+pub struct Cell {
+    pub mark: String,
+    pub mark_style: Style,
+    pub n: usize,
+    pub label: String,
+    pub style: Style,
+}
+
+impl Cell {
+    /// `4 games`: the word follows the number.
+    pub fn counted(n: usize, one: &str, many: &str) -> Cell {
+        Cell {
+            mark: String::new(),
+            mark_style: Style::new(),
+            n,
+            label: if n == 1 { one } else { many }.to_string(),
+            style: Style::new(),
+        }
+    }
+
+    /// `✓ 8 files identified`: a mark in `mark_style`, then the number and
+    /// its word.
+    pub fn line(mark: &str, mark_style: Style, n: usize, one: &str, many: &str) -> Cell {
+        Cell {
+            mark: mark.to_string(),
+            mark_style,
+            ..Cell::counted(n, one, many)
+        }
+    }
+
+    /// The same cell with `label` as its word.
+    pub fn with_label(self, label: String) -> Cell {
+        Cell { label, ..self }
+    }
+}
+
+/// Rows of cells, lined up: each column's numbers are right-aligned and
+/// its words padded, so the rows read as one block. A zero is dimmed, and
+/// so is its word. `None` leaves the cell blank. The last cell is padded
+/// too, so text after it lines up.
+pub fn columns(rows: &[Vec<Option<Cell>>]) -> Vec<String> {
+    let n_columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut number_width = vec![0; n_columns];
+    let mut label_width = vec![0; n_columns];
+    let mut mark_width = vec![0; n_columns];
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            if let Some(c) = cell {
+                number_width[i] = number_width[i].max(count(c.n).chars().count());
+                label_width[i] = label_width[i].max(c.label.chars().count());
+                mark_width[i] = mark_width[i].max(c.mark.chars().count());
+            }
+        }
+    }
+    rows.iter()
+        .map(|row| {
+            let cells: Vec<String> = (0..n_columns)
+                .map(|i| {
+                    let (nw, lw, mw) = (number_width[i], label_width[i], mark_width[i]);
+                    let full = nw + lw + usize::from(lw > 0) + mw + usize::from(mw > 0);
+                    match row.get(i).and_then(Option::as_ref) {
+                        None => " ".repeat(full),
+                        Some(c) => {
+                            let style = if c.n == 0 { DIM } else { c.style };
+                            let mut text = String::new();
+                            if mw > 0 {
+                                let mark = format!("{:<mw$}", c.mark);
+                                text.push_str(&paint(c.mark_style, mark));
+                                text.push(' ');
+                            }
+                            text.push_str(&paint(style, format!("{:>nw$}", count(c.n))));
+                            if lw > 0 {
+                                let label = format!(" {:<lw$}", c.label);
+                                text.push_str(&if c.n == 0 { paint(DIM, label) } else { label });
+                            }
+                            text
+                        }
+                    }
+                })
+                .collect();
+            cells.join("   ")
+        })
+        .collect()
+}
+
 /// A status line that is redrawn in place. Only drawn when standard output
 /// is a terminal, and at most ten times a second.
 pub struct ProgressLine {
@@ -173,6 +270,23 @@ mod tests {
         assert_eq!(safe("a\nb\rc\td"), "a\\nb\\rc\\td");
         assert_eq!(safe("a\u{9b}b"), "a\\u{9b}b");
         assert_eq!(safe("a\u{202e}b"), "a\\u{202e}b");
+    }
+
+    #[test]
+    fn columns_line_up_numbers_and_words() {
+        let rows = vec![
+            vec![
+                Some(Cell::counted(12, "game", "games")),
+                Some(Cell::counted(1, "BIOS", "BIOS")),
+            ],
+            vec![Some(Cell::counted(1, "game", "games")), None],
+        ];
+        // Not a terminal in tests, so no colors.
+        let lines: Vec<String> = columns(&rows)
+            .iter()
+            .map(|l| anstream::adapter::strip_str(l).to_string())
+            .collect();
+        assert_eq!(lines, ["12 games   1 BIOS", " 1 game          "]);
     }
 
     #[test]
