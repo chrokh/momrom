@@ -815,13 +815,15 @@ fn print_totals(
     }
     if choices.is_some() {
         println!();
-        println!(
-            "  {}",
-            paint(
-                DIM,
-                "🟢 best version found   🟡 a better version is missing   🟠 only left-out versions   🔴 not found"
-            )
-        );
+        let is = if report_only { "would be" } else { "is" };
+        for line in [
+            format!("🟢 the best version {is} copied"),
+            format!("🟡 another version {is} copied (a better one is missing)"),
+            format!("🟠 nothing {is} copied (only versions you left out were found)"),
+            format!("🔴 nothing {is} copied (no version was found)"),
+        ] {
+            println!("  {}", paint(DIM, line));
+        }
     }
 }
 

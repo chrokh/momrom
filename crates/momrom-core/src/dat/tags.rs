@@ -326,6 +326,7 @@ const REGIONS: &[&str] = &[
     "Colombia",
     "Peru",
     "UK",
+    "United Kingdom",
     "Ireland",
     "France",
     "Germany",
@@ -369,6 +370,7 @@ const REGIONS: &[&str] = &[
     "South Africa",
     "United Arab Emirates",
     "Saudi Arabia",
+    "Export",
     "Unknown",
 ];
 
