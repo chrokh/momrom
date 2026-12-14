@@ -12,7 +12,7 @@ use momrom_core::TrafficLight;
 use momrom_core::dat::{self, Dat, ExcludableType};
 use momrom_core::game_list::{self, GameList};
 use momrom_core::matching::{self, Index, MatchReport};
-use momrom_core::output::{self, Plan, Status, Totals, WriteEvent};
+use momrom_core::output::{self, Plan, Status, WriteEvent};
 use momrom_core::scan::{self, Cache, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport};
 use momrom_core::select::{self, Criterion, Filter, GroupChoice, Ranking};
 
@@ -122,19 +122,19 @@ fn main() -> ExitCode {
         Command::OneGameOneRom(a) => match select::priority_order(&a.priority) {
             Ok(order) => ("1g1r", &a.common, Some(order), false, a.games.as_deref()),
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         },
         Command::Clean(a) => ("clean", &a.common, None, a.copy_leftovers, None),
     };
-    println!("{}", paint(BOLD, format!("momrom {name}")));
+    println!("{}", paint(BOLD, format!("MOMROM {}", name.to_uppercase())));
     println!();
 
     // Before anything else, also with --report-only, so the user learns early
     // that a real run would stop.
     if let Err(e) = output::check_folders(&args.input, &args.output) {
-        eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+        eprintln!("{} {}", ui::error_mark(), ui::safe(e));
         return ExitCode::FAILURE;
     }
 
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
                     report
                 }
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             };
@@ -183,16 +183,15 @@ fn main() -> ExitCode {
         // user's call: there are no defaults. Checked once the DATs are read,
         // so the error can list what they contain, but before scanning.
         if order.is_some() && (args.regions.is_none() || args.languages.is_none()) {
-            let list = |set: std::collections::BTreeSet<String>| {
-                set.into_iter().collect::<Vec<_>>().join(", ")
-            };
+            let list =
+                |set: std::collections::BTreeSet<String>| set.into_iter().collect::<Vec<_>>();
             let (what, example, known) = match (&args.regions, &args.languages) {
                 (None, None) => (
                     "the regions and languages",
                     "--regions Europe,USA,World --languages Sv,En",
                     vec![
                         ("Regions", list(dat::regions_in(&loaded.dats))),
-                        ("Languages", select::language_list(&loaded.dats).join(", ")),
+                        ("Languages", select::language_list(&loaded.dats)),
                     ],
                 ),
                 (None, _) => (
@@ -203,15 +202,20 @@ fn main() -> ExitCode {
                 _ => (
                     "the languages",
                     "--languages Sv,En",
-                    vec![("Languages", select::language_list(&loaded.dats).join(", "))],
+                    vec![("Languages", select::language_list(&loaded.dats))],
                 ),
             };
             eprintln!(
                 "{} 1g1r needs {what} you want, best first, e.g. {example}",
-                paint(ERROR, "✗ error:")
+                ui::error_mark()
             );
             for (name, values) in known {
-                eprintln!("  {name} in your DATs: {}", ui::safe(values));
+                let values: Vec<String> = values.iter().map(ui::safe).collect();
+                eprintln!();
+                eprintln!("  {}", paint(BOLD, format!("{name} in your DATs:")));
+                for line in ui::grid(&values, 4) {
+                    eprintln!("{line}");
+                }
             }
             return ExitCode::FAILURE;
         }
@@ -221,7 +225,7 @@ fn main() -> ExitCode {
             Some(regions) => match dat::resolve_regions(regions, &loaded.dats) {
                 Ok(r) => Some(r),
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             },
@@ -232,7 +236,7 @@ fn main() -> ExitCode {
             Some(given) => match select::resolve_languages(given, &loaded.dats) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                    eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                     return ExitCode::FAILURE;
                 }
             },
@@ -254,7 +258,7 @@ fn main() -> ExitCode {
                 report
             }
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         };
@@ -332,16 +336,11 @@ fn copy_files(
     plan: &Plan,
     choices: Option<&[GroupChoice]>,
 ) -> ExitCode {
-    let title = if args.report_only {
-        "📄 Report only (nothing is copied)"
-    } else {
-        "📦 Copying"
-    };
-    println!(
-        "{}  {}",
-        paint(BOLD, title),
-        paint(DIM, ui::safe(args.output.display()))
-    );
+    let mut detail = ui::safe(args.output.display());
+    if args.report_only {
+        detail.push_str("  (report only: nothing is copied)");
+    }
+    println!("{}", ui::heading("📦", "Copying", Some(&detail)));
 
     // Whether the output folder fits this run: empty, or an earlier run of
     // the same plan that can be continued. Before anything is written, also
@@ -358,18 +357,14 @@ fn copy_files(
     let existing = match checked {
         Ok(existing) => existing,
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(&e));
+            eprintln!("{} {}", ui::error_mark(), ui::safe(&e));
             if let output::FolderError::DoesNotFit { files, .. } = &e {
-                const SHOWN: usize = 20;
-                for f in files.iter().take(SHOWN) {
+                for f in files {
                     eprintln!(
-                        "    {}  {}",
+                        "     {}\n       {}",
                         ui::safe(f.path.display()),
                         paint(DIM, f.misfit.kind())
                     );
-                }
-                if files.len() > SHOWN {
-                    eprintln!("    … and {} more", ui::count(files.len() - SHOWN));
                 }
             }
             return ExitCode::FAILURE;
@@ -378,7 +373,7 @@ fn copy_files(
     if existing.files() > 0 {
         println!(
             "  {} {} ({}) already in the output from an earlier run",
-            paint(OK, "✓"),
+            paint(OK, "✓ "),
             ui::plural(existing.files(), "file", "files"),
             ui::bytes(existing.bytes()),
         );
@@ -393,9 +388,9 @@ fn copy_files(
                 ui::bytes(space.available)
             );
             if args.report_only {
-                println!("  {} A real run would stop: {message}", paint(WARN, "⚠"));
+                println!("  {} A real run would stop: {message}", paint(WARN, "❗"));
             } else {
-                eprintln!("{} {message}", paint(ERROR, "✗ error:"));
+                eprintln!("{} {message}", ui::error_mark());
                 return ExitCode::FAILURE;
             }
         }
@@ -403,7 +398,7 @@ fn copy_files(
         // Not knowing is no reason to stop; a full disk still stops the copying.
         Err(e) => println!(
             "  {} could not check the free space: {}",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::safe(e)
         ),
     }
@@ -428,62 +423,15 @@ fn copy_files(
         match result {
             Ok(report) => Some(report),
             Err(e) => {
-                eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(e));
+                eprintln!("{} {}", ui::error_mark(), ui::safe(e));
                 return ExitCode::FAILURE;
             }
         }
     };
     let outcomes = output::outcomes(dats, scan, matched, plan, written.as_ref());
 
-    let copied = if args.report_only {
-        "to copy"
-    } else {
-        "copied"
-    };
-    let width = dats
-        .iter()
-        .map(|d| output::system_folder(d).len())
-        .max()
-        .unwrap_or(0);
-    for (i, d) in dats.iter().enumerate() {
-        let system = paint(BOLD, format!("{:<width$}", output::system_folder(d)));
-        if let Some(choices) = choices {
-            let count = |light| {
-                choices
-                    .iter()
-                    .filter(|c| c.dat == i && c.light == light)
-                    .count()
-            };
-            let parts = [
-                (TrafficLight::Green, "🟢", OK),
-                (TrafficLight::Yellow, "🟡", WARN),
-                (TrafficLight::Orange, "🟠", WARN),
-                (TrafficLight::Red, "🔴", DIM),
-            ]
-            .map(|(light, dot, style)| format!("{dot} {}", paint(style, ui::count(count(light)))));
-            println!("  {system}  {}", parts.join("  "));
-            continue;
-        }
-        let t = Totals::of(outcomes.iter().filter(|o| o.dat == i));
-        let mut parts = vec![format!("{} {copied}", ui::count(t.copied))];
-        if t.left_out > 0 {
-            parts.push(format!("{} filtered out", ui::count(t.left_out)));
-        }
-        if t.failed > 0 {
-            parts.push(paint(ERROR, format!("{} failed", ui::count(t.failed))));
-        }
-        parts.push(format!("{} missing", ui::count(t.missing)));
-        println!("  {system}  {}", parts.join(" · "));
-    }
-    if choices.is_some() {
-        println!(
-            "  {}",
-            paint(
-                DIM,
-                "🟢 best version found · 🟡 a better version is missing · 🟠 only left-out versions · 🔴 not found"
-            )
-        );
-    }
+    print_totals(dats, &outcomes, choices, args.report_only);
+    println!();
 
     let (files, bytes) = match &written {
         Some(r) => (r.copied, r.bytes),
@@ -502,7 +450,7 @@ fn copy_files(
     };
     println!(
         "  {} {} {verb} ({})",
-        paint(OK, "✓"),
+        paint(OK, "✓ "),
         ui::plural(files, "file", "files"),
         ui::bytes(bytes)
     );
@@ -524,7 +472,7 @@ fn copy_files(
         };
         println!(
             "  {} {} {verb} by momrom (cue sheets that match the DAT, and playlists)",
-            paint(OK, "✓"),
+            paint(OK, "✓ "),
             ui::plural(generated, "file", "files"),
         );
     }
@@ -540,7 +488,7 @@ fn copy_files(
     if followers > 0 {
         println!(
             "  {} {} {verb} with their discs, under the disc's name",
-            paint(OK, "✓"),
+            paint(OK, "✓ "),
             ui::plural(followers, ".sbi file", ".sbi files"),
         );
     }
@@ -557,7 +505,7 @@ fn copy_files(
     if kept > 0 {
         println!(
             "  {} {} {verb} to {leftovers_folder} ({})",
-            paint(OK, "✓"),
+            paint(OK, "✓ "),
             ui::plural(kept, "other file", "other files"),
             ui::bytes(kept_bytes)
         );
@@ -572,13 +520,17 @@ fn copy_files(
         })
         .collect();
     if !failed.is_empty() {
-        println!(
+        eprintln!(
             "  {} {} could not be copied:",
-            paint(ERROR, "✗"),
+            paint(ERROR, "❌"),
             ui::plural(failed.len(), "game", "games")
         );
         for (game, error) in &failed {
-            println!("    {}  {}", ui::safe(game), paint(DIM, ui::safe(error)));
+            eprintln!(
+                "     {}\n       {}",
+                ui::safe(game),
+                paint(DIM, ui::safe(error))
+            );
         }
     }
 
@@ -599,23 +551,23 @@ fn copy_files(
         .map(|f| (kept_name(&args.input, &f.copy.from), f.error.to_string()))
         .collect();
     if !followers_failed.is_empty() {
-        println!(
+        eprintln!(
             "  {} {} could not be copied with their discs:",
-            paint(ERROR, "✗"),
+            paint(ERROR, "❌"),
             ui::plural(followers_failed.len(), "file", "files")
         );
         for (name, error) in &followers_failed {
-            println!("    {name}  {}", paint(DIM, ui::safe(error)));
+            eprintln!("     {name}\n       {}", paint(DIM, ui::safe(error)));
         }
     }
     if !not_kept.is_empty() {
-        println!(
+        eprintln!(
             "  {} {} could not be copied to {leftovers_folder}:",
-            paint(ERROR, "✗"),
+            paint(ERROR, "❌"),
             ui::plural(not_kept.len(), "file", "files")
         );
         for (name, error) in &not_kept {
-            println!("    {name}  {}", paint(DIM, ui::safe(error)));
+            eprintln!("     {name}\n       {}", paint(DIM, ui::safe(error)));
         }
     }
 
@@ -623,10 +575,10 @@ fn copy_files(
     if left_behind > 0 {
         println!(
             "  {} {} not in the output.",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::plural(left_behind, "other file is", "other files are"),
         );
-        println!("    To copy them too, run the same command again with --copy-leftovers.");
+        println!("     To copy them too, run the same command again with --copy-leftovers.");
     } else if choices.is_none()
         && failed.is_empty()
         && not_kept.is_empty()
@@ -639,7 +591,7 @@ fn copy_files(
         };
         println!(
             "  {} Every input file {state} in the output.",
-            paint(OK, "✓")
+            paint(OK, "✓ ")
         );
     }
 
@@ -656,20 +608,30 @@ fn copy_files(
         written.as_ref().unwrap_or(&planned),
     ) {
         Ok(paths) => {
-            for path in paths {
-                println!("  📄 {}", ui::safe(path.display()));
+            println!();
+            println!(
+                "{}",
+                ui::heading("📄", "Reports", Some(&ui::safe(args.output.display())))
+            );
+            for name in paths.iter().filter_map(|p| p.file_name()) {
+                println!("  {}", ui::safe(name.to_string_lossy()));
             }
             if args.report_only {
+                println!();
                 println!(
-                    "  {} Report only: nothing was copied. Run the same command without --report-only to copy.",
-                    paint(WARN, "⚠")
+                    "{} {}",
+                    paint(WARN, "❗"),
+                    paint(
+                        BOLD,
+                        "Report only: nothing was copied. Run the same command without --report-only to copy."
+                    )
                 );
             }
         }
         Err(e) => {
             eprintln!(
                 "{} could not write the reports: {}",
-                paint(ERROR, "✗ error:"),
+                ui::error_mark(),
                 ui::safe(e)
             );
             return ExitCode::FAILURE;
@@ -679,6 +641,189 @@ fn copy_files(
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// One line per system: in `1g1r` its traffic lights, in `clean` its
+/// games by what happened to them, both with the BIOS files copied. With
+/// more than one system, a line with the totals follows.
+fn print_totals(
+    dats: &[Dat],
+    outcomes: &[output::Outcome],
+    choices: Option<&[GroupChoice]>,
+    report_only: bool,
+) {
+    use std::collections::HashMap;
+    let status: HashMap<(usize, dat::GameId), &Status> = outcomes
+        .iter()
+        .map(|o| ((o.dat, o.game), &o.status))
+        .collect();
+    // BIOS files found per system: copied, and (in 1g1r, for a system it
+    // copies no game of) left out.
+    let bios_count = |want: fn(&Status) -> bool| -> Vec<usize> {
+        (0..dats.len())
+            .map(|i| {
+                outcomes
+                    .iter()
+                    .filter(|o| o.dat == i && dats[i].game(o.game).is_bios && want(&o.status))
+                    .count()
+            })
+            .collect()
+    };
+    let bios = bios_count(|s| matches!(s, Status::Copied));
+    let bios_skipped = bios_count(|s| matches!(s, Status::LeftOut(_) | Status::NotChosen(_)));
+    let any_bios = bios.iter().chain(&bios_skipped).any(|&n| n > 0);
+    let any_skipped = bios_skipped.iter().any(|&n| n > 0);
+    let copied = if report_only { "to copy" } else { "copied" };
+
+    // Per system: the numbers of each column, then the BIOS count.
+    let mut numbers: Vec<Vec<usize>> = Vec::new();
+    let columns: Vec<(&str, &str, anstyle::Style)> = match choices {
+        Some(choices) => {
+            let lights = [
+                (TrafficLight::Green, "🟢", OK),
+                (TrafficLight::Yellow, "🟡", WARN),
+                (TrafficLight::Orange, "🟠", WARN),
+                (TrafficLight::Red, "🔴", ERROR),
+            ];
+            for i in 0..dats.len() {
+                numbers.push(
+                    lights
+                        .iter()
+                        .map(|(light, _, _)| {
+                            choices
+                                .iter()
+                                .filter(|c| c.dat == i && c.light == *light)
+                                .count()
+                        })
+                        .collect(),
+                );
+            }
+            lights
+                .iter()
+                .map(|(_, dot, style)| (*dot, "", *style))
+                .collect()
+        }
+        None => {
+            let mut any_failed = false;
+            for (i, d) in dats.iter().enumerate() {
+                // A game counts once: copied if any version was, otherwise
+                // failed, filtered out or missing.
+                let mut n = [0; 4];
+                for group in d.groups.iter().filter(|g| !d.game(g.parent).is_bios) {
+                    let of = |want: fn(&Status) -> bool| {
+                        group
+                            .members
+                            .iter()
+                            .any(|g| status.get(&(i, *g)).is_some_and(|s| want(s)))
+                    };
+                    let k = if of(|s| matches!(s, Status::Copied)) {
+                        0
+                    } else if of(|s| matches!(s, Status::Failed(_))) {
+                        1
+                    } else if of(|s| matches!(s, Status::LeftOut(_))) {
+                        2
+                    } else {
+                        3
+                    };
+                    n[k] += 1;
+                }
+                any_failed |= n[1] > 0;
+                numbers.push(n.to_vec());
+            }
+            let mut all = vec![
+                ("", copied, OK),
+                ("", "failed", ERROR),
+                ("", "filtered out", WARN),
+                ("", "missing", DIM),
+            ];
+            if !any_failed {
+                all.remove(1);
+                for n in &mut numbers {
+                    n.remove(1);
+                }
+            }
+            all
+        }
+    };
+    let mut names: Vec<String> = dats
+        .iter()
+        .map(|d| d.system.short_name().to_string())
+        .collect();
+    let mut bios = bios;
+    let mut bios_skipped = bios_skipped;
+    if dats.len() > 1 {
+        let width = numbers[0].len();
+        numbers.push(
+            (0..width)
+                .map(|c| numbers.iter().map(|n| n[c]).sum())
+                .collect(),
+        );
+        names.push("TOTAL".to_string());
+        bios.push(bios.iter().sum());
+        bios_skipped.push(bios_skipped.iter().sum());
+    }
+    let rows: Vec<Vec<Option<ui::Cell>>> =
+        numbers
+            .iter()
+            .zip(bios.iter().zip(&bios_skipped))
+            .map(|(n, (&b, &skipped))| {
+                let mut row: Vec<Option<ui::Cell>> = n
+                    .iter()
+                    .zip(&columns)
+                    .enumerate()
+                    .map(|(c, (&n, &(mark, label, style)))| {
+                        let label = if c == 0 && choices.is_none() {
+                            format!("{} {label}", if n == 1 { "game" } else { "games" })
+                        } else {
+                            label.to_string()
+                        };
+                        Some(ui::Cell {
+                            mark: mark.to_string(),
+                            mark_style: anstyle::Style::new(),
+                            n,
+                            label,
+                            style,
+                        })
+                    })
+                    .collect();
+                if any_bios {
+                    let found = b + skipped > 0;
+                    let label = format!("BIOS {copied}");
+                    row.push(found.then(|| ui::Cell::counted(b, &label, &label)));
+                    if any_skipped {
+                        row.push(found.then(|| {
+                            ui::Cell::counted(skipped, "BIOS not needed", "BIOS not needed")
+                        }));
+                    }
+                }
+                row
+            })
+            .collect();
+    let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    let lines = ui::columns(&rows);
+    let total_at = (dats.len() > 1).then_some(dats.len());
+    for (i, (name, line)) in names.iter().zip(lines).enumerate() {
+        if Some(i) == total_at {
+            println!("  {}", paint(DIM, "─".repeat(width)));
+        }
+        println!(
+            "  {}   {}",
+            paint(BOLD, format!("{name:<width$}")),
+            line.trim_end()
+        );
+    }
+    if choices.is_some() {
+        println!();
+        let is = if report_only { "would be" } else { "is" };
+        for line in [
+            format!("🟢 the best version {is} copied"),
+            format!("🟡 the best version you have {is} copied (a better one is missing)"),
+            format!("🟠 nothing {is} copied (only versions you left out were found)"),
+            format!("🔴 nothing {is} copied (no version was found)"),
+        ] {
+            println!("  {}", paint(DIM, line));
+        }
     }
 }
 
@@ -706,81 +851,126 @@ fn kept_name(input: &Path, from: &output::Kept) -> String {
 /// Report what was found per system, as games, then counts of duplicates
 /// and files not recognized. Which files they are is in `momrom-files.csv`.
 fn print_matches(dats: &[Dat], matched: &MatchReport) {
-    println!("{}", paint(BOLD, "🎮 Matching"));
+    println!("{}", ui::heading("🎮", "Matching", None));
     let width = dats
         .iter()
-        .map(|d| d.system.short_name().len())
+        .map(|d| d.system.short_name().chars().count())
         .max()
         .unwrap_or(0);
+    let mut names = Vec::new();
+    let mut rows = Vec::new();
+    let totals: Vec<usize> = dats
+        .iter()
+        .map(|d| {
+            d.groups
+                .iter()
+                .filter(|grp| !d.game(grp.parent).is_bios)
+                .count()
+        })
+        .collect();
+    let total_width = totals
+        .iter()
+        .map(|t| ui::count(*t).len())
+        .max()
+        .unwrap_or(0);
+    let any_bios = !matched.bios.is_empty();
     for (i, d) in dats.iter().enumerate() {
-        let versions: Vec<_> = matched.games.iter().filter(|g| g.dat == i).collect();
-        let groups: std::collections::BTreeSet<_> = versions
+        let groups: std::collections::BTreeSet<_> = matched
+            .games
             .iter()
+            .filter(|g| g.dat == i)
             .filter_map(|g| d.group_of(g.game).map(|grp| grp.parent))
             .collect();
         let bios = matched.bios.iter().filter(|g| g.dat == i).count();
-        let total = d
-            .groups
-            .iter()
-            .filter(|grp| !d.game(grp.parent).is_bios)
-            .count();
-        let mut line = format!(
-            "  {} {}  {} of {} ({})",
-            paint(if groups.is_empty() { DIM } else { OK }, "✓"),
-            paint(BOLD, format!("{:<width$}", d.system.short_name())),
-            ui::count(groups.len()),
-            ui::plural(total, "game", "games"),
-            ui::plural(versions.len(), "version", "versions"),
-        );
-        if bios > 0 {
-            line.push_str(&format!(" · {bios} BIOS"));
+        let total = totals[i];
+        let word = if total == 1 { "game" } else { "games" };
+        let mut row = vec![Some(
+            ui::Cell::counted(groups.len(), "", "")
+                .with_label(format!("of {:>total_width$} {word}", ui::count(total))),
+        )];
+        if any_bios {
+            row.push((bios > 0).then(|| ui::Cell::counted(bios, "BIOS", "BIOS")));
         }
-        println!("{line}");
+        rows.push(row);
+        names.push((
+            groups.is_empty(),
+            format!("{:<width$}", d.system.short_name()),
+        ));
     }
-
-    let hint = format!("  {}", paint(DIM, "(see momrom-files.csv)"));
+    for ((none, name), line) in names.into_iter().zip(ui::columns(&rows)) {
+        println!(
+            "  {} {}   {}",
+            paint(if none { DIM } else { OK }, "✓ "),
+            paint(BOLD, name),
+            line.trim_end()
+        );
+    }
 
     let identified: std::collections::BTreeSet<_> = matched
         .all()
         .flat_map(|g| &g.roms)
         .map(|r| r.chosen.file)
         .collect();
-    println!();
-    println!(
-        "  {} {} identified",
-        paint(OK, "✓"),
-        ui::plural(identified.len(), "file", "files")
-    );
-
+    let mut lines = vec![(
+        Some(ui::Cell::line(
+            "✓",
+            OK,
+            identified.len(),
+            "file identified",
+            "files identified",
+        )),
+        false,
+    )];
     let duplicates = matched.duplicate_count();
     if duplicates > 0 {
-        println!(
-            "  {} {} of games you already have{}",
-            paint(INFO, "⧉"),
-            ui::plural(duplicates, "duplicate", "duplicates"),
-            hint
-        );
+        lines.push((
+            Some(ui::Cell::line(
+                "🔹",
+                INFO,
+                duplicates,
+                "duplicate",
+                "duplicates",
+            )),
+            true,
+        ));
     }
-
     // Tracks of discs whose data track was not found: such a track is
     // often the same on many discs, so it alone does not make a disc found.
-    let strays = &matched.without_data_track;
-    if !strays.is_empty() {
-        println!(
-            "  {} {} of discs whose data track was not found{hint}",
-            paint(DIM, "?"),
-            ui::plural(strays.len(), "track", "tracks"),
-        );
+    let strays = matched.without_data_track.len();
+    if strays > 0 {
+        lines.push((
+            Some(ui::Cell::line(
+                "❓",
+                WARN,
+                strays,
+                "track of discs whose data track was not found",
+                "tracks of discs whose data track was not found",
+            )),
+            true,
+        ));
     }
-
-    let unknown = &matched.unknown;
-    if !unknown.is_empty() {
-        println!(
-            "  {} {} not recognized{}",
-            paint(DIM, "?"),
-            ui::plural(unknown.len(), "file", "files"),
-            hint
-        );
+    let unknown = matched.unknown.len();
+    if unknown > 0 {
+        lines.push((
+            Some(ui::Cell::line(
+                "❓",
+                WARN,
+                unknown,
+                "file not recognized",
+                "files not recognized",
+            )),
+            true,
+        ));
+    }
+    let hints: Vec<bool> = lines.iter().map(|(_, h)| *h).collect();
+    let rows: Vec<Vec<Option<ui::Cell>>> = lines.into_iter().map(|(c, _)| vec![c]).collect();
+    println!();
+    for (line, hint) in ui::columns(&rows).into_iter().zip(hints) {
+        if hint {
+            println!("  {line}   {}", paint(DIM, "see momrom-files.csv"));
+        } else {
+            println!("  {}", line.trim_end());
+        }
     }
 }
 
@@ -792,9 +982,8 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
 /// first, so every file is read again and the cache gets fresh checksums.
 fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanReport, ScanError> {
     println!(
-        "{}  {}",
-        paint(BOLD, "🔍 Scanning"),
-        paint(DIM, ui::safe(input.display()))
+        "{}",
+        ui::heading("🔍", "Scanning", Some(&ui::safe(input.display())))
     );
     let shown = |path: &Path| shown(input, path);
     let mut progress = ui::ProgressLine::new();
@@ -811,7 +1000,7 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
         let mut cache = Cache::load(p).unwrap_or_else(|e| {
             println!(
                 "  {} could not read the checksum cache {}: {}",
-                paint(WARN, "⚠"),
+                paint(WARN, "❗"),
                 ui::safe(p.display()),
                 ui::safe(e)
             );
@@ -853,7 +1042,7 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
         progress.clear();
         println!(
             "  {} could not save the checksum cache {}: {}",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::safe(path.display()),
             ui::safe(e)
         );
@@ -871,30 +1060,45 @@ fn scan_input(input: &Path, index: &Index, refresh_cache: bool) -> Result<ScanRe
     if archived > 0 {
         summary.push_str(&format!(" ({} in archives)", ui::count(archived)));
     }
+    println!("  {} {summary}", paint(OK, "✓ "));
     // Files whose size (or stored CRC32) no DAT has are not read at all;
     // only those that could match are hashed, or taken from the cache.
-    if !report.unread.is_empty() {
-        summary.push_str(&format!(
-            " · {} not read (they cannot match any DAT)",
-            ui::count(report.unread.len())
-        ));
+    if !report.unread.is_empty() || report.from_cache > 0 {
+        let mut checked = ui::count(report.files.len()) + " checked";
+        if report.from_cache > 0 {
+            checked.push_str(&format!(
+                "   {}",
+                paint(
+                    DIM,
+                    format!(
+                        "{} from the cache (unchanged since the last run)",
+                        ui::count(report.from_cache)
+                    )
+                )
+            ));
+        }
+        let skipped = format!(
+            "{} skipped   {}",
+            ui::count(report.unread.len()),
+            paint(DIM, "no DAT has a file of this size")
+        );
+        let width = ui::count(report.files.len())
+            .len()
+            .max(ui::count(report.unread.len()).len());
+        for line in [checked, skipped] {
+            let pad = width - line.find(' ').unwrap_or(0);
+            println!("     {}{line}", " ".repeat(pad));
+        }
     }
-    if report.from_cache > 0 {
-        summary.push_str(&format!(
-            " · {} not read again (unchanged since the last run)",
-            ui::count(report.from_cache)
-        ));
-    }
-    println!("  {} {summary}", paint(OK, "✓"));
     if !report.problems.is_empty() {
         println!(
             "  {} {} could not be read:",
-            paint(WARN, "⚠"),
+            paint(WARN, "❗"),
             ui::plural(report.problems.len(), "file", "files")
         );
         for p in &report.problems {
             println!(
-                "    {}  {}",
+                "     {}\n       {}",
                 problem_name(input, p),
                 paint(DIM, ui::safe(&p.reason))
             );
@@ -918,16 +1122,15 @@ fn problem_name(input: &Path, p: &ScanProblem) -> String {
 fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
     println!();
     println!(
-        "{}  {}",
-        paint(BOLD, "📋 Game list"),
-        paint(DIM, ui::safe(path.display()))
+        "{}",
+        ui::heading("📋", "Game list", Some(&ui::safe(path.display())))
     );
     let text = match std::fs::read(path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(e) => {
             eprintln!(
                 "{} could not read the game list: {}",
-                paint(ERROR, "✗ error:"),
+                ui::error_mark(),
                 ui::safe(e)
             );
             return None;
@@ -937,7 +1140,7 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
     if list.entries.is_empty() {
         eprintln!(
             "{} the game list names no games. Write one title per line, e.g. `Quest`, or `snes/Quest` for one system.",
-            paint(ERROR, "✗ error:")
+            ui::error_mark()
         );
         return None;
     }
@@ -945,14 +1148,14 @@ fn pick_games(path: &Path, dats: &[Dat]) -> Option<Vec<Dat>> {
         Ok(picked) => {
             println!(
                 "  {} {} picked by {}",
-                paint(OK, "✓"),
+                paint(OK, "✓ "),
                 ui::plural(picked.len(), "game", "games"),
                 ui::plural(list.entries.len(), "line", "lines"),
             );
             Some(game_list::retain(dats, &picked))
         }
         Err(e) => {
-            eprintln!("{} {}", paint(ERROR, "✗ error:"), ui::safe(&e));
+            eprintln!("{} {}", ui::error_mark(), ui::safe(&e));
             for u in &e.0 {
                 eprintln!(
                     "    line {}: {}  {}",

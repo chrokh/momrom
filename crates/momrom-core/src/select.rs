@@ -198,6 +198,7 @@ const IMPLIED_LANGUAGES: &[(&str, &str)] = &[
     ("Europe", "En"),
     ("USA", "En"),
     ("UK", "En"),
+    ("United Kingdom", "En"),
     ("Ireland", "En"),
     ("Australia", "En"),
     ("New Zealand", "En"),

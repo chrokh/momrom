@@ -394,6 +394,9 @@ pub fn regions_in(dats: &[Dat]) -> std::collections::BTreeSet<String> {
     dats.iter()
         .flat_map(|d| &d.games)
         .flat_map(|g| &g.tags.regions)
+        // A name with no region tag lends its first tag as the region
+        // (`Game (v, w)`): such words are not regions to offer.
+        .filter(|r| tags::is_region(r))
         .cloned()
         .collect()
 }

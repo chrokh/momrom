@@ -50,7 +50,7 @@ fn without_dats_the_input_is_looked_at_and_its_pages_listed() {
     assert!(stdout.contains("op=daily"), "{stdout}");
     assert!(stdout.contains("redump.org/downloads"), "{stdout}");
     assert!(
-        stdout.contains("• Sony - PlayStation, and its BIOS DAT"),
+        stdout.contains("🔹 Sony - PlayStation, and its BIOS DAT"),
         "{stdout}"
     );
     assert!(!stdout.contains("Portable"), "{stdout}");
@@ -77,7 +77,10 @@ fn without_dats_and_nothing_placed_every_page_is_listed() {
     assert!(!out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("op=daily"), "{stdout}");
-    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
+    assert!(
+        stdout.contains("❓ Sony - PlayStation Portable"),
+        "{stdout}"
+    );
     assert!(stdout.contains("Sony - PlayStation Portable"), "{stdout}");
 }
 
@@ -125,15 +128,18 @@ fn files_not_recognized_for_a_system_without_a_dat_are_pointed_out() {
     assert!(needed < probable && probable < discs, "{stdout}");
     assert!(stdout[probable..discs].contains("PlayStation"), "{stdout}");
     assert!(stdout[discs..].contains("PSP"), "{stdout}");
-    assert!(stdout[discs..].contains("? PSP"), "{stdout}");
+    assert!(stdout[discs..].contains("❓ PSP"), "{stdout}");
     // The .sg file already brings No-Intro's pack, so cartridges get no line.
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
-    assert!(stdout.contains("? Sony - PlayStation Portable"), "{stdout}");
+    assert!(
+        stdout.contains("❓ Sony - PlayStation Portable"),
+        "{stdout}"
+    );
     // On Redump's page, the DATs that are needed come first.
     let needed = stdout
-        .find("• Sony - PlayStation, and its BIOS DAT")
+        .find("🔹 Sony - PlayStation, and its BIOS DAT")
         .unwrap();
-    let first_maybe = stdout.find("? Sony - PlayStation Portable").unwrap();
+    let first_maybe = stdout.find("❓ Sony - PlayStation Portable").unwrap();
     assert!(needed < first_maybe, "{stdout}");
     assert!(stdout.contains("run the same command again"), "{stdout}");
 }
@@ -160,7 +166,7 @@ fn without_dat_the_dats_folder_next_to_the_input_is_used() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(stdout.contains("dats"), "{stdout}");
-    assert!(stdout.contains("✓ SNES"), "{stdout}");
+    assert!(stdout.contains("✓  SNES"), "{stdout}");
     assert!(!stdout.contains("without a DAT"), "{stdout}");
 }
 
@@ -313,7 +319,7 @@ fn scanning_lists_only_files_that_could_not_be_read() {
     // error text, which the reports do not hold.
     assert_eq!(text.matches("broken.zip").count(), 1, "{text}");
     assert!(
-        text.contains("broken.zip  damaged or unsupported zip archive"),
+        text.contains("broken.zip\n       damaged or unsupported zip archive"),
         "{text}"
     );
     assert_eq!(
@@ -336,9 +342,8 @@ fn matching_reports_games_and_unknown_files() {
     // verifies it.
     let dat = DAT.replace(r#"size="4" crc="00000000""#, r#"size="4" crc="ed82cd11""#);
     let (text, _) = clean_scan_with("match", &dat, &[]);
-    assert!(text.contains("Matching"), "{text}");
+    assert!(text.contains("MATCHING"), "{text}");
     assert!(text.contains("1 of 1 game"), "{text}");
-    assert!(text.contains("1 version"), "{text}");
     assert!(text.contains("1 file identified"), "{text}");
     assert!(!text.contains("not recognized"), "{text}");
     // Results are games, not files.
@@ -349,7 +354,7 @@ fn matching_reports_games_and_unknown_files() {
 fn unknown_files_are_counted_not_listed() {
     let (text, _) = clean_scan("leftovers", &[]);
     assert!(text.contains("1 file not recognized"), "{text}");
-    assert!(text.contains("(see momrom-files.csv)"), "{text}");
+    assert!(text.contains("see momrom-files.csv"), "{text}");
     assert!(!text.contains("Space Game (USA).sfc"), "{text}");
 }
 
@@ -362,7 +367,8 @@ fn clean_copies_verified_files_with_dat_names() {
     assert!(run.stdout.contains("1 file copied"), "{}", run.stdout);
     // The terminal gets totals; every DAT entry goes to the report.
     assert!(
-        run.stdout.contains("snes  1 copied · 1 missing"),
+        run.stdout
+            .contains("SNES   1 game copied   0 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -490,7 +496,8 @@ fn report_only_writes_only_the_reports() {
         run.stdout
     );
     assert!(
-        run.stdout.contains("snes  1 to copy · 1 missing"),
+        run.stdout
+            .contains("SNES   1 game to copy   0 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -549,7 +556,7 @@ fn filters_leave_out_versions() {
     assert!(run.success, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 filtered out · 1 missing"),
+            .contains("SNES   0 games copied   1 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -561,7 +568,7 @@ fn filters_leave_out_versions() {
     let run = clean_run("filter-region", &matching_dat(), &["--regions", "europe"]);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 filtered out · 1 missing"),
+            .contains("SNES   0 games copied   1 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -572,7 +579,7 @@ fn filters_leave_out_versions() {
     let run = clean_run("filter-language", &dat, &["--languages", "fr"]);
     assert!(
         run.stdout
-            .contains("snes  0 copied · 1 filtered out · 1 missing"),
+            .contains("SNES   0 games copied   1 filtered out   0 missing"),
         "{}",
         run.stdout
     );
@@ -643,7 +650,7 @@ fn the_same_run_continues_and_a_folder_that_does_not_fit_is_refused() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("keep.txt  not part of this run"),
+            stderr.contains("keep.txt\n       not part of this run"),
             "{stderr}"
         );
     }
@@ -693,7 +700,7 @@ fn a_second_run_uses_the_checksum_cache() {
     };
     let text = again(&[]);
     assert!(
-        text.contains("1 not read again (unchanged since the last run)"),
+        text.contains("1 from the cache (unchanged since the last run)"),
         "{text}"
     );
     let text = again(&["--no-cache"]);
@@ -701,7 +708,7 @@ fn a_second_run_uses_the_checksum_cache() {
     // Its fresh checksums are used by the next run.
     let text = again(&[]);
     assert!(
-        text.contains("1 not read again (unchanged since the last run)"),
+        text.contains("1 from the cache (unchanged since the last run)"),
         "{text}"
     );
 }
@@ -795,12 +802,13 @@ fn one_game_one_rom_needs_regions_and_languages() {
     assert!(run.stderr.contains("--regions") && run.stderr.contains("--languages"));
     // The error lists what the DATs contain.
     assert!(
-        run.stderr.contains("Regions in your DATs: Europe, USA"),
+        run.stderr
+            .contains("Regions in your DATs:\n    Europe   USA"),
         "{}",
         run.stderr
     );
     assert!(
-        run.stderr.contains("Languages in your DATs: En"),
+        run.stderr.contains("Languages in your DATs:\n    En"),
         "{}",
         run.stderr
     );
@@ -939,7 +947,7 @@ fn a_game_list_picks_only_the_games_on_it() {
     );
     // Other Game has no allowed version, but it is on the list: red.
     assert!(
-        run.stdout.contains("🟢 1  🟡 0  🟠 0  🔴 1"),
+        run.stdout.contains("🟢 1   🟡 0   🟠 0   🔴 1"),
         "{}",
         run.stdout
     );
@@ -1051,7 +1059,7 @@ fn cartridge_dumps_that_cannot_be_placed_get_one_line() {
     let maybe = stdout
         .find("1 file (.rom) could be a cartridge dump.")
         .unwrap_or_else(|| panic!("{stdout}"));
-    assert!(stdout[maybe..].contains("? Cartridge systems"), "{stdout}");
+    assert!(stdout[maybe..].contains("❓ Cartridge systems"), "{stdout}");
     assert!(
         stdout.contains("Only if you have cartridge games."),
         "{stdout}"
@@ -1115,7 +1123,8 @@ fn with_the_pack_there_it_is_not_offered_again() {
         "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout.contains("2 DATs"), "{stdout}");
+    assert!(stdout.contains("✓  NES "), "{stdout}");
+    assert!(stdout.contains("✓  SNES "), "{stdout}");
     assert!(!stdout.contains("op=daily"), "{stdout}");
     assert!(!stdout.contains("Cartridge systems"), "{stdout}");
     assert!(
