@@ -51,7 +51,7 @@ mod leftovers;
 mod report;
 mod resume;
 
-pub use bios::{device_names, standard_name};
+pub use bios::{device_names, is_drive_firmware, standard_name};
 pub use resume::{Existing, Misfit, MisfitFile, check_output};
 
 pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_leftovers};
@@ -512,9 +512,16 @@ fn add_bios(
 
 /// Whether an emulator reads the BIOS entry `game` of `dat` from where
 /// `1g1r` would put it: a rule gives it a name, or its system's emulator
-/// reads every file in its folder.
+/// reads every file in its folder (but never a disc drive's firmware).
 fn emulator_reads(dat: &Dat, game: &Game) -> bool {
-    !device_names(dat, game).is_empty() || bios::system_of(dat, game).info().bios_folder
+    !device_names(dat, game).is_empty() || in_bios_folder(dat, game)
+}
+
+/// Whether `1g1r` copies the BIOS entry `game` of `dat`, which no rule
+/// names, into its system's folder, because the system's emulator reads
+/// every console BIOS there.
+fn in_bios_folder(dat: &Dat, game: &Game) -> bool {
+    bios::system_of(dat, game).info().bios_folder && !bios::is_drive_firmware(game)
 }
 
 /// Where `1g1r` copies a ROM of the BIOS entry `game`, relative to the
@@ -538,7 +545,7 @@ fn device_bios_paths(dat: &Dat, game: &Game, rom: &Rom) -> Option<Vec<PathBuf>> 
             .collect();
     }
     let system = bios::system_of(dat, game);
-    if !system.info().bios_folder {
+    if !in_bios_folder(dat, game) {
         return Some(Vec::new());
     }
     let path = Path::new(BIOS_FOLDER)

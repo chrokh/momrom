@@ -2253,7 +2253,11 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
             &["gc-ntsc-12-101", "gc-pal-12", "gc-pal-10"][..],
             90,
         ),
-        ("Sony - PlayStation 2", &["ps2-0230a-20080220"][..], 95),
+        (
+            "Sony - PlayStation 2",
+            &["ps2-0230a-20080220", "ps2-dvd-302e"][..],
+            95,
+        ),
     ];
     for (i, (system, bios, seed)) in systems.iter().enumerate() {
         let iso = rom(2048 * 4, *seed);
@@ -2300,7 +2304,8 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
     let p = plan_1g1r(&d, &scan, &matched, &choices);
 
     // The GameCube's NTSC boot ROM goes to both NTSC region folders, as
-    // Dolphin reads it; PCSX2 reads every file in `bios/ps2/`. The PAL 1.0
+    // Dolphin reads it; PCSX2 reads every console BIOS in `bios/ps2/`, but
+    // not the DVD drive's firmware. The PAL 1.0
     // boot ROM is not the version the rule names, so it is left out.
     let out = dir.join("out");
     let existing = check_output(&p, &out, |_, _| {}).unwrap();
@@ -2329,7 +2334,10 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
             .iter()
             .map(|e| (d[e.dat].game(e.game).name.as_str(), e.reason.clone()))
             .collect::<Vec<_>>(),
-        [("gc-pal-10", Exclusion::NoStandardName)]
+        [
+            ("ps2-dvd-302e", Exclusion::NoStandardName),
+            ("gc-pal-10", Exclusion::NoStandardName)
+        ]
     );
 
     // Each place is a row of the BIOS report, with the path below `bios/`
@@ -2354,6 +2362,7 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
         format!(
             "system,bios,status,emulator name,output,source\n\
              ps2,ps2-0230a-20080220,taken,,{},ps2-0230a-20080220.bin\n\
+             ps2,ps2-dvd-302e,no standard name,,,ps2-dvd-302e.bin\n\
              gamecube,gc-ntsc-12-101,taken,GC/USA/IPL.bin,{},gc-ntsc-12-101.bin\n\
              gamecube,gc-ntsc-12-101,taken,GC/JAP/IPL.bin,{},gc-ntsc-12-101.bin\n\
              gamecube,gc-pal-12,taken,GC/EUR/IPL.bin,{},gc-pal-12.bin\n\
@@ -2382,6 +2391,7 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
         bios,
         [
             Path::new("bios/ps2/ps2-0230a-20080220.bin"),
+            Path::new("bios/ps2/ps2-dvd-302e.bin"),
             Path::new("bios/gamecube/gc-ntsc-12-101.bin"),
             Path::new("bios/gamecube/gc-pal-12.bin"),
             Path::new("bios/gamecube/gc-pal-10.bin"),

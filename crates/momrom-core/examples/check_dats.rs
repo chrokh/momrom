@@ -309,7 +309,7 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
             let named = momrom_core::output::device_names(d, game);
             let places: Vec<String> = if !named.is_empty() {
                 named.iter().map(|n| n.to_string()).collect()
-            } else if d.system.info().bios_folder {
+            } else if d.system.info().bios_folder && !momrom_core::output::is_drive_firmware(game) {
                 vec![format!("{}/{}", d.system.info().folder, rom.name)]
             } else {
                 Vec::new()

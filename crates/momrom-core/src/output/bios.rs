@@ -304,6 +304,15 @@ fn rules(system: System) -> Vec<Rule> {
                 files: &["sl90025.bin"],
             },
         ],
+        // The 1.6.6 firmware from 2003, as a file of its own.
+        System::Gp32 => vec![N {
+            device: Sys(System::Gp32),
+            part: "",
+            regions: &["Europe"],
+            revision: Some(&[1, 6, 6]),
+            tag: Some("2003-05-21"),
+            files: &["gp32166m.bin"],
+        }],
         System::SuperCassetteVision => vec![named(
             Sys(System::SuperCassetteVision),
             &["Japan", "France"],
@@ -433,6 +442,19 @@ impl Coded {
             version: version.parse().ok()?,
             board,
         })
+    }
+}
+
+/// Whether the Redump BIOS entry `game` is the firmware of the console's
+/// disc drive rather than the console's BIOS: `ps2-dvd-302e`,
+/// `gc-nr-dvd-20010608`. No emulator reads it, even one that reads every
+/// file in its folder.
+pub fn is_drive_firmware(game: &Game) -> bool {
+    let mut parts = game.name.split('-').skip(1);
+    match parts.next() {
+        Some("dvd") => true,
+        Some("nr") => parts.next() == Some("dvd"),
+        _ => false,
     }
 }
 
@@ -771,6 +793,33 @@ mod tests {
             ],
         );
         assert_eq!(names(&dat), [Some("syscard3.pce"), None]);
+    }
+
+    #[test]
+    fn a_rule_can_pick_one_build_by_its_date() {
+        let dat = no_intro(
+            System::Gp32,
+            &[
+                "[BIOS] GamePark GP32 (Europe) (v1.6.6)",
+                "[BIOS] GamePark GP32 (Europe) (v1.6.6) (2003-05-21)",
+                "[BIOS] GamePark GP32 (Europe) (v1.6.6) (2004-10-10)",
+                "[BIOS] GamePark GP32 (Europe) (v1.6.6) (Beta)",
+            ],
+        );
+        assert_eq!(names(&dat), [None, Some("gp32166m.bin"), None, None]);
+    }
+
+    #[test]
+    fn a_disc_drives_firmware_is_told_apart_by_its_name() {
+        let dat = redump(
+            System::PlayStation2,
+            &["ps2-dvd-302e", "ps2-0230a-20080220", "ps2-0100jd-20000117"],
+        );
+        let firmware: Vec<_> = dat.games.iter().map(is_drive_firmware).collect();
+        assert_eq!(firmware, [true, false, false]);
+        let dat = redump(System::GameCube, &["gc-nr-dvd-20010608", "gc-ntsc-10"]);
+        let firmware: Vec<_> = dat.games.iter().map(is_drive_firmware).collect();
+        assert_eq!(firmware, [true, false]);
     }
 
     #[test]
