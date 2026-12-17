@@ -989,7 +989,7 @@ fn every_disc_system_places_its_discs_the_same_way() {
                     ));
                 }
             }
-            expected.push(format!("roms/{folder}/Duo (USA).m3u"));
+            expected.push(format!("roms/{folder}/Duo (USA)/Duo (USA).m3u"));
             redump_dat_for(&header, &[one, two])
         } else {
             // A DVD: one `.iso` per disc, straight in the system folder.
@@ -1788,12 +1788,12 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
     assert_eq!(
         files_in(&out),
         [
-            format!("{folder}.m3u"),
             format!("{folder}/Quest (Europe) (Disc 1).bin"),
             format!("{folder}/Quest (Europe) (Disc 1).cue"),
             format!("{folder}/Quest (Europe) (Disc 1).sbi"),
             format!("{folder}/Quest (Europe) (Disc 2).bin"),
             format!("{folder}/Quest (Europe) (Disc 2).cue"),
+            format!("{folder}/Quest (Europe).m3u"),
         ]
     );
     // The cue sheets are exactly what the DAT lists.
@@ -1802,8 +1802,8 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
         cue_for("Quest (Europe) (Disc 1).bin")
     );
     assert_eq!(
-        fs::read_to_string(out.join(format!("{folder}.m3u"))).unwrap(),
-        "Quest (Europe)/Quest (Europe) (Disc 1).cue\nQuest (Europe)/Quest (Europe) (Disc 2).cue\n"
+        fs::read_to_string(out.join(format!("{folder}/Quest (Europe).m3u"))).unwrap(),
+        "Quest (Europe) (Disc 1).cue\nQuest (Europe) (Disc 2).cue\n"
     );
     assert_eq!(
         fs::read(out.join(folder).join("Quest (Europe) (Disc 1).sbi")).unwrap(),
@@ -1830,7 +1830,7 @@ fn discs_go_in_a_game_folder_with_their_cue_sheets_and_a_playlist() {
     assert!(
         games.contains(&format!(
             "psx,Quest (Europe),Quest,taken,{},\n",
-            csv_path(&["roms", "psx", "Quest (Europe).m3u"])
+            csv_path(&["roms", "psx", "Quest (Europe)", "Quest (Europe).m3u"])
         )),
         "{games}"
     );
@@ -2036,10 +2036,10 @@ fn a_disc_in_a_chd_is_copied_whole_without_a_cue_sheet() {
         files_in(&out),
         [
             "leftovers/usa.chd".to_string(),
-            format!("{folder}.m3u"),
             format!("{folder}/Quest (Europe) (Disc 1).chd"),
             format!("{folder}/Quest (Europe) (Disc 1).sbi"),
             format!("{folder}/Quest (Europe) (Disc 2).chd"),
+            format!("{folder}/Quest (Europe).m3u"),
         ]
     );
     assert_eq!(
@@ -2047,8 +2047,8 @@ fn a_disc_in_a_chd_is_copied_whole_without_a_cue_sheet() {
         fs::read(input.join("q1.chd")).unwrap()
     );
     assert_eq!(
-        fs::read_to_string(out.join(format!("{folder}.m3u"))).unwrap(),
-        "Quest (Europe)/Quest (Europe) (Disc 1).chd\nQuest (Europe)/Quest (Europe) (Disc 2).chd\n"
+        fs::read_to_string(out.join(format!("{folder}/Quest (Europe).m3u"))).unwrap(),
+        "Quest (Europe) (Disc 1).chd\nQuest (Europe) (Disc 2).chd\n"
     );
 
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
@@ -2404,7 +2404,11 @@ fn discs_continue_with_their_cue_sheets_playlists_and_sbi_files() {
     assert_eq!(contents(&out), contents(&whole));
 
     // A playlist someone edited does not fit.
-    fs::write(out.join("roms/psx/Quest (Europe).m3u"), b"edited\n").unwrap();
+    fs::write(
+        out.join("roms/psx/Quest (Europe)/Quest (Europe).m3u"),
+        b"edited\n",
+    )
+    .unwrap();
     assert!(matches!(
         check_output(&p, &out, |_, _| {}),
         Err(FolderError::DoesNotFit { .. })

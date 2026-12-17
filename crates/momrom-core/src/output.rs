@@ -719,7 +719,7 @@ fn add_game(
         }
     }
 
-    // A game on several discs gets a playlist next to its folder, listing
+    // A game on several discs gets a playlist inside its folder, listing
     // the discs in order: the cue sheet of each, or its only file. Systems
     // without game folders get none: their emulators do not change discs
     // from a playlist.
@@ -742,23 +742,23 @@ fn add_game(
         let Some(file) = chd.or_else(|| main.and_then(|r| placed.get(&r))) else {
             return;
         };
-        let (Some(folder), Some(name)) =
-            (file.parent().and_then(Path::file_name), file.file_name())
-        else {
+        // The playlist sits in the game folder next to the discs, so
+        // each line is a plain file name: Batocera then shows the game
+        // once, without its discs (a playlist one level up shows both).
+        let Some(name) = file.file_name() else {
             return;
         };
-        lines.push_str(&format!(
-            "{}/{}\n",
-            folder.to_string_lossy(),
-            name.to_string_lossy()
-        ));
+        lines.push_str(&format!("{}\n", name.to_string_lossy()));
     }
     let Some(folder) = game_folder(dat, game) else {
         return;
     };
-    let mut dest = folder.into_os_string();
-    dest.push(".m3u");
-    let dest = PathBuf::from(dest);
+    let Some(game_name) = folder.file_name() else {
+        return;
+    };
+    let mut file_name = game_name.to_os_string();
+    file_name.push(".m3u");
+    let dest = folder.join(file_name);
     if taken.insert(dest.to_string_lossy().to_lowercase()) {
         plan.generated.push(GeneratedFile {
             dest,
