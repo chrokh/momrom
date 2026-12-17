@@ -577,7 +577,8 @@ fn parse_revision(s: &str) -> Option<Revision> {
 /// `Debug`, and the Japanese `Taikenban` (trial version: a demo) and
 /// `Shotenban` (shop version: a kiosk demo), `Trial Version`, `Trial Edition`,
 /// `Otameshi-ban` and `Otameshi Disc` (trial), `Yokokuban` (preview),
-/// `Tentou Jitsuenban` (in-store demo: kiosk).
+/// `Tentou Jitsuenban` (in-store demo: kiosk), `Preview` and `Playable Game
+/// Preview` (a demo disc).
 ///
 /// Every word of each comma-separated part is checked, so `Kiosk Demo` is
 /// both Kiosk and Demo. A part containing any other word (apart from a
@@ -594,6 +595,10 @@ fn parse_types(s: &str) -> Vec<ExcludableType> {
             found.push(ExcludableType::Kiosk);
             continue;
         }
+        if part == "Playable Game Preview" {
+            found.push(ExcludableType::Demo);
+            continue;
+        }
         if part.starts_with("Enhancement Chip") {
             found.push(ExcludableType::EnhancementChip);
             continue;
@@ -602,9 +607,8 @@ fn parse_types(s: &str) -> Vec<ExcludableType> {
         let mut only_types = true;
         for word in part.split_whitespace() {
             let ty = match word {
-                "Demo" | "Taikenban" | "Trial" | "Otameshi" | "Otameshi-ban" | "Yokokuban" => {
-                    ExcludableType::Demo
-                }
+                "Demo" | "Taikenban" | "Trial" | "Otameshi" | "Otameshi-ban" | "Yokokuban"
+                | "Preview" => ExcludableType::Demo,
                 "Shotenban" => ExcludableType::Kiosk,
                 "Sample" => ExcludableType::Sample,
                 "Kiosk" => ExcludableType::Kiosk,
@@ -849,6 +853,8 @@ mod tests {
             ("Game (Japan) (Otameshi Disc)", ExcludableType::Demo),
             ("Game (Japan) (Otameshi-ban)", ExcludableType::Demo),
             ("Game (Japan) (Yokokuban)", ExcludableType::Demo),
+            ("Game (USA) (Playable Game Preview)", ExcludableType::Demo),
+            ("Game (Europe) (Preview)", ExcludableType::Demo),
         ] {
             let t = NameTags::parse(name);
             assert_eq!(t.types, [ty], "{name}");
