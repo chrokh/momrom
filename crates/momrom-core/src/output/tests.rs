@@ -1342,7 +1342,7 @@ fn the_headered_nes_dat_recognizes_files_with_a_header() {
 }
 
 #[test]
-fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
+fn one_game_one_rom_copies_the_chosen_version_and_no_bios_an_emulator_would_not_find() {
     use crate::TrafficLight;
     use crate::select::{self, DEFAULT_PRIORITY, Ranking};
 
@@ -1414,13 +1414,8 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
 
     let p = plan_1g1r(&d, &scan, &matched, &choices);
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    assert_eq!(
-        dests,
-        [
-            PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc"),
-            Path::new("bios").join("snes").join("[BIOS] Boot (USA).bin"),
-        ]
-    );
+    // No rule names the BIOS, so no emulator would find it on a device.
+    assert_eq!(dests, [PathBuf::from(SNES).join("Game (USA) (Rev 1).sfc")]);
     assert_eq!(
         p.not_chosen,
         [
@@ -1475,10 +1470,7 @@ fn one_game_one_rom_copies_the_chosen_version_and_every_bios() {
             && files.contains(
                 ",skipped,same rank (DAT order decided),snes,\"Game (USA, Europe) (Rev 1)\","
             )
-            && files.contains(&format!(
-                ",taken,verified,snes,[BIOS] Boot (USA),{}",
-                csv_path(&["bios", "snes", "[BIOS] Boot (USA).bin"])
-            )),
+            && files.contains(",skipped,no standard name,snes,[BIOS] Boot (USA),\n"),
         "{files}"
     );
 }
@@ -2236,6 +2228,178 @@ fn bios_files_from_a_redump_bios_dat_go_with_the_main_dat() {
     assert!(p.generated.is_empty(), "{:?}", p.generated);
 }
 
+#[test]
+fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
+    use crate::select::{self, DEFAULT_PRIORITY, Exclusion, Ranking};
+
+    let dir = temp_dir("1g1r-device-bios");
+    let dats = dir.join("dats");
+    let input = dir.join("in");
+    fs::create_dir_all(&dats).unwrap();
+    fs::create_dir_all(&input).unwrap();
+    let cmp_rom = |name: &str, data: &[u8]| {
+        format!(
+            "rom ( name {name} size {} crc {:08x} sha1 {} )",
+            data.len(),
+            crc32fast::hash(data),
+            hex(&sha1::Sha1::digest(data))
+        )
+    };
+    // Each system: a DVD game, and a BIOS DAT whose entries are named by
+    // Redump's scheme.
+    let systems = [
+        (
+            "Nintendo - GameCube",
+            &["gc-ntsc-12-101", "gc-pal-12", "gc-pal-10"][..],
+            90,
+        ),
+        (
+            "Sony - PlayStation 2",
+            &["ps2-0230a-20080220", "ps2-dvd-302e"][..],
+            95,
+        ),
+    ];
+    for (i, (system, bios, seed)) in systems.iter().enumerate() {
+        let iso = rom(2048 * 4, *seed);
+        let name = format!("Quest {i} (Europe)");
+        fs::write(input.join(format!("{name}.iso")), &iso).unwrap();
+        fs::write(
+            dats.join(format!("{i}.dat")),
+            format!(
+                r#"<?xml version="1.0"?><datafile><header><name>{system}</name><homepage>redump.org</homepage></header><game name="{name}"><category>Games</category><description>x</description>{}</game></datafile>"#,
+                rom_xml(&format!("{name}.iso"), &iso)
+            ),
+        )
+        .unwrap();
+        let mut text = format!(
+            "clrmamepro (\n\tname \"{system} - BIOS Images\"\n\tauthor \"redump.org\"\n)\n"
+        );
+        for (j, b) in bios.iter().enumerate() {
+            let data = rom(1024, seed + 1 + j as u8);
+            fs::write(input.join(format!("{b}.bin")), &data).unwrap();
+            text.push_str(&format!(
+                "\ngame (\n\tname \"{b}\"\n\t{}\n)\n",
+                cmp_rom(&format!("{b}.bin"), &data)
+            ));
+        }
+        fs::write(dats.join(format!("{i}-bios.dat")), text).unwrap();
+    }
+    let d = crate::dat::load(&dats).unwrap().dats;
+    assert_eq!(d.len(), 2);
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let regions = vec!["Europe".to_string()];
+    let filter = Filter {
+        regions: Some(regions.clone()),
+        include: Vec::new(),
+        languages: None,
+    };
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions,
+        languages: Vec::new(),
+    };
+    let choices = select::select(&d, &matched, &filter, &ranking);
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+
+    // The GameCube's NTSC boot ROM goes to both NTSC region folders, as
+    // Dolphin reads it; PCSX2 reads every console BIOS in `bios/ps2/`, but
+    // not the DVD drive's firmware. The PAL 1.0
+    // boot ROM is not the version the rule names, so it is left out.
+    let out = dir.join("out");
+    let existing = check_output(&p, &out, |_, _| {}).unwrap();
+    let written = write(&p, &input, &out, &existing, |_| {}).unwrap();
+    assert_eq!(
+        files_in(&out),
+        [
+            "bios/GC/EUR/IPL.bin",
+            "bios/GC/JAP/IPL.bin",
+            "bios/GC/USA/IPL.bin",
+            "bios/ps2/ps2-0230a-20080220.bin",
+            "roms/gamecube/Quest 0 (Europe).iso",
+            "roms/ps2/Quest 1 (Europe).iso",
+        ]
+    );
+    assert_eq!(
+        fs::read(out.join("bios/GC/JAP/IPL.bin")).unwrap(),
+        fs::read(input.join("gc-ntsc-12-101.bin")).unwrap()
+    );
+    assert_eq!(
+        fs::read(out.join("bios/GC/USA/IPL.bin")).unwrap(),
+        fs::read(input.join("gc-ntsc-12-101.bin")).unwrap()
+    );
+    assert_eq!(
+        p.excluded
+            .iter()
+            .map(|e| (d[e.dat].game(e.game).name.as_str(), e.reason.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("ps2-dvd-302e", Exclusion::NoStandardName),
+            ("gc-pal-10", Exclusion::NoStandardName)
+        ]
+    );
+
+    // Each place is a row of the BIOS report, with the path below `bios/`
+    // as the emulator's name.
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(
+        &out,
+        &input,
+        &d,
+        &scan,
+        &matched,
+        &all,
+        Some(&choices),
+        &p,
+        &written,
+    )
+    .unwrap();
+    let bios_csv = fs::read_to_string(out.join(BIOS_REPORT)).unwrap();
+    let path = |parts: &[&str]| csv_path(parts);
+    assert_eq!(
+        bios_csv,
+        format!(
+            "system,bios,status,emulator name,output,source\n\
+             ps2,ps2-0230a-20080220,taken,,{},ps2-0230a-20080220.bin\n\
+             ps2,ps2-dvd-302e,no standard name,,,ps2-dvd-302e.bin\n\
+             gamecube,gc-ntsc-12-101,taken,GC/USA/IPL.bin,{},gc-ntsc-12-101.bin\n\
+             gamecube,gc-ntsc-12-101,taken,GC/JAP/IPL.bin,{},gc-ntsc-12-101.bin\n\
+             gamecube,gc-pal-12,taken,GC/EUR/IPL.bin,{},gc-pal-12.bin\n\
+             gamecube,gc-pal-10,no standard name,,,gc-pal-10.bin\n",
+            path(&["bios", "ps2", "ps2-0230a-20080220.bin"]),
+            path(&["bios", "GC", "USA", "IPL.bin"]),
+            path(&["bios", "GC", "JAP", "IPL.bin"]),
+            path(&["bios", "GC", "EUR", "IPL.bin"]),
+        )
+    );
+
+    // Running the same command again finds everything in place.
+    let existing = check_output(&p, &out, |_, _| {}).unwrap();
+    let again = write(&p, &input, &out, &existing, |_| {}).unwrap();
+    assert!(again.failed.is_empty());
+
+    // `clean` keeps every BIOS in its system's folder under its DAT name.
+    let p = plan_clean(&d, &scan, &matched, &Filter::default());
+    let bios: Vec<_> = p
+        .copies
+        .iter()
+        .filter(|c| c.dest.starts_with("bios"))
+        .map(|c| c.dest.clone())
+        .collect();
+    assert_eq!(
+        bios,
+        [
+            Path::new("bios/ps2/ps2-0230a-20080220.bin"),
+            Path::new("bios/ps2/ps2-dvd-302e.bin"),
+            Path::new("bios/gamecube/gc-ntsc-12-101.bin"),
+            Path::new("bios/gamecube/gc-pal-12.bin"),
+            Path::new("bios/gamecube/gc-pal-10.bin"),
+        ]
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 // --- running again into the same folder (#35) ------------------------------
 
 /// Every file under `dir` with its content, for comparing two folders.
@@ -2830,18 +2994,15 @@ fn one_game_one_rom_copies_bios_files_only_for_systems_it_copies_games_of() {
     let choices = select::select(&d, &matched, &filter, &ranking);
     let p = plan_1g1r(&d, &scan, &matched, &choices);
     let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    assert_eq!(
-        dests,
-        [
-            PathBuf::from(SNES).join("Game (USA).sfc"),
-            Path::new("bios").join("snes").join("[BIOS] Boot (USA).bin"),
-        ]
-    );
-    assert!(
+    assert_eq!(dests, [PathBuf::from(SNES).join("Game (USA).sfc")]);
+    let reason = |dat| {
         p.excluded
             .iter()
-            .any(|e| e.dat == 1 && e.game == GameId(0) && e.reason == Exclusion::NoGamesOfSystem)
-    );
+            .find(|e| e.dat == dat && e.game == GameId(if dat == 0 { 1 } else { 0 }))
+            .map(|e| e.reason.clone())
+    };
+    assert_eq!(reason(0), Some(Exclusion::NoStandardName));
+    assert_eq!(reason(1), Some(Exclusion::NoGamesOfSystem));
     // The BIOS report lists every BIOS entry, also the one not needed,
     // with the name an emulator looks for.
     let reports = |p: &Plan, choices: Option<&[GroupChoice]>, out: &Path| {
@@ -2862,7 +3023,7 @@ fn one_game_one_rom_copies_bios_files_only_for_systems_it_copies_games_of() {
     assert_eq!(
         bios_csv,
         format!(
-            "{header}snes,[BIOS] Boot (USA),taken,,{snes_dest},snes bios.bin\n\
+            "{header}snes,[BIOS] Boot (USA),no standard name,,,snes bios.bin\n\
              gba,[BIOS] Nintendo Game Boy Advance Boot ROM (World),not needed,gba_bios.bin,,gba bios.bin\n"
         )
     );
