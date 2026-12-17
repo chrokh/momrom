@@ -147,6 +147,11 @@ pub enum Exclusion {
     Language,
     /// A BIOS entry for a system that `1g1r` copies no game of.
     NoGamesOfSystem,
+    /// A BIOS entry that `1g1r` does not copy because no emulator would
+    /// find it: no rule gives it a name an emulator looks for, and its
+    /// system's emulator does not read every file in its folder (see
+    /// `output::bios`).
+    NoStandardName,
 }
 
 impl Filter {

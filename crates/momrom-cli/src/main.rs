@@ -14,7 +14,7 @@ use momrom_core::game_list::{self, GameList};
 use momrom_core::matching::{self, Index, MatchReport};
 use momrom_core::output::{self, Plan, Status, WriteEvent};
 use momrom_core::scan::{self, Cache, ScanError, ScanEvent, ScanOptions, ScanProblem, ScanReport};
-use momrom_core::select::{self, Criterion, Filter, GroupChoice, Ranking};
+use momrom_core::select::{self, Criterion, Exclusion, Filter, GroupChoice, Ranking};
 
 use ui::{BOLD, DIM, ERROR, INFO, OK, WARN, paint};
 
@@ -671,7 +671,14 @@ fn print_totals(
             .collect()
     };
     let bios = bios_count(|s| matches!(s, Status::Copied));
-    let bios_skipped = bios_count(|s| matches!(s, Status::LeftOut(_) | Status::NotChosen(_)));
+    let bios_skipped = bios_count(|s| {
+        matches!(s, Status::LeftOut(_) | Status::NotChosen(_))
+            && !matches!(s, Status::LeftOut(Exclusion::NoStandardName))
+    });
+    // 1g1r leaves out the BIOS files no emulator would find.
+    let unnamed: usize = bios_count(|s| matches!(s, Status::LeftOut(Exclusion::NoStandardName)))
+        .iter()
+        .sum();
     let any_bios = bios.iter().chain(&bios_skipped).any(|&n| n > 0);
     let any_skipped = bios_skipped.iter().any(|&n| n > 0);
     let copied = if report_only { "to copy" } else { "copied" };
@@ -788,7 +795,7 @@ fn print_totals(
                     })
                     .collect();
                 if any_bios {
-                    let found = b + skipped > 0;
+                    let found = b + skipped > 0 || unnamed > 0;
                     let label = format!("BIOS {copied}");
                     row.push(found.then(|| ui::Cell::counted(b, &label, &label)));
                     if any_skipped {
@@ -811,6 +818,16 @@ fn print_totals(
             "  {}   {}",
             paint(BOLD, format!("{name:<width$}")),
             line.trim_end()
+        );
+    }
+    if unnamed > 0 {
+        println!();
+        let not = if report_only { "would not be" } else { "not" };
+        let them = if unnamed == 1 { "it" } else { "them" };
+        println!(
+            "  {} {} BIOS {not} copied: no emulator looks for {them} by name. `clean` keeps every one.",
+            paint(WARN, "❗"),
+            ui::count(unnamed),
         );
     }
     if choices.is_some() {
@@ -889,7 +906,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
                 .with_label(format!("of {:>total_width$} {word}", ui::count(total))),
         )];
         if any_bios {
-            row.push((bios > 0).then(|| ui::Cell::counted(bios, "BIOS", "BIOS")));
+            row.push((bios > 0).then(|| ui::Cell::counted(bios, "BIOS found", "BIOS found")));
         }
         rows.push(row);
         names.push((
