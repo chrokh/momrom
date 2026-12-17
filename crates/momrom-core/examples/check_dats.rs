@@ -131,7 +131,11 @@ fn main() -> ExitCode {
     let loaded = match dat::load(&path) {
         Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("{} {e}", paint(ERROR, "✗"));
+            eprintln!(
+                "{} cannot read the DATs in {}: {e}",
+                paint(ERROR, "✗"),
+                path.display()
+            );
             return ExitCode::FAILURE;
         }
     };
