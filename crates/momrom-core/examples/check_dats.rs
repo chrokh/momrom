@@ -95,6 +95,31 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
+    // The BIOS list is read first, so a missing or wrong file stops the
+    // run before anything else is printed.
+    let list = match bios_list.as_deref().map(std::fs::read_to_string) {
+        None => None,
+        Some(Ok(text)) => {
+            let list = md5_list(&text);
+            if list.is_empty() {
+                eprintln!(
+                    "{} The BIOS list holds no `\"file\": \"bios/...\"` entries with an MD5. Is it the right file?",
+                    paint(ERROR, "✗")
+                );
+                return ExitCode::FAILURE;
+            }
+            Some(list)
+        }
+        Some(Err(e)) => {
+            let file = bios_list.as_deref().unwrap_or(std::path::Path::new(""));
+            eprintln!(
+                "{} cannot read the BIOS list {}: {e}",
+                paint(ERROR, "✗"),
+                file.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
     println!(
         "{} {}  {}",
         paint(BOLD, "Checking DATs in"),
@@ -191,24 +216,6 @@ fn main() -> ExitCode {
         }
     }
     if bios {
-        let list = match bios_list.as_deref().map(std::fs::read_to_string) {
-            None => None,
-            Some(Ok(text)) => {
-                let list = md5_list(&text);
-                if list.is_empty() {
-                    eprintln!(
-                        "{} The BIOS list holds no `\"file\": \"bios/...\"` entries with an MD5. Is it the right file?",
-                        paint(ERROR, "✗")
-                    );
-                    return ExitCode::FAILURE;
-                }
-                Some(list)
-            }
-            Some(Err(e)) => {
-                eprintln!("{} {e}", paint(ERROR, "✗"));
-                return ExitCode::FAILURE;
-            }
-        };
         for d in &dats {
             problems.extend(print_bios(d, list.as_ref()));
         }
