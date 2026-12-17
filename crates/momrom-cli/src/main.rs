@@ -906,7 +906,7 @@ fn print_matches(dats: &[Dat], matched: &MatchReport) {
                 .with_label(format!("of {:>total_width$} {word}", ui::count(total))),
         )];
         if any_bios {
-            row.push((bios > 0).then(|| ui::Cell::counted(bios, "BIOS", "BIOS")));
+            row.push((bios > 0).then(|| ui::Cell::counted(bios, "BIOS found", "BIOS found")));
         }
         rows.push(row);
         names.push((
