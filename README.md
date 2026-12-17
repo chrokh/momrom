@@ -115,7 +115,7 @@ momrom picks the best version of each game among your files, exactly as without 
 
 ## Disc games
 
-PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. Each game gets its own folder, and a game on several discs also gets a playlist (`.m3u`), so it shows up once in your game list and the emulator can switch discs.
+PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc, and a game can have several discs. Each game gets its own folder, and a game on several discs also gets a playlist (`.m3u`) in that folder, so it shows up once in your game list and the emulator can switch discs.
 
 - **If a disc has a track missing,** it can't be played, so it is left out and listed as `incomplete`. To copy it anyway, add `--include incomplete`. `1g1r` always prefers a complete version. `momrom-incomplete.csv` says which files you lack.
 - **If your cue sheets are missing or renamed,** that's fine. A cue sheet only lists the track files by name, so momrom writes Redump's cue sheet itself, but only if it matches the checksum in the DAT exactly.
