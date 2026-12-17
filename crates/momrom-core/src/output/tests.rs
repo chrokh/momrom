@@ -3044,3 +3044,66 @@ fn one_game_one_rom_copies_bios_files_only_for_systems_it_copies_games_of() {
     assert!(games_csv.contains("Quest (USA)"), "{games_csv}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_game_with_nothing_copied_shows_the_version_to_look_for() {
+    use crate::TrafficLight;
+    use crate::select::{self, DEFAULT_PRIORITY, Ranking};
+
+    let dir = temp_dir("1g1r-red");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    let usa = rom(4096, 70);
+    fs::write(input.join("game.sfc"), &usa).unwrap();
+    let d = [dat(&[game(
+        "1",
+        None,
+        "Game (USA)",
+        "",
+        &[rom_xml("Game (USA).sfc", &usa)],
+    )])];
+    let index = Index::new(&d);
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    let matched = matching::match_files(&d, &index, &scan);
+    let europe = vec!["Europe".to_string()];
+    let filter = Filter {
+        regions: Some(europe.clone()),
+        include: Vec::new(),
+        languages: None,
+    };
+    let ranking = Ranking {
+        order: DEFAULT_PRIORITY.to_vec(),
+        regions: europe,
+        languages: Vec::new(),
+    };
+    let choices = select::select(&d, &matched, &filter, &ranking);
+    let lights: Vec<_> = choices.iter().map(|c| c.light).collect();
+    assert_eq!(lights, [TrafficLight::Orange, TrafficLight::Red]);
+
+    let p = plan_1g1r(&d, &scan, &matched, &choices);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(
+        &out,
+        &input,
+        &d,
+        &scan,
+        &matched,
+        &all,
+        Some(&choices),
+        &p,
+        &written,
+    )
+    .unwrap();
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    let lines: Vec<_> = games.lines().collect();
+    // No version the user allows: the parent.
+    assert_eq!(
+        lines[1],
+        "snes,Game (USA),Game (USA),only filtered out found,,"
+    );
+    // The parent is USA, but the user asked for Europe.
+    assert_eq!(lines[2], "snes,Filler (Europe),Filler (USA),not found,,");
+    assert_eq!(lines.len(), 3);
+}
