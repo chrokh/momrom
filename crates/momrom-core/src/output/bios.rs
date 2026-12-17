@@ -236,10 +236,12 @@ fn rules(system: System) -> Vec<Rule> {
             files: &["syscard3.pce"],
         }],
         System::Atari5200 => vec![named(Sys(System::Atari5200), &["USA"], &["5200.rom"])],
+        // blueMSX, Batocera's emulator for it, reads the BIOS from its own
+        // machine folder. (So `clean` keeps it under its DAT name.)
         System::ColecoVision => vec![named(
             Sys(System::ColecoVision),
             &["USA", "Europe"],
-            &["coleco.rom"],
+            &["Machines/COL - ColecoVision/coleco.rom"],
         )],
         System::Intellivision => vec![
             N {

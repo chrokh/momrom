@@ -327,8 +327,9 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
                 .md5
                 .map(|m| m.iter().map(|b| format!("{b:02x}")).collect());
             let listed = list.zip(md5.as_ref()).and_then(|(l, m)| l.get(m));
-            // Every place the list gives it must be one of ours.
-            let same = |paths: &Vec<String>| paths.iter().all(|p| places.contains(p));
+            // The list may give one file several places, for several
+            // emulators (a MAME zip, a machine folder): one is enough.
+            let same = |paths: &Vec<String>| paths.iter().any(|p| places.contains(p));
             let taken_by_other = || named.iter().any(|n| known.contains(n));
             let (mark, note) = match (!named.is_empty(), listed) {
                 (true, Some(paths)) if same(paths) => (paint(OK, "✓"), String::new()),
