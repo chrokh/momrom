@@ -310,8 +310,9 @@ pub fn outcomes(
 ///
 /// - [`GAMES_REPORT`]: for `clean` (`choices` is `None`), one row per DAT
 ///   entry that is not a BIOS, in DAT order. For `1g1r`, one row per game group with its
-///   traffic light, in DAT order: the game is the chosen version, or the
-///   group's parent if none was chosen. Columns: system, game, group,
+///   traffic light, in DAT order: the game is the chosen version; if none
+///   was chosen (orange, red), the best version the filters and ranking
+///   allow, or the group's parent if none is allowed. Columns: system, game, group,
 ///   status, output, source. A game
 ///   with several files gets one row per file.
 /// - [`BIOS_REPORT`]: in both commands, one row per BIOS entry, in DAT
@@ -456,7 +457,10 @@ pub fn write_reports(
                 (_, TrafficLight::Orange) => "only filtered out found",
                 (_, TrafficLight::Red) => "not found",
             };
-            let game = &dat.game(c.chosen.unwrap_or(c.parent)).name;
+            // Without a chosen version, the best one the user's flags allow
+            // (the one to look for), not the DAT's parent or first version.
+            let shown = c.chosen.or(c.better.first().copied()).unwrap_or(c.parent);
+            let game = &dat.game(shown).name;
             let group = group_name(c.dat, c.parent);
             for (output, source) in files_of(outcome) {
                 csv.row(&[system_folder(dat), game, group, status, &output, &source])?;
