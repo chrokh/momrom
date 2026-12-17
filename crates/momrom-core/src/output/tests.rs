@@ -2250,7 +2250,7 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
     let systems = [
         (
             "Nintendo - GameCube",
-            &["gc-ntsc-10", "gc-pal-12", "gc-pal-10"][..],
+            &["gc-ntsc-12-101", "gc-pal-12", "gc-pal-10"][..],
             90,
         ),
         ("Sony - PlayStation 2", &["ps2-0230a-20080220"][..], 95),
@@ -2318,11 +2318,11 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
     );
     assert_eq!(
         fs::read(out.join("bios/GC/JAP/IPL.bin")).unwrap(),
-        fs::read(input.join("gc-ntsc-10.bin")).unwrap()
+        fs::read(input.join("gc-ntsc-12-101.bin")).unwrap()
     );
     assert_eq!(
         fs::read(out.join("bios/GC/USA/IPL.bin")).unwrap(),
-        fs::read(input.join("gc-ntsc-10.bin")).unwrap()
+        fs::read(input.join("gc-ntsc-12-101.bin")).unwrap()
     );
     assert_eq!(
         p.excluded
@@ -2354,8 +2354,8 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
         format!(
             "system,bios,status,emulator name,output,source\n\
              ps2,ps2-0230a-20080220,taken,,{},ps2-0230a-20080220.bin\n\
-             gamecube,gc-ntsc-10,taken,GC/USA/IPL.bin,{},gc-ntsc-10.bin\n\
-             gamecube,gc-ntsc-10,taken,GC/JAP/IPL.bin,{},gc-ntsc-10.bin\n\
+             gamecube,gc-ntsc-12-101,taken,GC/USA/IPL.bin,{},gc-ntsc-12-101.bin\n\
+             gamecube,gc-ntsc-12-101,taken,GC/JAP/IPL.bin,{},gc-ntsc-12-101.bin\n\
              gamecube,gc-pal-12,taken,GC/EUR/IPL.bin,{},gc-pal-12.bin\n\
              gamecube,gc-pal-10,no standard name,,,gc-pal-10.bin\n",
             path(&["bios", "ps2", "ps2-0230a-20080220.bin"]),
@@ -2382,7 +2382,7 @@ fn one_game_one_rom_puts_bios_files_where_a_device_reads_them() {
         bios,
         [
             Path::new("bios/ps2/ps2-0230a-20080220.bin"),
-            Path::new("bios/gamecube/gc-ntsc-10.bin"),
+            Path::new("bios/gamecube/gc-ntsc-12-101.bin"),
             Path::new("bios/gamecube/gc-pal-12.bin"),
             Path::new("bios/gamecube/gc-pal-10.bin"),
         ]

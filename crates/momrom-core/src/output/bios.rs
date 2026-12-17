@@ -115,10 +115,14 @@ pub enum Area {
 enum Version {
     /// Exactly this one, written as Redump writes it without the point:
     /// `30` is version 3.0. For emulators that accept only one version.
+    /// An entry for one board revision (`gc-ntsc-12-001`) is not it.
     Is(u32),
+    /// This version from this board revision (`gc-ntsc-12-101`: version
+    /// 1.2 from board 101), where Redump lists the version once per board.
+    OnBoard(u32, u16),
 }
 
-use Version::Is;
+use Version::{Is, OnBoard};
 
 /// A named rule with no part, tag or revision, from `regions`.
 const fn named(
@@ -339,15 +343,16 @@ fn rules(system: System) -> Vec<Rule> {
         ],
         // Dolphin reads the console's boot ROM (IPL) from one folder per
         // region, as Batocera and Knulli lay it out. It accepts every
-        // retail version; the rules name one each, as Batocera checks.
-        // Both NTSC regions read the same file, so it goes to both folders.
+        // retail version; the rules name the one Batocera checks: 1.2,
+        // and for NTSC the one from the later board (DOL-101). Both NTSC
+        // regions read the same file, so it goes to both folders.
         // A name with folders is never a name in `clean`'s tidy layout (see
         // [`standard_name`]), so there GameCube's BIOS files keep their DAT
         // names in `bios/gamecube/`.
         System::GameCube => vec![
             C {
                 area: Ntsc,
-                version: Is(10),
+                version: OnBoard(12, 101),
                 files: &["GC/USA/IPL.bin", "GC/JAP/IPL.bin"],
             },
             C {
@@ -362,12 +367,15 @@ fn rules(system: System) -> Vec<Rule> {
 
 /// What a Redump BIOS name says: `ps-30a` is version 3.0 for America,
 /// `ps2-0230e-20080220` version 2.30 for Europe from that date, `gc-pal-12`
-/// version 1.2 for PAL consoles. A name with anything else in it (a DVD
-/// drive's firmware, a development unit, a board revision) is `None`.
+/// version 1.2 for PAL consoles, `gc-ntsc-12-101` version 1.2 for NTSC
+/// consoles with board 101. A name with anything else in it (a DVD drive's
+/// firmware, a development unit) is `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Coded {
     pub area: Area,
     pub version: u32,
+    /// The board revision, for a version Redump lists once per board.
+    pub board: Option<u16>,
 }
 
 impl Coded {
@@ -380,8 +388,20 @@ impl Coded {
         };
         let date = |s: &str| s.len() == 8 && digits(s);
         let parts: Vec<&str> = name.split('-').collect();
-        let (area, version) = match parts.as_slice() {
-            // `<console>-<TV standard>-<version>`
+        let board = match parts.as_slice() {
+            [_, "pal" | "ntsc", _, board] if board.len() == 3 && digits(board) => {
+                Some(board.parse().ok()?)
+            }
+            _ => None,
+        };
+        let parts = if board.is_some() {
+            &parts[..3]
+        } else {
+            &parts[..]
+        };
+        let (area, version) = match parts {
+            // `<console>-<TV standard>-<version>`, maybe followed by a
+            // board revision.
             [c, standard, version] if console(c) && (*standard == "pal" || *standard == "ntsc") => {
                 let area = if *standard == "pal" {
                     Area::Pal
@@ -409,6 +429,7 @@ impl Coded {
         Some(Coded {
             area,
             version: version.parse().ok()?,
+            board,
         })
     }
 }
@@ -499,7 +520,8 @@ fn candidates<'d>(dat: &'d Dat, rule: &Rule) -> Vec<(&'d Game, Vec<u32>)> {
             .filter(|(_, c)| {
                 c.area == *area
                     && match version {
-                        Is(v) => c.version == *v,
+                        Is(v) => c.version == *v && c.board.is_none(),
+                        OnBoard(v, b) => c.version == *v && c.board == Some(*b),
                     }
             })
             .map(|(g, c)| (g, vec![c.version]))
@@ -602,15 +624,30 @@ mod tests {
 
     #[test]
     fn redump_bios_names_are_read_by_their_scheme() {
-        let c = |area, version| Some(Coded { area, version });
+        let c = |area, version| {
+            Some(Coded {
+                area,
+                version,
+                board: None,
+            })
+        };
         assert_eq!(Coded::parse("ps-30a"), c(Area::America, 30));
         assert_eq!(Coded::parse("psone-45e"), c(Area::Europe, 45));
         assert_eq!(Coded::parse("ps2-0230j-20080220"), c(Area::Japan, 230));
         assert_eq!(Coded::parse("gc-pal-12"), c(Area::Pal, 12));
         assert_eq!(Coded::parse("gc-ntsc-10"), c(Area::Ntsc, 10));
+        assert_eq!(
+            Coded::parse("gc-ntsc-12-101"),
+            Some(Coded {
+                area: Area::Ntsc,
+                version: 12,
+                board: Some(101)
+            })
+        );
         // Anything the scheme does not explain is not read.
         for name in [
-            "gc-ntsc-12-001",
+            "gc-ntsc-12-1",
+            "gc-ntsc-12-001-x",
             "ps2-dvd-302e",
             "gc-npdp-pal",
             "gc-tdev",
@@ -802,11 +839,13 @@ mod tests {
         let gc: Vec<_> = gc.collect();
         let none: &[&str] = &[];
         assert_eq!(gc, [none, none, none, &["GC/EUR/IPL.bin"], none, none]);
-        let dat = redump(System::GameCube, &["gc-ntsc-10"]);
-        assert_eq!(
-            device_names(&dat, &dat.games[0]),
-            ["GC/USA/IPL.bin", "GC/JAP/IPL.bin"]
+        // NTSC 1.2 is listed once per board; the rule names board 101.
+        let dat = redump(
+            System::GameCube,
+            &["gc-ntsc-10", "gc-ntsc-12-001", "gc-ntsc-12-101"],
         );
+        let gc: Vec<_> = dat.games.iter().map(|g| device_names(&dat, g)).collect();
+        assert_eq!(gc, [none, none, &["GC/USA/IPL.bin", "GC/JAP/IPL.bin"]]);
 
         // PCSX2 reads every BIOS in its folder, so it needs no rule.
         let dat = redump(System::PlayStation2, &["ps2-0230a-20080220"]);
