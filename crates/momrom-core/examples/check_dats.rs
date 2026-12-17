@@ -8,14 +8,15 @@
 //! cargo run -p momrom-core --example check_dats -- --bios-list <list> ~/dats
 //! ```
 //!
-//! `--bios` lists where each BIOS entry would be copied (issue #59): under
-//! an emulator's name, or under its own name in its system's folder.
-//! `--bios-list <file>` also compares that with a front end's list of BIOS
-//! files and their MD5s, which the developer downloads (e.g. Batocera's
-//! `batocera-systems`): any text with blocks `{ ... }` that each hold a
-//! `"file": "bios/<path>"` and one or more MD5s. A BIOS that a rule names
-//! but the list names otherwise is a problem. The list is only read, never
-//! stored.
+//! `--bios` lists where `1g1r` would copy each BIOS entry, as Batocera and
+//! Knulli read `bios/` (issue #59): under an emulator's name, under its own
+//! name in the folder of a system whose emulator reads the whole folder, or
+//! not at all. `--bios-list <file>` also compares that with a front end's
+//! list of BIOS files and their MD5s, which the developer downloads (e.g.
+//! Batocera's `batocera-systems`): any text with blocks `{ ... }` that each
+//! hold a `"file": "bios/<path>"` and one or more MD5s. A BIOS that a rule
+//! names but the list puts elsewhere is a problem. The list is only read,
+//! never stored.
 //!
 //! The argument is a No-Intro P/C XML DAT or a Redump DAT, or a folder of them. Prints
 //! one line per DAT, and with `--details` also the notes and the most common
@@ -277,11 +278,11 @@ fn md5_list(text: &str) -> BTreeMap<String, Vec<String>> {
 fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<String> {
     let mut problems = Vec::new();
     let entries: Vec<_> = d.games.iter().filter(|g| g.is_bios).collect();
-    // Every file name the list knows, for any file.
+    // Every path the list knows, for any file.
     let known: std::collections::BTreeSet<&str> = list
         .iter()
         .flat_map(|l| l.values().flatten())
-        .filter_map(|p| p.rsplit('/').next())
+        .map(String::as_str)
         .collect();
     if entries.is_empty() {
         return problems;
@@ -293,40 +294,36 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
     );
     for game in entries {
         for rom in &game.roms {
-            let Some(path) = momrom_core::output::rom_path(d, game, rom, None) else {
-                println!(
-                    "  {} {}  {}",
-                    paint(ERROR, "✗"),
-                    game.name,
-                    paint(DIM, "unsafe name")
-                );
-                continue;
+            // Where `1g1r` puts it below `bios/`, as a device reads it.
+            let named = momrom_core::output::device_names(d, game);
+            let places: Vec<String> = if !named.is_empty() {
+                named.iter().map(|n| n.to_string()).collect()
+            } else if d.system.info().bios_folder {
+                vec![format!("{}/{}", d.system.info().folder, rom.name)]
+            } else {
+                Vec::new()
             };
-            let below: Vec<String> = path
-                .iter()
-                .skip(1)
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect();
-            let below = below.join("/");
-            // momrom puts every BIOS in a folder for its system, while a
-            // front end's list may want it directly in `bios/` or in a
-            // folder of its own: the file name is what has to match.
-            let name = below.rsplit('/').next().unwrap_or(&below).to_string();
-            let same = |paths: &Vec<String>| {
-                paths
+            let shown = if places.is_empty() {
+                paint(DIM, "not copied by 1g1r").to_string()
+            } else {
+                places
                     .iter()
-                    .any(|p| p.rsplit('/').next() == Some(name.as_str()))
+                    .map(|p| format!("bios/{p}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             };
-            let named = momrom_core::output::standard_name(d, game).is_some();
             let md5: Option<String> = rom
                 .md5
                 .map(|m| m.iter().map(|b| format!("{b:02x}")).collect());
             let listed = list.zip(md5.as_ref()).and_then(|(l, m)| l.get(m));
-            let (mark, note) = match (named, listed) {
+            // Every place the list gives it must be one of ours.
+            let same = |paths: &Vec<String>| paths.iter().all(|p| places.contains(p));
+            let taken_by_other = || named.iter().any(|n| known.contains(n));
+            let (mark, note) = match (!named.is_empty(), listed) {
                 (true, Some(paths)) if same(paths) => (paint(OK, "✓"), String::new()),
                 (true, Some(paths)) => {
                     problems.push(format!(
-                        "{}: {} is named {below}, the list says {}",
+                        "{}: {} goes to {shown}, the list says {}",
                         d.system.short_name(),
                         game.name,
                         paths.join(", ")
@@ -336,9 +333,9 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
                 (false, Some(paths)) if !same(paths) => {
                     (paint(WARN, "?"), format!("list: {}", paths.join(", ")))
                 }
-                (true, None) if known.contains(name.as_str()) => {
+                (true, None) if list.is_some() && taken_by_other() => {
                     problems.push(format!(
-                        "{}: {} is named {below}, but the list has another file under that name",
+                        "{}: {} goes to {shown}, but the list has another file under that name",
                         d.system.short_name(),
                         game.name
                     ));
@@ -351,11 +348,7 @@ fn print_bios(d: &Dat, list: Option<&BTreeMap<String, Vec<String>>>) -> Vec<Stri
                 (true, _) => (paint(OK, "✓"), String::new()),
                 (false, _) => (paint(DIM, "·"), String::new()),
             };
-            println!(
-                "  {mark} {}  →  bios/{below}  {}",
-                game.name,
-                paint(DIM, note)
-            );
+            println!("  {mark} {}  →  {shown}  {}", game.name, paint(DIM, note));
         }
     }
     println!();

@@ -114,6 +114,11 @@ pub const BIOS_REPORT: &str = "momrom-bios.csv";
 /// no game of, so it is not copied, found or not.
 pub const NOT_NEEDED: &str = "not needed";
 
+/// BIOS report status and files report reason (`1g1r`): no emulator would
+/// find the BIOS, so it is not copied (see [`super::bios`]). `clean`
+/// keeps it.
+pub const NO_STANDARD_NAME: &str = "no standard name";
+
 /// Every report, in the order [`write_reports`] writes them.
 pub const REPORTS: [&str; 4] = [GAMES_REPORT, BIOS_REPORT, FILES_REPORT, INCOMPLETE_REPORT];
 
@@ -317,10 +322,12 @@ pub fn outcomes(
 /// - [`BIOS_REPORT`]: in both commands, one row per BIOS entry, in DAT
 ///   order. Columns: system (the one the BIOS is for, see
 ///   [`bios::system_of`]), bios, status ([`TAKEN`], `missing`, `failed`,
-///   or in `1g1r` [`NOT_NEEDED`]), emulator name (the name an emulator
-///   looks for, when a rule picks the entry, also when it is missing; see
-///   [`bios::standard_name`]), output, source. A BIOS with several files
-///   gets one row per file.
+///   or in `1g1r` [`NOT_NEEDED`] and [`NO_STANDARD_NAME`]), emulator name
+///   (the name an emulator looks for, when a rule picks the entry, also
+///   when it is missing: in `clean` [`bios::standard_name`], in `1g1r` the
+///   path below `bios/`, [`bios::device_names`]), output, source. A BIOS
+///   with several files, or that `1g1r` puts in several places, gets one
+///   row per file.
 /// - [`FILES_REPORT`]: one row per input file (loose file or archive entry)
 ///   and game, sorted by path. Columns: file, size, crc32, status, reason,
 ///   system, game, output. The status is [`TAKEN`] (in the collection) or
@@ -513,14 +520,39 @@ pub fn write_reports(
         let status = match &o.status {
             Status::Copied => TAKEN,
             Status::LeftOut(Exclusion::NoGamesOfSystem) => NOT_NEEDED,
+            Status::LeftOut(Exclusion::NoStandardName) => NO_STANDARD_NAME,
             Status::LeftOut(_) => "filtered out",
             Status::NotChosen(_) => "lost to better version",
             Status::Failed(_) => "failed",
             Status::Missing => "missing",
         };
         let system = folder_of(bios::system_of(dat, game));
-        let named = bios::standard_name(dat, game).unwrap_or("");
-        for (output, source) in files_of(Some(o)) {
+        // `clean` names a BIOS in its system's folder; `1g1r` puts it
+        // where an emulator reads it, maybe in several places, each a row.
+        let names: Vec<&str> = if choices.is_some() {
+            bios::device_names(dat, game).to_vec()
+        } else {
+            bios::standard_name(dat, game).into_iter().collect()
+        };
+        let rows = files_of(Some(o));
+        if names.len() > 1 && rows.iter().all(|(output, _)| output.is_empty()) {
+            // Not copied: one row for each place an emulator reads it.
+            let source = &rows[0].1;
+            for named in &names {
+                csv.row(&[system, &game.name, status, named, "", source])?;
+            }
+            continue;
+        }
+        for (output, source) in rows {
+            let below = output
+                .strip_prefix(super::BIOS_FOLDER)
+                .map(|p| p.trim_start_matches(['/', '\\']).replace('\\', "/"));
+            let named = names
+                .iter()
+                .find(|n| below.as_deref() == Some(**n))
+                .or(names.first())
+                .copied()
+                .unwrap_or("");
             csv.row(&[system, &game.name, status, named, &output, &source])?;
         }
     }
@@ -669,6 +701,7 @@ fn exclusion_reason(e: &Exclusion) -> &'static str {
         Exclusion::Region => "region not wanted",
         Exclusion::Language => "language not wanted",
         Exclusion::NoGamesOfSystem => "no game of system copied",
+        Exclusion::NoStandardName => NO_STANDARD_NAME,
     }
 }
 

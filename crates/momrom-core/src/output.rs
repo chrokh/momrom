@@ -1,12 +1,12 @@
 //! Planning and writing the output folder.
 //!
-//! Layout, like Knulli's `userdata` folder: games in
+//! Layout, like Batocera's and Knulli's `userdata` folder: games in
 //! `<out>/roms/<system>/<DAT name>.<ext>` (e.g. `roms/snes/`), BIOS files in
-//! `<out>/bios/` under the names emulators look for (a BIOS with no such
-//! name is left out), and (`clean` only) input files whose content is
-//! not in the output in `<out>/leftovers/` (see [`plan_leftovers`]). All naming decisions
-//! live here, so export profiles can be added later without touching the
-//! rest of the engine.
+//! `<out>/bios/` (`clean`: every one, in a folder per system; `1g1r`: only
+//! where an emulator reads them, see [`bios`]), and (`clean` only) input
+//! files whose content is not in the output in `<out>/leftovers/` (see
+//! [`plan_leftovers`]). All naming decisions live here, so export profiles
+//! can be added later without touching the rest of the engine.
 //!
 //! Rules: the output folder must not be inside the input folder (or the
 //! other way around), and it must be empty, not exist, or hold an earlier
@@ -51,7 +51,7 @@ mod leftovers;
 mod report;
 mod resume;
 
-pub use bios::standard_name;
+pub use bios::{device_names, standard_name};
 pub use resume::{Existing, Misfit, MisfitFile, check_output};
 
 pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_leftovers};
@@ -61,13 +61,16 @@ pub use leftovers::{Kept, LeftoverCopy, LeftoverFailure, SkippedLeftover, plan_l
 pub const FOLLOWER_EXTENSION: &str = "sbi";
 pub use report::{
     BIOS_REPORT, CUE_NOT_WRITTEN, DIFFERS, FILES_REPORT, Failure, GAMES_REPORT, INCOMPLETE_REPORT,
-    NOT_FOUND, NOT_NEEDED, Outcome, REPORTS, Status, Totals, outcomes, write_reports,
+    NO_STANDARD_NAME, NOT_FOUND, NOT_NEEDED, Outcome, REPORTS, Status, Totals, outcomes,
+    write_reports,
 };
 
 /// The root folder for games, with one folder per system.
 pub const ROMS_FOLDER: &str = "roms";
-/// The root folder for BIOS files, with one folder per system: under the
-/// names emulators look for, or under their DAT names (see [`standard_name`]).
+/// The root folder for BIOS files: in `clean` with one folder per system,
+/// under the names emulators look for or under their DAT names (see
+/// [`standard_name`]); in `1g1r` where emulators read them (see
+/// [`device_names`]).
 pub const BIOS_FOLDER: &str = "bios";
 /// The root folder for input files whose content is not in the output.
 pub const LEFTOVERS_FOLDER: &str = "leftovers";
@@ -371,7 +374,17 @@ pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter
     let mut taken = HashSet::new();
     let followers = Followers::new(matched);
     let mut add_game = |plan: &mut Plan, found: &FoundGame, one_variant: bool| {
-        add_game(plan, &mut taken, dats, scan, &followers, found, one_variant);
+        let layout = Layout::Keep;
+        add_game(
+            plan,
+            &mut taken,
+            dats,
+            scan,
+            &followers,
+            found,
+            one_variant,
+            layout,
+        );
     };
     for found in &matched.games {
         let game = dats[found.dat].game(found.game);
@@ -391,7 +404,9 @@ pub fn plan_clean(dats: &[Dat], scan: &ScanReport, matched: &MatchReport, filter
 
 /// Plan `1g1r` from [`crate::select::select`]: one found ROM of each
 /// chosen version (the first in the DAT, since the ROMs of a game are
-/// variants), and every found BIOS.
+/// variants), and the found BIOS files an emulator reads, where it reads
+/// them (see [`add_bios`]), so the output can be copied onto a device as it
+/// is.
 ///
 /// `dats`, `scan` and `matched` must belong together, as for
 /// [`plan_clean`], and `choices` must come from the same `matched`.
@@ -407,7 +422,17 @@ pub fn plan_1g1r(
     let mut taken = HashSet::new();
     let followers = Followers::new(matched);
     let mut add_game = |plan: &mut Plan, found: &FoundGame, one_variant: bool| {
-        add_game(plan, &mut taken, dats, scan, &followers, found, one_variant);
+        let layout = Layout::Device;
+        add_game(
+            plan,
+            &mut taken,
+            dats,
+            scan,
+            &followers,
+            found,
+            one_variant,
+            layout,
+        );
     };
     let mut excluded = Vec::new();
     let mut not_chosen = Vec::new();
@@ -441,12 +466,23 @@ pub fn plan_1g1r(
     plan
 }
 
-/// Plan the found BIOS entries, under the name an emulator looks for or
-/// under their own name in their system's folder (see [`rom_path`]).
-/// `clean` copies every one (`systems` is `None`). `1g1r` copies those
-/// for the `systems` it copies games of (see [`bios::system_of`]), and
-/// leaves the others out ([`Exclusion::NoGamesOfSystem`]). Regions,
-/// languages and types never filter a BIOS.
+/// How `bios/` is laid out (see [`bios`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// `clean`: every BIOS, in a folder for its system.
+    Keep,
+    /// `1g1r`: only where an emulator reads it, as Batocera and Knulli lay
+    /// `bios/` out.
+    Device,
+}
+
+/// Plan the found BIOS entries (see [`bios`]). `clean` copies every one
+/// (`systems` is `None`), in its system's folder. `1g1r` copies those for
+/// the `systems` it copies games of (see [`bios::system_of`]), and leaves
+/// the others out ([`Exclusion::NoGamesOfSystem`]); of those, it copies
+/// only the ones an emulator reads (see [`device_bios_paths`]) and leaves
+/// the rest out too ([`Exclusion::NoStandardName`]). Regions, languages and
+/// types never filter a BIOS.
 fn add_bios(
     plan: &mut Plan,
     add_game: &mut impl FnMut(&mut Plan, &FoundGame, bool),
@@ -456,18 +492,59 @@ fn add_bios(
 ) {
     for found in &matched.bios {
         let dat = &dats[found.dat];
-        let wanted =
-            systems.is_none_or(|s| s.contains(&bios::system_of(dat, dat.game(found.game))));
-        if wanted {
-            add_game(plan, found, false);
-        } else {
-            plan.excluded.push(ExcludedGame {
+        let game = dat.game(found.game);
+        let reason = match systems {
+            None => None,
+            Some(s) if !s.contains(&bios::system_of(dat, game)) => Some(Exclusion::NoGamesOfSystem),
+            Some(_) if !emulator_reads(dat, game) => Some(Exclusion::NoStandardName),
+            Some(_) => None,
+        };
+        match reason {
+            None => add_game(plan, found, false),
+            Some(reason) => plan.excluded.push(ExcludedGame {
                 dat: found.dat,
                 game: found.game,
-                reason: Exclusion::NoGamesOfSystem,
-            });
+                reason,
+            }),
         }
     }
+}
+
+/// Whether an emulator reads the BIOS entry `game` of `dat` from where
+/// `1g1r` would put it: a rule gives it a name, or its system's emulator
+/// reads every file in its folder.
+fn emulator_reads(dat: &Dat, game: &Game) -> bool {
+    !device_names(dat, game).is_empty() || bios::system_of(dat, game).info().bios_folder
+}
+
+/// Where `1g1r` copies a ROM of the BIOS entry `game`, relative to the
+/// output folder, as Batocera and Knulli read `bios/`: under each name a
+/// rule gives it (`bios/gba_bios.bin`, `bios/GC/USA/IPL.bin`), otherwise,
+/// for a system whose emulator reads its whole folder, under its own name
+/// there (`bios/ps2/<ROM name>`). Empty if an emulator would not read it
+/// anywhere; `None` if a name is not a plain file name.
+fn device_bios_paths(dat: &Dat, game: &Game, rom: &Rom) -> Option<Vec<PathBuf>> {
+    let names = device_names(dat, game);
+    if !names.is_empty() {
+        return names
+            .iter()
+            .map(|name| {
+                let mut path = PathBuf::from(BIOS_FOLDER);
+                for part in name.split('/') {
+                    path.push(safe_name(part)?);
+                }
+                Some(path)
+            })
+            .collect();
+    }
+    let system = bios::system_of(dat, game);
+    if !system.info().bios_folder {
+        return Some(Vec::new());
+    }
+    let path = Path::new(BIOS_FOLDER)
+        .join(folder_of(system))
+        .join(safe_name(&rom.name)?);
+    Some(vec![path])
 }
 
 /// Input files that may follow a disc (see [`Plan::followers`]): every
@@ -545,6 +622,7 @@ fn stem_key(source: &Source) -> (String, String) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_game(
     plan: &mut Plan,
     taken: &mut HashSet<String>,
@@ -553,6 +631,7 @@ fn add_game(
     followers: &Followers,
     found: &FoundGame,
     one_variant: bool,
+    layout: Layout,
 ) {
     let dat = &dats[found.dat];
     let game = dat.game(found.game);
@@ -621,14 +700,15 @@ fn add_game(
             continue;
         }
         let format = file_format(dat, file, m.chosen.header);
-        let Some(dest) = rom_path(dat, game, &game.roms[m.rom], format) else {
+        let dests = if game.is_bios && layout == Layout::Device {
+            device_bios_paths(dat, game, &game.roms[m.rom])
+        } else {
+            rom_path(dat, game, &game.roms[m.rom], format).map(|d| vec![d])
+        };
+        let Some(dests) = dests else {
             plan.skipped.push(skip(SkipReason::UnsafeName));
             continue;
         };
-        if !taken.insert(dest.to_string_lossy().to_lowercase()) {
-            plan.skipped.push(skip(SkipReason::NameTaken(dest)));
-            continue;
-        }
         // An ECM or ZSO file is copied as the image it holds.
         let decoded = |k| {
             file.headerless
@@ -640,19 +720,27 @@ fn add_game(
             (_, Some(h)) => (CopyKind::ZsoImage, h.hashes),
             _ => (CopyKind::AsIs, file.hashes),
         };
-        placed.insert(m.rom, dest.clone());
-        plan.copies.push(PlannedCopy {
-            file: m.chosen.file,
-            source: file.source.clone(),
-            size: hashes.size,
-            crc32: hashes.crc32,
-            sha1: hashes.sha1,
-            dest,
-            dat: found.dat,
-            game: found.game,
-            rom: m.rom,
-            kind,
-        });
+        // A BIOS can go to more than one place in `1g1r`, where emulators
+        // want the same file in several folders.
+        for dest in dests {
+            if !taken.insert(dest.to_string_lossy().to_lowercase()) {
+                plan.skipped.push(skip(SkipReason::NameTaken(dest)));
+                continue;
+            }
+            placed.insert(m.rom, dest.clone());
+            plan.copies.push(PlannedCopy {
+                file: m.chosen.file,
+                source: file.source.clone(),
+                size: hashes.size,
+                crc32: hashes.crc32,
+                sha1: hashes.sha1,
+                dest,
+                dat: found.dat,
+                game: found.game,
+                rom: m.rom,
+                kind,
+            });
+        }
     }
     if !dat.system.is_disc() {
         return;
@@ -803,8 +891,9 @@ fn file_format(
 }
 
 /// Where a ROM goes, relative to the output folder: `roms/<system>/<ROM name>`.
-/// A BIOS entry goes in its system's folder below `bios/`, under the name
-/// emulators look for when a rule picks it (`bios/gba/gba_bios.bin`, see
+/// A BIOS entry goes, as `clean` lays it out, in its system's folder below
+/// `bios/` (`1g1r` puts it where emulators read it, see [`device_names`]), under the name emulators
+/// look for when a rule picks it (`bios/gba/gba_bios.bin`, see
 /// [`standard_name`]), and otherwise under its own name,
 /// `bios/<system>/<ROM name>`. The ROMs of a cartridge
 /// game are alternatives, so they go side by side without a game folder.

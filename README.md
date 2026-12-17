@@ -34,6 +34,8 @@ momrom picks the best version **among the files you actually have**, and tells y
 
 Games you would never want (only in regions you didn't pick, or only as betas and the like) are not counted as missing.
 
+The output of `1g1r` is laid out the way [Batocera](https://batocera.org) and [Knulli](https://knulli.org) read their `userdata` folder, BIOS files included, so you can copy it straight onto your device (see [Copying to your device](#copying-to-your-device)).
+
 ## How it works
 
 ```sh
@@ -52,7 +54,7 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 - **To choose regions and languages,** list them best first. `1g1r` has no hidden defaults: `--regions Europe,USA,World --languages Sv,En` keeps only those releases, prefers European ones, and among several European versions picks the one in Swedish, then English.
 - **To keep every region and language,** use `clean` without `--regions` and `--languages`. If you add them to `clean`, it copies only the regions and languages you list, in no particular order, and leaves the rest out.
 - **To get demos, betas and the like too,** name them with `--include`, for example `--include beta,proto`. Both commands leave them out otherwise. The types are `demo`, `sample`, `kiosk`, `promo`, `beta`, `proto`, `program`, `test`, `enhancement-chip`, `unofficial` and `incomplete` (disc games with a file missing).
-- **To delete your messy folder afterwards,** use `clean --copy-leftovers`. Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so nothing is lost.
+- **To keep everything and delete your old folder,** use `clean`, with `--copy-leftovers`. Everything that doesn't go into the collection is copied to its own `leftovers/` folder, so nothing is lost. `1g1r` is for a device, not for keeping everything.
 - **Supported systems:** 65 of them, every system on [Batocera's list](https://wiki.batocera.org/systems) that came out in 2004 or earlier, has a No-Intro or Redump DAT, and whose files momrom can read and check as they are. Cartridges: NES, SNES, Mega Drive, Master System, Game Gear, SG-1000, 32X, PC Engine, SuperGrafx, Game Boy, Game Boy Color, Game Boy Advance, Nintendo 64, 64DD, Nintendo DS, Virtual Boy, Pokémon Mini, Neo Geo Pocket (Color), WonderSwan (Color), Atari 2600, 5200 and Jaguar, ColecoVision, Intellivision, Vectrex, Odyssey², Videopac+, Supervision, Channel F, Astrocade, VC 4000, Adventure Vision, CreatiVision, Arcadia 2001, PV-1000, Super Cassette Vision, Game Pocket Computer, Pico, Super A'can, Loopy, Satellaview, Sufami Turbo, V.Smile, Game.com, Gamate, Game Master, Mega Duck and GP32. Discs: PlayStation, PlayStation 2, PSP, Mega-CD, Saturn, PC Engine CD, PC-FX, Neo Geo CD, 3DO, Amiga CD32, Amiga CDTV, CD-i, Jaguar CD, FM Towns and GameCube. Newer systems are left out on purpose: their games are encrypted, and momrom never deals with keys.
 
 ## Getting started
@@ -80,11 +82,10 @@ momrom 1g1r --dat ~/dats --regions Europe,USA,World --languages Sv,En ~/messy-ro
 
 ## BIOS files
 
-momrom recognizes BIOS files by their checksum, like games, whatever they are called, and copies them into a folder for their system, `bios/<system>/`.
+momrom recognizes BIOS files by their checksum, like games, whatever they are called. When momrom can tell for certain which file it is, the file gets the name libretro's cores look for (`gba_bios.bin`, `scph5501.bin`). momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself. The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those have no such name.
 
-- **To keep every BIOS you have,** use `clean`. It copies every one of them.
-- **To get only the BIOS files your games need,** use `1g1r`. It copies those for the systems it copies games of (a CD add-on's BIOS counts for the CD system).
-- **To find a BIOS by the name emulators use,** look for that name in `bios/<system>/`. When momrom can tell for certain which file it is, the file gets the name libretro's cores use (`bios/gba/gba_bios.bin`, `bios/psx/scph5501.bin`). The DATs list more BIOS files than any emulator asks for (cheat cartridges, boot ROMs of rare add-ons, ...), and those keep their name from the DAT. momrom works the names out from your DAT, and keeps no list of DAT entries or checksums itself.
+- **To keep every BIOS you have,** use `clean`. It copies every one of them into a folder for its system, `bios/<system>/`, under the emulators' name when there is one (`bios/gba/gba_bios.bin`) and otherwise under its name from the DAT.
+- **To get the BIOS files your device reads,** use `1g1r`. It copies them where Batocera and Knulli look for them: directly in `bios/` (`bios/gba_bios.bin`, `bios/scph5501.bin`), in `bios/ps2/` for PlayStation 2, whose emulator reads every file there, and in `bios/GC/<region>/IPL.bin` for GameCube, where both NTSC regions get the same file. It copies them only for the systems it copies games of (a CD add-on's BIOS counts for the CD system). A BIOS no emulator looks for by name is not copied: the terminal says how many, and `momrom-bios.csv` lists them as `no standard name`. They stay in your input folder, and `clean` keeps every one.
 - **To see which BIOS files you are missing,** open `momrom-bios.csv` (see [Reports](#reports)).
 
 ## A handful of games for a handheld
@@ -108,6 +109,7 @@ momrom picks the best version of each game among your files, exactly as without 
 - **To pick a game on one system only,** put the system in front: `snes/Ball Game`. A line without one picks the game on every system you have a DAT for. momrom knows each system by its folder name (`snes`), its DAT name, and common names such as `Super Nintendo`, `Genesis` or `PS1`.
 - **If you made a typo,** the run stops before your files are read and suggests titles that are close. momrom never guesses, and it never changes your list.
 - **BIOS files come along** for the systems of the games on your list, and none for other systems.
+- **To copy the games to your handheld,** see [Copying to your device](#copying-to-your-device).
 - **To add games later,** add lines to the list and run the same command into the same folder. Only the new games are copied.
 - **To remove a game,** take it off the list and run into a new folder. momrom never deletes anything from a folder it has filled (only its reports are replaced), so in the old folder the run stops and tells you which copy is no longer on the plan.
 
@@ -125,12 +127,26 @@ PlayStation games come as a `.cue` sheet and one or more `.bin` tracks per disc,
 
 `clean --copy-leftovers` puts every file in `leftovers/` whose content isn't in the collection: unknown files, files that couldn't be read, and versions you filtered out (betas, other regions). Archives are unpacked, and only what isn't already in `roms/` or `bios/` is copied. The run ends with "Every input file is now in the output." `1g1r` builds a curated collection, so it has no `leftovers/`.
 
+## Copying to your device
+
+The output of `1g1r` has the same folders as the `userdata` folder of Batocera and Knulli: games in `roms/<system>/`, with their folder names, and BIOS files in `bios/`, where the emulators look for them. The reports in the root are for you, not for the device.
+
+- **To copy the collection to your device,** put its SD card in your computer and copy everything but the reports into its `userdata` folder. On a Mac, where the card's data partition shows up in `/Volumes/` (on a Knulli card it is usually `SHARE`; check the name in Finder):
+
+  ```sh
+  rsync -rt --ignore-existing --exclude='._*' --exclude='.DS_Store' --exclude='momrom-*.csv' ~/collection/ /Volumes/SHARE/
+  ```
+
+  `-rt` copies folders and dates but no permissions, which the card can't store. `--ignore-existing` leaves every file already on the card alone, so your saves and settings are safe. The trailing `/` after `~/collection/` matters: it copies what is in the folder, not the folder itself.
+- **To add games later,** run momrom again into the same folder and run the same `rsync` line. Only the new files are copied.
+- **To keep everything and delete your old folder, use `clean`.** `1g1r` leaves out the games and BIOS files a device has no use for.
+
 ## Reports
 
 The terminal only shows a summary. Every run also writes four spreadsheets (CSV files) into the output folder, so you can see exactly what happened. With `--report-only` they show what a real run would do, and read the same.
 
 - **To see which games you have and which you are missing,** open `momrom-games.csv`. It lists every game in your DATs: whether it goes into the collection, which file it came from, and where it went. In `1g1r` the status is the traffic light spelled out, so you can filter for `not found`.
-- **To see which BIOS files you have,** open `momrom-bios.csv`. It lists the BIOS files in your DATs: whether each goes into the collection or is missing, where it went, and the name an emulator looks for it under (`gba_bios.bin`), also for the ones you don't have. In `1g1r`, a BIOS for a system you copy no games of is `not needed`.
+- **To see which BIOS files you have,** open `momrom-bios.csv`. It lists the BIOS files in your DATs: whether each goes into the collection or is missing, where it went, and the name an emulator looks for it under (`gba_bios.bin`), also for the ones you don't have. In `1g1r`, a BIOS for a system you copy no games of is `not needed`, and one no emulator looks for by name is `no standard name`.
 - **To find out what happened to one of your files,** open `momrom-files.csv`. It lists every file you gave momrom: `taken` into the collection or `skipped`, why (a duplicate, a beta, a worse region, not in your DATs, ...), and where it went, `leftovers/` included.
 - **To complete a disc game you have only part of,** open `momrom-incomplete.csv`. It lists each missing file with its size and CRC32 from the DAT, so you know what to look for, and why it is missing: `not found` (nothing with that name or content), `differs` (you have a file with that name, but it is another dump) or `cue sheet not written` (all you lack is Redump's own cue sheet, which momrom cannot write for this disc).
 - **To compare two runs,** copy the reports somewhere else first. Every run, also with `--report-only`, writes new ones over the old.

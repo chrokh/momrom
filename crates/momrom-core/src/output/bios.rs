@@ -1,21 +1,34 @@
 //! Where a verified BIOS file goes below `bios/` (issues #24 and #59).
 //!
-//! Every BIOS entry momrom can prove (by its checksum) is copied, to exactly
-//! one place:
+//! The two commands lay `bios/` out for their two purposes (Chris,
+//! 2026-12-17):
 //!
-//! Always in a folder for its system, `bios/<system folder>/` (Chris,
-//! 2026-12-13: a tidy folder the user keeps, rather than the exact layout of
-//! one front end):
+//! **`clean` keeps every BIOS** momrom can prove (by its checksum), in one
+//! place each, in a folder for its system, `bios/<system folder>/` (Chris,
+//! 2026-12-13: a tidy folder the user keeps):
 //!
 //! - **Under the name an emulator looks for**, when a rule below picks out
 //!   exactly one entry of the user's DAT for that name: `bios/gba/gba_bios.bin`,
 //!   `bios/psx/scph5501.bin`. These are libretro's names, which Batocera,
-//!   Knulli, Recalbox, ROCKNIX, muOS, RetroDECK and others use too; on the
-//!   device the user moves them up into `bios/`.
+//!   Knulli, Recalbox, ROCKNIX, muOS, RetroDECK and others use too.
 //! - **Otherwise under its own name from the DAT**:
 //!   `bios/<system folder>/<ROM name>`, e.g. `bios/nds/...`. The file is
-//!   kept, so the user never loses a BIOS they had. PCSX2 reads every BIOS
-//!   in `bios/ps2/`, so PlayStation 2 needs no rule at all.
+//!   kept, so the user never loses a BIOS they had.
+//!
+//! **`1g1r` lays `bios/` out as Batocera and Knulli read it**, so the
+//! output can be copied onto a device as it is (see [`device_names`]). A
+//! BIOS is copied only where an emulator reads it:
+//!
+//! - **Under the name a rule gives it, directly in `bios/`**:
+//!   `bios/gba_bios.bin`, `bios/scph5501.bin`. A few emulators want a folder
+//!   of their own: Dolphin reads the GameCube's boot ROM from one folder per
+//!   region, `bios/GC/<region>/IPL.bin`, and both NTSC regions want the same
+//!   file, so `1g1r` copies it to both (Chris, 2026-12-17).
+//! - **Under its DAT name in its system's folder**, for a system whose
+//!   emulator reads every file there (`bios_folder` in the system table:
+//!   PCSX2 reads `bios/ps2/`).
+//! - **Otherwise not at all**: no emulator would find it. It stays in the
+//!   input, and `clean` keeps it.
 //!
 //! The rules hold only the emulators' side, from their documentation: the
 //! file name, and what the file is, described as hardware (which device,
@@ -29,9 +42,9 @@
 //! A rule never guesses. An entry with a type tag (beta, prototype, ...), an
 //! alternative or bad dump, or a word the rule does not expect does not
 //! match it. If no entry matches, or two match equally well, no entry gets
-//! the name, and every one goes to its system folder instead. A mistake can
-//! therefore only put the right file under its DAT name, never a file under
-//! a name that belongs to another one.
+//! the name. A mistake can therefore only leave a file under its DAT name
+//! (or, in `1g1r`, out), never put a file under a name that belongs to
+//! another one.
 
 use crate::dat::{Dat, Game, System};
 
@@ -43,13 +56,14 @@ enum Rule {
     /// (`None`: no revision tag), and, if `tag` is given, with that tag
     /// (a chip's number). Emulators that check what they are given want one
     /// exact version, so the rule names it rather than taking the newest.
+    /// `files` are the names below `bios/` (see [`device_names`]).
     Named {
         device: Device,
         part: &'static str,
         regions: &'static [&'static str],
         revision: Option<&'static [u32]>,
         tag: Option<&'static str>,
-        file: &'static str,
+        files: &'static [&'static str],
     },
     /// A file from a Redump BIOS DAT, whose entries are named by a scheme
     /// rather than in words (see [`Coded`]). It matches an entry from
@@ -57,8 +71,20 @@ enum Rule {
     Coded {
         area: Area,
         version: Version,
-        file: &'static str,
+        files: &'static [&'static str],
     },
+}
+
+impl Rule {
+    /// The names below `bios/` an emulator reads the file from: usually
+    /// one plain file name, a path with folders where the emulator wants a
+    /// folder of its own (`GC/USA/IPL.bin`), and more than one where it
+    /// wants the same file in several places.
+    fn files(&self) -> &'static [&'static str] {
+        match self {
+            Rule::Named { files, .. } | Rule::Coded { files, .. } => files,
+        }
+    }
 }
 
 /// The hardware a BIOS belongs to, as the title of a No-Intro entry names
@@ -95,19 +121,24 @@ enum Version {
 use Version::Is;
 
 /// A named rule with no part, tag or revision, from `regions`.
-const fn named(device: Device, regions: &'static [&'static str], file: &'static str) -> Rule {
+const fn named(
+    device: Device,
+    regions: &'static [&'static str],
+    files: &'static [&'static str],
+) -> Rule {
     Rule::Named {
         device,
         part: "",
         regions,
         revision: None,
         tag: None,
-        file,
+        files,
     }
 }
 
-/// The rules for each system, in no particular order. Each file name
-/// appears once. The versions are those the emulators' documentation names
+/// The rules for each system, in no particular order. Each name below
+/// `bios/` appears once, in all systems' rules together, since `1g1r` puts
+/// them side by side. The versions are those the emulators' documentation names
 /// (and Batocera checks); `check_dats --bios-list` compares them with a
 /// front end's list.
 fn rules(system: System) -> Vec<Rule> {
@@ -122,7 +153,7 @@ fn rules(system: System) -> Vec<Rule> {
             regions: WORLD,
             revision: Some(&[1]),
             tag: None,
-            file: "gb_bios.bin",
+            files: &["gb_bios.bin"],
         }],
         System::GameBoyColor => vec![N {
             device: Sys(System::GameBoyColor),
@@ -130,7 +161,7 @@ fn rules(system: System) -> Vec<Rule> {
             regions: WORLD,
             revision: Some(&[1]),
             tag: None,
-            file: "gbc_bios.bin",
+            files: &["gbc_bios.bin"],
         }],
         System::GameBoyAdvance => vec![N {
             device: Sys(System::GameBoyAdvance),
@@ -138,7 +169,7 @@ fn rules(system: System) -> Vec<Rule> {
             regions: WORLD,
             revision: None,
             tag: None,
-            file: "gba_bios.bin",
+            files: &["gba_bios.bin"],
         }],
         // melonDS boots a game the way the console does with both of the
         // console's boot ROMs. A firmware image is optional (melonDS builds
@@ -150,7 +181,7 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: WORLD,
                 revision: None,
                 tag: None,
-                file: "bios7.bin",
+                files: &["bios7.bin"],
             },
             N {
                 device: Sys(System::NintendoDs),
@@ -158,7 +189,7 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: WORLD,
                 revision: None,
                 tag: None,
-                file: "bios9.bin",
+                files: &["bios9.bin"],
             },
         ],
         System::Nintendo64Dd => vec![N {
@@ -167,20 +198,20 @@ fn rules(system: System) -> Vec<Rule> {
             regions: &["Japan"],
             revision: Some(&[1, 2]),
             tag: None,
-            file: "64DD_IPL.bin",
+            files: &["64DD_IPL.bin"],
         }],
         // The CD add-on's BIOS files are in the cartridge console's DAT.
         // Genesis Plus GX wants one per region; the American one is from
         // the second model.
         System::MegaDrive => vec![
-            named(Sys(System::MegaCd), &["Europe"], "bios_CD_E.bin"),
+            named(Sys(System::MegaCd), &["Europe"], &["bios_CD_E.bin"]),
             N {
                 device: Sys(System::MegaCd),
                 part: "2",
                 regions: &["USA"],
                 revision: Some(&[1]),
                 tag: None,
-                file: "bios_CD_U.bin",
+                files: &["bios_CD_U.bin"],
             },
             N {
                 device: Sys(System::MegaCd),
@@ -188,7 +219,7 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: &["Japan"],
                 revision: Some(&[5]),
                 tag: None,
-                file: "bios_CD_J.bin",
+                files: &["bios_CD_J.bin"],
             },
         ],
         // The CD add-on's system card, version 3.0, for CD games.
@@ -198,13 +229,13 @@ fn rules(system: System) -> Vec<Rule> {
             regions: &["Japan"],
             revision: Some(&[3, 0]),
             tag: None,
-            file: "syscard3.pce",
+            files: &["syscard3.pce"],
         }],
-        System::Atari5200 => vec![named(Sys(System::Atari5200), &["USA"], "5200.rom")],
+        System::Atari5200 => vec![named(Sys(System::Atari5200), &["USA"], &["5200.rom"])],
         System::ColecoVision => vec![named(
             Sys(System::ColecoVision),
             &["USA", "Europe"],
-            "coleco.rom",
+            &["coleco.rom"],
         )],
         System::Intellivision => vec![
             N {
@@ -213,7 +244,7 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: WORLD,
                 revision: None,
                 tag: None,
-                file: "exec.bin",
+                files: &["exec.bin"],
             },
             N {
                 device: Sys(System::Intellivision),
@@ -221,23 +252,23 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: WORLD,
                 revision: None,
                 tag: None,
-                file: "grom.bin",
+                files: &["grom.bin"],
             },
         ],
         System::Odyssey2 => vec![
-            named(Sys(System::Odyssey2), &["USA", "Europe"], "o2rom.bin"),
+            named(Sys(System::Odyssey2), &["USA", "Europe"], &["o2rom.bin"]),
             named(
                 Product("Philips C52", System::Odyssey2),
                 &["France"],
-                "c52.bin",
+                &["c52.bin"],
             ),
         ],
         System::VideopacPlus => vec![
-            named(Sys(System::VideopacPlus), &["Europe"], "g7400.bin"),
+            named(Sys(System::VideopacPlus), &["Europe"], &["g7400.bin"]),
             named(
                 Product("Brandt Jopac", System::VideopacPlus),
                 &["France"],
-                "jopac.bin",
+                &["jopac.bin"],
             ),
         ],
         // The console's chips, named by their part numbers.
@@ -248,7 +279,7 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: &["USA"],
                 revision: None,
                 tag: Some("SL31253"),
-                file: "sl31253.bin",
+                files: &["sl31253.bin"],
             },
             N {
                 device: Sys(System::ChannelF),
@@ -256,7 +287,7 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: &["USA"],
                 revision: None,
                 tag: Some("SL31254"),
-                file: "sl31254.bin",
+                files: &["sl31254.bin"],
             },
             N {
                 device: Sys(System::ChannelF),
@@ -264,13 +295,13 @@ fn rules(system: System) -> Vec<Rule> {
                 regions: &["USA"],
                 revision: None,
                 tag: Some("SL90025"),
-                file: "sl90025.bin",
+                files: &["sl90025.bin"],
             },
         ],
         System::SuperCassetteVision => vec![named(
             Sys(System::SuperCassetteVision),
             &["Japan", "France"],
-            "upd7801g.s01",
+            &["upd7801g.s01"],
         )],
         // The names are those of a console model sold with that version.
         // Beetle PSX accepts only version 3.0 of each region.
@@ -278,40 +309,53 @@ fn rules(system: System) -> Vec<Rule> {
             C {
                 area: Japan,
                 version: Is(30),
-                file: "scph5500.bin",
+                files: &["scph5500.bin"],
             },
             C {
                 area: America,
                 version: Is(30),
-                file: "scph5501.bin",
+                files: &["scph5501.bin"],
             },
             C {
                 area: Europe,
                 version: Is(30),
-                file: "scph5502.bin",
+                files: &["scph5502.bin"],
             },
             C {
                 area: America,
                 version: Is(22),
-                file: "scph1001.bin",
+                files: &["scph1001.bin"],
             },
             C {
                 area: America,
                 version: Is(41),
-                file: "scph7001.bin",
+                files: &["scph7001.bin"],
             },
             C {
                 area: America,
                 version: Is(45),
-                file: "scph101.bin",
+                files: &["scph101.bin"],
             },
         ],
-        // Dolphin looks for the console's boot ROM in one folder per region
-        // (Batocera's `bios/GC/<region>/IPL.bin`), but both NTSC regions
-        // want the same file, which would mean copying one BIOS to two
-        // places. So GameCube has no rule: its BIOS files keep their DAT
-        // names in `bios/gamecube/`, where the user finds them, and Dolphin
-        // starts games without them (Chris, 2026-12-13).
+        // Dolphin reads the console's boot ROM (IPL) from one folder per
+        // region, as Batocera and Knulli lay it out. It accepts every
+        // retail version; the rules name one each, as Batocera checks.
+        // Both NTSC regions read the same file, so it goes to both folders.
+        // A name with folders is never a name in `clean`'s tidy layout (see
+        // [`standard_name`]), so there GameCube's BIOS files keep their DAT
+        // names in `bios/gamecube/`.
+        System::GameCube => vec![
+            C {
+                area: Ntsc,
+                version: Is(10),
+                files: &["GC/USA/IPL.bin", "GC/JAP/IPL.bin"],
+            },
+            C {
+                area: Pal,
+                version: Is(12),
+                files: &["GC/EUR/IPL.bin"],
+            },
+        ],
         _ => vec![],
     }
 }
@@ -472,13 +516,22 @@ fn pick<'d>(dat: &'d Dat, rule: &Rule) -> Option<&'d Game> {
     top.next().is_none().then_some(*game)
 }
 
-/// The name an emulator looks for the BIOS entry `game` of `dat` under,
-/// below `bios/` (it may start with folders, separated by `/`), if a rule
-/// picks it.
+/// The name an emulator looks for the BIOS entry `game` of `dat` under, if
+/// a rule picks it and gives it one plain file name. `clean` copies it to
+/// `bios/<system folder>/<name>`.
 pub fn standard_name(dat: &Dat, game: &Game) -> Option<&'static str> {
-    picked_by(dat, game).map(|rule| match rule {
-        Rule::Named { file, .. } | Rule::Coded { file, .. } => file,
-    })
+    match picked_by(dat, game)?.files() {
+        [name] if !name.contains('/') => Some(name),
+        _ => None,
+    }
+}
+
+/// Where `1g1r` copies the BIOS entry `game` of `dat`: the names below
+/// `bios/` the rule that picks it gives (`gba_bios.bin`,
+/// `GC/USA/IPL.bin`), in the layout Batocera and Knulli read. Empty if no
+/// rule picks it.
+pub fn device_names(dat: &Dat, game: &Game) -> &'static [&'static str] {
+    picked_by(dat, game).map_or(&[], |rule| rule.files())
 }
 
 /// The system whose games need the BIOS entry `game` of `dat`: the device
@@ -742,7 +795,18 @@ mod tests {
                 "gc-npdp-pal",
             ],
         );
+        // A name with folders is not a name in `clean`'s layout, but
+        // `1g1r` copies the boot ROM to each folder that reads it.
         assert_eq!(names(&dat), [None, None, None, None, None, None]);
+        let gc = dat.games.iter().map(|g| device_names(&dat, g));
+        let gc: Vec<_> = gc.collect();
+        let none: &[&str] = &[];
+        assert_eq!(gc, [none, none, none, &["GC/EUR/IPL.bin"], none, none]);
+        let dat = redump(System::GameCube, &["gc-ntsc-10"]);
+        assert_eq!(
+            device_names(&dat, &dat.games[0]),
+            ["GC/USA/IPL.bin", "GC/JAP/IPL.bin"]
+        );
 
         // PCSX2 reads every BIOS in its folder, so it needs no rule.
         let dat = redump(System::PlayStation2, &["ps2-0230a-20080220"]);
@@ -750,14 +814,33 @@ mod tests {
     }
 
     #[test]
-    fn every_rule_names_one_file_with_plain_names() {
+    fn no_two_rules_name_the_same_file() {
+        // `1g1r` puts every rule's files side by side below `bios/`, so a
+        // name may appear only once, in all systems' rules together
+        // (compared without regard to case, for case-insensitive file
+        // systems). Each part of a name is a plain file name.
+        let mut seen = std::collections::BTreeMap::new();
         for system in &System::ALL {
-            let mut seen = std::collections::BTreeSet::new();
             for rule in &rules(*system) {
-                let (Rule::Named { file, .. } | Rule::Coded { file, .. }) = rule;
-                assert!(seen.insert(*file), "{file} twice for {system:?}");
-                assert!(super::super::safe_name(file).is_some(), "{file}");
+                assert!(!rule.files().is_empty(), "{system:?}");
+                for file in rule.files() {
+                    if let Some(other) = seen.insert(file.to_lowercase(), *system) {
+                        panic!("{file} for {other:?} and {system:?}");
+                    }
+                    for part in file.split('/') {
+                        assert!(super::super::safe_name(part).is_some(), "{file}");
+                    }
+                }
             }
+        }
+        // A plain name is not also a folder of another name.
+        for name in seen.keys() {
+            assert!(
+                !seen
+                    .keys()
+                    .any(|other| other.starts_with(&format!("{name}/"))),
+                "{name}"
+            );
         }
     }
 }
