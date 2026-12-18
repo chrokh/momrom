@@ -37,6 +37,10 @@ pub const SKIPPED: &str = "skipped";
 
 /// Taken: the file verified a ROM and was copied into the collection.
 pub const VERIFIED: &str = "verified";
+/// Skipped: a cue sheet of a disc that was copied as a CHD, which holds
+/// what the cue sheet says.
+pub const IN_CHD: &str = "disc copied as CHD";
+
 /// Skipped: a duplicate of a ROM; another file with the same content was
 /// copied.
 pub const DUPLICATE: &str = "duplicate";
@@ -798,7 +802,13 @@ fn file_rows(
                     Some(dest) => push(file, g.dat, g.game, TAKEN, VERIFIED, Some(dest)),
                     None => {
                         let game = dats[g.dat].game(g.game);
-                        let reason = if game.roms[r.rom].other_form_of.is_some()
+                        let in_chd = game.discs.iter().any(|d| {
+                            d.roms.contains(&r.rom)
+                                && crate::matching::chd_of_disc(game, d, &g.roms, scan).is_some()
+                        });
+                        let reason = if in_chd {
+                            IN_CHD
+                        } else if game.roms[r.rom].other_form_of.is_some()
                             || game.roms.iter().any(|x| x.other_form_of == Some(r.rom))
                         {
                             OTHER_FORM_COPIED

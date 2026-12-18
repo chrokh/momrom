@@ -706,6 +706,11 @@ fn add_game(
             });
             continue;
         }
+        // A cue sheet of a disc copied as a CHD is not needed: the CHD
+        // holds what it says, and an emulator would list both.
+        if in_chd.contains_key(&m.rom) {
+            continue;
+        }
         let format = file_format(dat, file, m.chosen.header);
         let dests = if game.is_bios && layout == Layout::Device {
             device_bios_paths(dat, game, &game.roms[m.rom])
