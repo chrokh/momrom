@@ -215,12 +215,38 @@ impl MatchReport {
 /// more than one game), and is then used for each of them.
 ///
 /// When several files verify the same ROM, one is chosen: an exact file
-/// before one with a copier header, then a loose file before one in an
-/// archive, then an archive before a CHD, then the shortest path. A disc
-/// is taken whole from one CHD when its tracks cannot all be found
+/// before one with a copier header (a CSO first, see [`DiscForm`]), then a
+/// loose file before one in an archive, then an archive before a CHD, then
+/// the shortest path. A disc is taken whole from one CHD that holds every
+/// track (see [`DiscForm`]), or when its tracks cannot all be found
 /// elsewhere. Remaining ties are broken by path, so
 /// the result never depends on scan order.
 pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchReport {
+    match_files_with(dats, index, scan, DiscForm::default())
+}
+
+/// Which form of a disc image to take when the same disc was found both
+/// compressed in a form emulators read (a CHD, a CSO) and uncompressed
+/// (its `.bin` tracks and cue sheet, an `.iso`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DiscForm {
+    /// The compressed form, for a device (`1g1r`): smaller, and it holds
+    /// the same tracks, verified against the DAT.
+    #[default]
+    Compressed,
+    /// The uncompressed form, for the archive (`clean`): exactly the files
+    /// the DAT lists, from which the compressed form can be made again.
+    Uncompressed,
+}
+
+/// [`match_files`], choosing between the forms of a disc image as `form`
+/// says.
+pub fn match_files_with(
+    dats: &[Dat],
+    index: &Index,
+    scan: &ScanReport,
+    form: DiscForm,
+) -> MatchReport {
     let mut found: BTreeMap<RomRef, Vec<FileMatch>> = BTreeMap::new();
     let mut unknown = Vec::new();
 
@@ -258,7 +284,8 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
     // Group found ROMs by game. BTreeMap order is DAT order.
     let mut by_game: BTreeMap<(usize, GameId), Vec<RomMatch>> = BTreeMap::new();
     for (rom, mut files) in found {
-        files.sort_by_cached_key(|f| preference(&scan.files[f.file.0], f.header));
+        let form = form_for(&dats[rom.dat], form);
+        files.sort_by_cached_key(|f| preference(&scan.files[f.file.0], f.header, form));
         let chosen = files.remove(0);
         by_game
             .entry((rom.dat, rom.game))
@@ -281,7 +308,7 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
         let g = dats[dat].game(game);
         if dats[dat].system.is_disc() {
             for d in &g.discs {
-                take_whole_chd(g, d, &mut roms, scan);
+                take_whole_chd(g, d, &mut roms, scan, form_for(&dats[dat], form));
             }
             // A disc counts as found only if its data track was: the other
             // tracks may be shared with other discs.
@@ -401,77 +428,103 @@ pub(crate) fn chd_of_disc<'a>(
     chd
 }
 
-/// A disc whose tracks were not all found outside a CHD is taken whole
-/// from one CHD that holds every track, if there is one. A CHD is never
-/// unpacked, so a disc that took some tracks from a CHD and others from
-/// elsewhere could not be copied.
+/// The form to take for a DAT's system: uncompressed where its emulator
+/// does not read CHD.
+fn form_for(dat: &Dat, form: DiscForm) -> DiscForm {
+    if dat.system.info().reads_chd {
+        form
+    } else {
+        DiscForm::Uncompressed
+    }
+}
+
+/// Take a disc whole from one CHD that holds every track, if there is
+/// one: always with [`DiscForm::Compressed`], otherwise only when its
+/// tracks were not all found outside a CHD. A CHD is never unpacked, so a
+/// disc that took some tracks from a CHD and others from elsewhere could
+/// not be copied.
 fn take_whole_chd(
     game: &crate::dat::Game,
     disc: &crate::dat::Disc,
     roms: &mut [RomMatch],
     scan: &ScanReport,
+    form: DiscForm,
 ) {
-    let chd_of = |f: &FileMatch| match &scan.files[f.file.0].source {
+    let chosen_in_chd = roms.iter().any(|m| {
+        disc.roms.contains(&m.rom)
+            && !is_cue(&game.roms[m.rom].name)
+            && chd_entry(scan, &m.chosen).is_some()
+    });
+    if chd_of_disc(game, disc, roms, scan).is_some()
+        || (form == DiscForm::Uncompressed && !chosen_in_chd)
+    {
+        return;
+    }
+    let Some((_, entries)) = whole_chd(game, disc, roms, scan) else {
+        return;
+    };
+    for (rom, from_chd) in entries {
+        let Some(m) = roms.iter_mut().find(|m| m.rom == rom) else {
+            continue;
+        };
+        if m.chosen == from_chd {
+            continue;
+        }
+        m.duplicates.retain(|f| *f != from_chd);
+        let old = std::mem::replace(&mut m.chosen, from_chd);
+        m.duplicates.insert(0, old);
+    }
+}
+
+/// The CHD a file is an entry of, if any.
+fn chd_entry<'a>(scan: &'a ScanReport, f: &FileMatch) -> Option<&'a Path> {
+    match &scan.files[f.file.0].source {
         Source::Archived {
             archive,
             format: scan::ArchiveFormat::Chd,
             ..
         } => Some(archive.as_path()),
         _ => None,
-    };
+    }
+}
+
+/// One CHD that holds every track of a disc, among all the files found for
+/// them (chosen or not), and its entry for each track. The CHD is the one
+/// that holds the first track best, in preference order.
+pub(crate) fn whole_chd<'a>(
+    game: &crate::dat::Game,
+    disc: &crate::dat::Disc,
+    roms: &[RomMatch],
+    scan: &'a ScanReport,
+) -> Option<(&'a Path, Vec<(usize, FileMatch)>)> {
     let tracks: Vec<usize> = disc
         .roms
         .clone()
         .filter(|&r| !is_cue(&game.roms[r].name) && game.roms[r].status != DumpStatus::NoDump)
         .collect();
-    let chosen_in_chd = roms
-        .iter()
-        .any(|m| tracks.contains(&m.rom) && chd_of(&m.chosen).is_some());
-    if !chosen_in_chd || chd_of_disc(game, disc, roms, scan).is_some() {
-        return;
-    }
-    // The CHDs that hold the first track, in preference order.
-    let Some(first) = tracks
-        .first()
-        .and_then(|&t| roms.iter().find(|m| m.rom == t))
-    else {
-        return;
+    let files = |t: usize| {
+        roms.iter()
+            .filter(move |m| m.rom == t)
+            .flat_map(|m| std::iter::once(&m.chosen).chain(&m.duplicates))
     };
-    let candidates: Vec<&Path> = std::iter::once(&first.chosen)
-        .chain(&first.duplicates)
-        .filter_map(chd_of)
-        .collect();
-    let holds_every_track = |chd: &Path| {
-        tracks.iter().all(|&t| {
-            roms.iter().any(|m| {
-                m.rom == t
-                    && std::iter::once(&m.chosen)
-                        .chain(&m.duplicates)
-                        .any(|f| chd_of(f) == Some(chd))
-            })
+    let first = *tracks.first()?;
+    files(first)
+        .filter_map(|f| chd_entry(scan, f))
+        .find_map(|chd| {
+            let entries: Option<Vec<(usize, FileMatch)>> = tracks
+                .iter()
+                .map(|&t| {
+                    files(t)
+                        .find(|f| chd_entry(scan, f) == Some(chd))
+                        .map(|f| (t, *f))
+                })
+                .collect();
+            entries.map(|e| (chd, e))
         })
-    };
-    let Some(chd) = candidates.into_iter().find(|&c| holds_every_track(c)) else {
-        return;
-    };
-    let chd = chd.to_path_buf();
-    for m in roms.iter_mut().filter(|m| tracks.contains(&m.rom)) {
-        if chd_of(&m.chosen) == Some(chd.as_path()) {
-            continue;
-        }
-        let i = m
-            .duplicates
-            .iter()
-            .position(|f| chd_of(f) == Some(chd.as_path()))
-            .expect("the CHD holds every track");
-        let from_chd = m.duplicates.remove(i);
-        let old = std::mem::replace(&mut m.chosen, from_chd);
-        m.duplicates.insert(0, old);
-    }
 }
 
 /// Sort key for files that verify the same ROM. Smaller is better.
-fn preference(file: &ScannedFile, header: Option<HeaderKind>) -> impl Ord {
+fn preference(file: &ScannedFile, header: Option<HeaderKind>, form: DiscForm) -> impl Ord {
     let (path, entry): (&Path, &str) = match &file.source {
         Source::Loose { path } => (path, ""),
         Source::Archived { archive, entry, .. } => (archive, entry),
@@ -484,8 +537,16 @@ fn preference(file: &ScannedFile, header: Option<HeaderKind>) -> impl Ord {
             ..
         }
     );
+    // An exact file first, then one with a copier header or in another
+    // form. A CSO is copied as it is, so with `DiscForm::Compressed` it
+    // comes before the exact image.
+    let form_rank = match (header, form) {
+        (Some(HeaderKind::Cso), DiscForm::Compressed) => 0,
+        (None, _) => 1,
+        _ => 2,
+    };
     (
-        header.is_some(),
+        form_rank,
         file.source.is_archived(),
         // A CHD last: it is copied whole, never unpacked, so a disc is only
         // taken from it when nothing else has every track (see
