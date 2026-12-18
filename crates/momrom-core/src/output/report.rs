@@ -824,9 +824,17 @@ fn file_rows(
     // Duplicates after every real use, so a file that is used for a
     // game is never listed as a duplicate of the same game.
     for g in matched.all() {
+        let outcome = by_game.get(&(g.dat, g.game));
+        let dests: BTreeMap<FileId, &PathBuf> = outcome
+            .map(|o| o.files.iter().copied().zip(&o.dests).collect())
+            .unwrap_or_default();
         for r in &g.roms {
             for d in &r.duplicates {
-                push(d.file, g.dat, g.game, SKIPPED, DUPLICATE, None);
+                // `clean` copies a disc both uncompressed and as a CHD.
+                match dests.get(&d.file) {
+                    Some(dest) => push(d.file, g.dat, g.game, TAKEN, VERIFIED, Some(dest)),
+                    None => push(d.file, g.dat, g.game, SKIPPED, DUPLICATE, None),
+                }
             }
         }
     }

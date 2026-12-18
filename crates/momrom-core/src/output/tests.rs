@@ -2201,8 +2201,8 @@ fn a_disc_found_both_as_tracks_and_as_a_chd_is_taken_from_the_chd() {
 }
 
 #[test]
-fn with_uncompressed_a_disc_found_both_ways_is_taken_from_the_tracks() {
-    let (d, dir) = disc_both_ways("chd-both-plain");
+fn clean_keeps_a_disc_found_both_ways_as_tracks_and_as_its_chd() {
+    let (d, dir) = disc_both_ways("chd-both-clean");
     let input = dir.join("in");
     let (scan, matched, p) = plan_with(&d, &input, matching::DiscForm::Uncompressed);
     let out = dir.join("out");
@@ -2214,21 +2214,35 @@ fn with_uncompressed_a_disc_found_both_ways_is_taken_from_the_tracks() {
         [
             format!("{folder}/Racer (Europe) (Track 1).bin"),
             format!("{folder}/Racer (Europe) (Track 2).bin"),
+            format!("{folder}/Racer (Europe).chd"),
             format!("{folder}/Racer (Europe).cue"),
         ]
+    );
+    assert_eq!(
+        fs::read(out.join(folder).join("Racer (Europe).chd")).unwrap(),
+        fs::read(input.join("racer.chd")).unwrap()
     );
     let all = outcomes(&d, &scan, &matched, &p, Some(&written));
     write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
     let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
-    for track in ["Track 01.bin", "Track 02.bin"] {
-        let prefix = format!("racer.chd › {track},");
+    for file in [
+        "racer 1.bin,",
+        "racer 2.bin,",
+        "racer.cue,",
+        "racer.chd › Track 01.bin,",
+        "racer.chd › Track 02.bin,",
+    ] {
         assert!(
             files
                 .lines()
-                .any(|l| l.starts_with(&prefix) && l.contains(",skipped,duplicate,")),
-            "{files}"
+                .any(|l| l.starts_with(file) && l.contains(",taken,verified,")),
+            "{file}\n{files}"
         );
     }
+    assert!(!files.contains("duplicate"), "{files}");
+
+    // Running the same command again finds the folder as it should be.
+    check_output(&p, &out, |_, _| {}).unwrap();
 }
 
 #[test]
@@ -3053,9 +3067,9 @@ fn a_gamecube_disc_found_as_iso_and_chd_is_taken_as_the_iso() {
     fs::create_dir_all(&input).unwrap();
     fs::write(input.join("alpha.iso"), &image).unwrap();
     crate::scan::write_test_dvd_chd(&input.join("alpha.chd"), &image);
-    let (_, _, p) = plan_with(&d, &input, matching::DiscForm::Compressed);
-    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-    assert_eq!(dests, [PathBuf::from("roms/gamecube/Alpha (Europe).iso")]);
+    let (scan, matched, _) = plan_with(&d, &input, matching::DiscForm::Compressed);
+    let chosen = matched.games[0].roms[0].chosen.file;
+    assert_eq!(scan.files[chosen.0].source.file_name(), "alpha.iso");
 }
 
 #[test]

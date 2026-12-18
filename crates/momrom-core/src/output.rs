@@ -757,6 +757,46 @@ fn add_game(
     if !dat.system.is_disc() {
         return;
     }
+    // `clean` keeps a disc found both uncompressed and as a CHD both ways:
+    // the uncompressed files, chosen above, and the CHD, whole, as
+    // `<disc name>.chd` next to them.
+    if layout == Layout::Keep {
+        for disc in &game.discs {
+            if disc.roms.clone().any(|r| in_chd.contains_key(&r)) {
+                continue;
+            }
+            let (Some((chd, entries)), Some(folder), Some(name)) = (
+                crate::matching::whole_chd(game, disc, &found.roms, scan),
+                game_folder(dat, game),
+                safe_name(&disc.name),
+            ) else {
+                continue;
+            };
+            let dest = folder.join(format!("{name}.chd"));
+            if !taken.insert(dest.to_string_lossy().to_lowercase()) {
+                continue;
+            }
+            for (rom, f) in entries {
+                let Some(whole) = scan.files[f.file.0].container else {
+                    continue;
+                };
+                plan.copies.push(PlannedCopy {
+                    file: f.file,
+                    source: Source::Loose {
+                        path: chd.to_path_buf(),
+                    },
+                    size: whole.size,
+                    crc32: whole.crc32,
+                    sha1: whole.sha1,
+                    dest: dest.clone(),
+                    dat: found.dat,
+                    game: found.game,
+                    rom,
+                    kind: CopyKind::AsIs,
+                });
+            }
+        }
+    }
 
     // Cue sheets momrom writes itself, because the user has none that
     // matches the DAT.

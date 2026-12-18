@@ -450,65 +450,77 @@ fn take_whole_chd(
     scan: &ScanReport,
     form: DiscForm,
 ) {
-    let chd_of = |f: &FileMatch| match &scan.files[f.file.0].source {
+    let chosen_in_chd = roms.iter().any(|m| {
+        disc.roms.contains(&m.rom)
+            && !is_cue(&game.roms[m.rom].name)
+            && chd_entry(scan, &m.chosen).is_some()
+    });
+    if chd_of_disc(game, disc, roms, scan).is_some()
+        || (form == DiscForm::Uncompressed && !chosen_in_chd)
+    {
+        return;
+    }
+    let Some((_, entries)) = whole_chd(game, disc, roms, scan) else {
+        return;
+    };
+    for (rom, from_chd) in entries {
+        let Some(m) = roms.iter_mut().find(|m| m.rom == rom) else {
+            continue;
+        };
+        if m.chosen == from_chd {
+            continue;
+        }
+        m.duplicates.retain(|f| *f != from_chd);
+        let old = std::mem::replace(&mut m.chosen, from_chd);
+        m.duplicates.insert(0, old);
+    }
+}
+
+/// The CHD a file is an entry of, if any.
+fn chd_entry<'a>(scan: &'a ScanReport, f: &FileMatch) -> Option<&'a Path> {
+    match &scan.files[f.file.0].source {
         Source::Archived {
             archive,
             format: scan::ArchiveFormat::Chd,
             ..
         } => Some(archive.as_path()),
         _ => None,
-    };
+    }
+}
+
+/// One CHD that holds every track of a disc, among all the files found for
+/// them (chosen or not), and its entry for each track. The CHD is the one
+/// that holds the first track best, in preference order.
+pub(crate) fn whole_chd<'a>(
+    game: &crate::dat::Game,
+    disc: &crate::dat::Disc,
+    roms: &[RomMatch],
+    scan: &'a ScanReport,
+) -> Option<(&'a Path, Vec<(usize, FileMatch)>)> {
     let tracks: Vec<usize> = disc
         .roms
         .clone()
         .filter(|&r| !is_cue(&game.roms[r].name) && game.roms[r].status != DumpStatus::NoDump)
         .collect();
-    let chosen_in_chd = roms
-        .iter()
-        .any(|m| tracks.contains(&m.rom) && chd_of(&m.chosen).is_some());
-    if chd_of_disc(game, disc, roms, scan).is_some()
-        || (form == DiscForm::Uncompressed && !chosen_in_chd)
-    {
-        return;
-    }
-    // The CHDs that hold the first track, in preference order.
-    let Some(first) = tracks
-        .first()
-        .and_then(|&t| roms.iter().find(|m| m.rom == t))
-    else {
-        return;
+    let files = |t: usize| {
+        roms.iter()
+            .filter(move |m| m.rom == t)
+            .flat_map(|m| std::iter::once(&m.chosen).chain(&m.duplicates))
     };
-    let candidates: Vec<&Path> = std::iter::once(&first.chosen)
-        .chain(&first.duplicates)
-        .filter_map(chd_of)
-        .collect();
-    let holds_every_track = |chd: &Path| {
-        tracks.iter().all(|&t| {
-            roms.iter().any(|m| {
-                m.rom == t
-                    && std::iter::once(&m.chosen)
-                        .chain(&m.duplicates)
-                        .any(|f| chd_of(f) == Some(chd))
-            })
+    let first = *tracks.first()?;
+    files(first)
+        .filter_map(|f| chd_entry(scan, f))
+        .find_map(|chd| {
+            let entries: Option<Vec<(usize, FileMatch)>> = tracks
+                .iter()
+                .map(|&t| {
+                    files(t)
+                        .find(|f| chd_entry(scan, f) == Some(chd))
+                        .map(|f| (t, *f))
+                })
+                .collect();
+            entries.map(|e| (chd, e))
         })
-    };
-    let Some(chd) = candidates.into_iter().find(|&c| holds_every_track(c)) else {
-        return;
-    };
-    let chd = chd.to_path_buf();
-    for m in roms.iter_mut().filter(|m| tracks.contains(&m.rom)) {
-        if chd_of(&m.chosen) == Some(chd.as_path()) {
-            continue;
-        }
-        let i = m
-            .duplicates
-            .iter()
-            .position(|f| chd_of(f) == Some(chd.as_path()))
-            .expect("the CHD holds every track");
-        let from_chd = m.duplicates.remove(i);
-        let old = std::mem::replace(&mut m.chosen, from_chd);
-        m.duplicates.insert(0, old);
-    }
 }
 
 /// Sort key for files that verify the same ROM. Smaller is better.
