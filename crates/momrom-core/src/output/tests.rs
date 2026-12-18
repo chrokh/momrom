@@ -3014,7 +3014,7 @@ fn psp_1g1r_prefers_the_original_over_a_budget_release() {
 }
 
 #[test]
-fn a_psp_disc_found_as_iso_and_cso_is_taken_as_the_cso_unless_uncompressed() {
+fn a_psp_disc_found_as_iso_and_cso_is_kept_both_ways_by_clean() {
     use crate::scan::ciso_build::{Format, file};
 
     let image: Vec<u8> = (0..2048 * 6).map(|i| (i / 300) as u8).collect();
@@ -3035,19 +3035,32 @@ fn a_psp_disc_found_as_iso_and_cso_is_taken_as_the_cso_unless_uncompressed() {
     )
     .unwrap();
 
-    for (form, dest) in [
-        (
-            matching::DiscForm::Compressed,
-            "roms/psp/Alpha (Europe).cso",
-        ),
-        (
-            matching::DiscForm::Uncompressed,
-            "roms/psp/Alpha (Europe).iso",
-        ),
+    // `clean` keeps both.
+    let (_, _, p) = plan_with(&d, &input, matching::DiscForm::Uncompressed);
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(
+        dests,
+        [
+            PathBuf::from("roms/psp/Alpha (Europe).iso"),
+            PathBuf::from("roms/psp/Alpha (Europe).cso")
+        ]
+    );
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    assert_eq!(
+        fs::read(out.join("roms/psp/Alpha (Europe).cso")).unwrap(),
+        fs::read(input.join("alpha.cso")).unwrap()
+    );
+    // `1g1r` takes the CSO, unless asked for the uncompressed form.
+    let scan = crate::scan::scan(&input, |_| {}).unwrap();
+    for (form, file) in [
+        (matching::DiscForm::Compressed, "alpha.cso"),
+        (matching::DiscForm::Uncompressed, "alpha.iso"),
     ] {
-        let (_, _, p) = plan_with(&d, &input, form);
-        let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
-        assert_eq!(dests, [PathBuf::from(dest)], "{form:?}");
+        let matched = matching::match_files_with(&d, &Index::new(&d), &scan, form);
+        let chosen = matched.games[0].roms[0].chosen.file;
+        assert_eq!(scan.files[chosen.0].source.file_name(), file, "{form:?}");
     }
 }
 

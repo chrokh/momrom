@@ -757,10 +757,42 @@ fn add_game(
     if !dat.system.is_disc() {
         return;
     }
-    // `clean` keeps a disc found both uncompressed and as a CHD both ways:
-    // the uncompressed files, chosen above, and the CHD, whole, as
-    // `<disc name>.chd` next to them.
+    // `clean` keeps a disc found both uncompressed and in a compressed form
+    // emulators read both ways: the uncompressed files, chosen above, and
+    // next to them a CSO, as `<disc name>.cso`, and a CHD, whole, as
+    // `<disc name>.chd`.
     if layout == Layout::Keep {
+        for m in &found.roms {
+            if m.chosen.header == Some(HeaderKind::Cso) {
+                continue;
+            }
+            let Some(cso) = m
+                .duplicates
+                .iter()
+                .find(|f| f.header == Some(HeaderKind::Cso))
+            else {
+                continue;
+            };
+            let file = &scan.files[cso.file.0];
+            let Some(dest) = rom_path(dat, game, &game.roms[m.rom], Some(HeaderKind::Cso)) else {
+                continue;
+            };
+            if !taken.insert(dest.to_string_lossy().to_lowercase()) {
+                continue;
+            }
+            plan.copies.push(PlannedCopy {
+                file: cso.file,
+                source: file.source.clone(),
+                size: file.hashes.size,
+                crc32: file.hashes.crc32,
+                sha1: file.hashes.sha1,
+                dest,
+                dat: found.dat,
+                game: found.game,
+                rom: m.rom,
+                kind: CopyKind::AsIs,
+            });
+        }
         for disc in &game.discs {
             if disc.roms.clone().any(|r| in_chd.contains_key(&r)) {
                 continue;
