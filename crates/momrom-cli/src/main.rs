@@ -103,12 +103,6 @@ struct CommonArgs {
     #[arg(long)]
     report_only: bool,
 
-    /// When a disc is found both compressed (CHD, CSO) and uncompressed
-    /// (bin/cue, iso), take the uncompressed files: exactly the files the
-    /// DAT lists. By default the compressed one is taken.
-    #[arg(long)]
-    prefer_uncompressed: bool,
-
     /// Read every file again instead of trusting the checksum cache, and
     /// store the fresh checksums in it. Use it if you think the cache is
     /// wrong.
@@ -271,10 +265,12 @@ fn main() -> ExitCode {
 
         let mut progress = ui::ProgressLine::new();
         progress.show("  Matching the files against the DATs...");
-        let form = if args.prefer_uncompressed {
-            matching::DiscForm::Uncompressed
-        } else {
+        // A disc found both compressed and uncompressed: `clean` keeps the
+        // files the DAT lists, `1g1r` the compressed form devices read.
+        let form = if name == "1g1r" {
             matching::DiscForm::Compressed
+        } else {
+            matching::DiscForm::Uncompressed
         };
         let matched = matching::match_files_with(&loaded.dats, &index, &report, form);
         progress.clear();

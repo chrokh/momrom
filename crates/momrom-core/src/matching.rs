@@ -230,11 +230,12 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
 /// (its `.bin` tracks and cue sheet, an `.iso`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DiscForm {
-    /// The compressed form: the user made it on purpose, it is smaller,
-    /// and it holds the same tracks, verified against the DAT.
+    /// The compressed form, for a device (`1g1r`): smaller, and it holds
+    /// the same tracks, verified against the DAT.
     #[default]
     Compressed,
-    /// The uncompressed form: exactly the files the DAT lists.
+    /// The uncompressed form, for the archive (`clean`): exactly the files
+    /// the DAT lists, from which the compressed form can be made again.
     Uncompressed,
 }
 
