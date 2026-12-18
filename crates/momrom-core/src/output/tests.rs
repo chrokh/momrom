@@ -2132,22 +2132,79 @@ fn a_disc_not_whole_outside_a_chd_is_taken_whole_from_the_chd() {
     );
 }
 
-#[test]
-fn a_disc_found_both_as_tracks_and_as_a_chd_is_taken_from_the_tracks() {
+/// Plan a `clean` run, choosing between the forms of a disc as `form` says.
+fn plan_with(
+    dats: &[Dat],
+    input: &Path,
+    form: matching::DiscForm,
+) -> (ScanReport, matching::MatchReport, Plan) {
+    let scan = crate::scan::scan(input, |_| {}).unwrap();
+    let matched = matching::match_files_with(dats, &Index::new(dats), &scan, form);
+    let plan = plan_clean(dats, &scan, &matched, &Filter::default());
+    (scan, matched, plan)
+}
+
+/// A disc as loose tracks with its cue sheet, and as a CHD.
+fn disc_both_ways(name: &str) -> (Vec<Dat>, PathBuf) {
     let audio = rom(2352, 200);
-    let d = [redump_dat(&[two_track_disc("Racer (Europe)", 1, &audio)])];
-    let dir = temp_dir("chd-both");
+    let d = vec![redump_dat(&[two_track_disc("Racer (Europe)", 1, &audio)])];
+    let dir = temp_dir(name);
     let input = dir.join("in");
     fs::create_dir_all(&input).unwrap();
     fs::write(input.join("racer 1.bin"), rom(2352 * 2, 1)).unwrap();
     fs::write(input.join("racer 2.bin"), &audio).unwrap();
+    let cue = &d[0].games[0].roms[0];
+    assert!(cue.name.ends_with(".cue"));
+    fs::write(
+        input.join("racer.cue"),
+        crate::dat::cue::sample(&[
+            "Racer (Europe) (Track 1).bin",
+            "Racer (Europe) (Track 2).bin",
+        ]),
+    )
+    .unwrap();
     crate::scan::write_test_chd(
         &input.join("racer.chd"),
         &[(false, &rom(2352 * 2, 1)), (true, &audio)],
     );
+    (d, dir)
+}
 
-    let (scan, p) = plan(&d, &input, &Filter::default());
-    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+#[test]
+fn a_disc_found_both_as_tracks_and_as_a_chd_is_taken_from_the_chd() {
+    let (d, dir) = disc_both_ways("chd-both");
+    let input = dir.join("in");
+    let (scan, matched, p) = plan_with(&d, &input, matching::DiscForm::Compressed);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    assert_eq!(
+        files_in(&out),
+        ["roms/psx/Racer (Europe)/Racer (Europe).chd".to_string()]
+    );
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    for (file, reason) in [
+        ("racer 1.bin,", ",skipped,duplicate,"),
+        ("racer 2.bin,", ",skipped,duplicate,"),
+        ("racer.cue,", ",skipped,disc copied as CHD,"),
+        ("racer.chd › Track 01.bin,", ",taken,verified,"),
+    ] {
+        assert!(
+            files
+                .lines()
+                .any(|l| l.starts_with(file) && l.contains(reason)),
+            "{file}{reason}\n{files}"
+        );
+    }
+}
+
+#[test]
+fn with_uncompressed_a_disc_found_both_ways_is_taken_from_the_tracks() {
+    let (d, dir) = disc_both_ways("chd-both-plain");
+    let input = dir.join("in");
+    let (scan, matched, p) = plan_with(&d, &input, matching::DiscForm::Uncompressed);
     let out = dir.join("out");
     let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
     assert!(written.failed.is_empty(), "{:?}", written.failed);
@@ -2940,6 +2997,44 @@ fn psp_1g1r_prefers_the_original_over_a_budget_release() {
     assert_eq!(p.copies.len(), 1);
     assert_eq!(p.copies[0].dest, Path::new("roms/psp/Quest (USA).iso"));
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_psp_disc_found_as_iso_and_cso_is_taken_as_the_cso_unless_uncompressed() {
+    use crate::scan::ciso_build::{Format, file};
+
+    let image: Vec<u8> = (0..2048 * 6).map(|i| (i / 300) as u8).collect();
+    let d = [redump_dat_for(
+        "Sony - PlayStation Portable",
+        &[(
+            "Alpha (Europe)".to_string(),
+            vec![("Alpha (Europe).iso".to_string(), image.clone())],
+        )],
+    )];
+    let dir = temp_dir("psp-iso-and-cso");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("alpha.iso"), &image).unwrap();
+    fs::write(
+        input.join("alpha.cso"),
+        file(&image, Format::CsoV1, 2048, 2),
+    )
+    .unwrap();
+
+    for (form, dest) in [
+        (
+            matching::DiscForm::Compressed,
+            "roms/psp/Alpha (Europe).cso",
+        ),
+        (
+            matching::DiscForm::Uncompressed,
+            "roms/psp/Alpha (Europe).iso",
+        ),
+    ] {
+        let (_, _, p) = plan_with(&d, &input, form);
+        let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+        assert_eq!(dests, [PathBuf::from(dest)], "{form:?}");
+    }
 }
 
 #[test]
