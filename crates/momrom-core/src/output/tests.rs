@@ -3038,6 +3038,27 @@ fn a_psp_disc_found_as_iso_and_cso_is_taken_as_the_cso_unless_uncompressed() {
 }
 
 #[test]
+fn a_gamecube_disc_found_as_iso_and_chd_is_taken_as_the_iso() {
+    // Dolphin does not read CHD, so even the compressed form is the `.iso`.
+    let image: Vec<u8> = (0..2048 * 6).map(|i| (i / 300) as u8).collect();
+    let d = [redump_dat_for(
+        "Nintendo - GameCube",
+        &[(
+            "Alpha (Europe)".to_string(),
+            vec![("Alpha (Europe).iso".to_string(), image.clone())],
+        )],
+    )];
+    let dir = temp_dir("gc-iso-and-chd");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("alpha.iso"), &image).unwrap();
+    crate::scan::write_test_dvd_chd(&input.join("alpha.chd"), &image);
+    let (_, _, p) = plan_with(&d, &input, matching::DiscForm::Compressed);
+    let dests: Vec<_> = p.copies.iter().map(|c| c.dest.clone()).collect();
+    assert_eq!(dests, [PathBuf::from("roms/gamecube/Alpha (Europe).iso")]);
+}
+
+#[test]
 fn psp_cso_and_dvd_chd_are_copied_as_they_are_and_zso_is_decoded() {
     use crate::scan::ciso_build::{Format, file};
 

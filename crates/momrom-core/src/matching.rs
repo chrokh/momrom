@@ -284,6 +284,7 @@ pub fn match_files_with(
     // Group found ROMs by game. BTreeMap order is DAT order.
     let mut by_game: BTreeMap<(usize, GameId), Vec<RomMatch>> = BTreeMap::new();
     for (rom, mut files) in found {
+        let form = form_for(&dats[rom.dat], form);
         files.sort_by_cached_key(|f| preference(&scan.files[f.file.0], f.header, form));
         let chosen = files.remove(0);
         by_game
@@ -307,7 +308,7 @@ pub fn match_files_with(
         let g = dats[dat].game(game);
         if dats[dat].system.is_disc() {
             for d in &g.discs {
-                take_whole_chd(g, d, &mut roms, scan, form);
+                take_whole_chd(g, d, &mut roms, scan, form_for(&dats[dat], form));
             }
             // A disc counts as found only if its data track was: the other
             // tracks may be shared with other discs.
@@ -425,6 +426,16 @@ pub(crate) fn chd_of_disc<'a>(
         chd = Some(archive.as_path());
     }
     chd
+}
+
+/// The form to take for a DAT's system: uncompressed where its emulator
+/// does not read CHD.
+fn form_for(dat: &Dat, form: DiscForm) -> DiscForm {
+    if dat.system.info().reads_chd {
+        form
+    } else {
+        DiscForm::Uncompressed
+    }
 }
 
 /// Take a disc whole from one CHD that holds every track, if there is

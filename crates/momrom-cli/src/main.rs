@@ -69,6 +69,12 @@ struct OneGameOneRomArgs {
     /// lines that match nothing stop the run, with suggestions.
     #[arg(long, value_name = "FILE")]
     games: Option<PathBuf>,
+
+    /// When a disc is found both as a CHD or CSO and as its uncompressed
+    /// files (bin/cue, iso), copy the uncompressed files. By default the
+    /// CHD or CSO is copied, which is smaller.
+    #[arg(long)]
+    prefer_uncompressed: bool,
 }
 
 #[derive(Debug, Args)]
@@ -127,6 +133,13 @@ fn main() -> ExitCode {
             }
         },
         Command::Clean(a) => ("clean", &a.common, None, a.copy_leftovers, None),
+    };
+    // A disc found both compressed and uncompressed: `clean` keeps the
+    // files the DAT lists, `1g1r` the compressed form devices read unless
+    // asked otherwise.
+    let form = match &cli.command {
+        Command::OneGameOneRom(a) if !a.prefer_uncompressed => matching::DiscForm::Compressed,
+        _ => matching::DiscForm::Uncompressed,
     };
     println!("{}", paint(BOLD, format!("MOMROM {}", name.to_uppercase())));
     println!();
@@ -265,13 +278,6 @@ fn main() -> ExitCode {
 
         let mut progress = ui::ProgressLine::new();
         progress.show("  Matching the files against the DATs...");
-        // A disc found both compressed and uncompressed: `clean` keeps the
-        // files the DAT lists, `1g1r` the compressed form devices read.
-        let form = if name == "1g1r" {
-            matching::DiscForm::Compressed
-        } else {
-            matching::DiscForm::Uncompressed
-        };
         let matched = matching::match_files_with(&loaded.dats, &index, &report, form);
         progress.clear();
         println!();
