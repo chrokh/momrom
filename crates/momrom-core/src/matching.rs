@@ -216,7 +216,9 @@ impl MatchReport {
 ///
 /// When several files verify the same ROM, one is chosen: an exact file
 /// before one with a copier header, then a loose file before one in an
-/// archive, then the shortest path. Remaining ties are broken by path, so
+/// archive, then an archive before a CHD, then the shortest path. A disc
+/// is taken whole from one CHD when its tracks cannot all be found
+/// elsewhere. Remaining ties are broken by path, so
 /// the result never depends on scan order.
 pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchReport {
     let mut found: BTreeMap<RomRef, Vec<FileMatch>> = BTreeMap::new();
@@ -278,6 +280,9 @@ pub fn match_files(dats: &[Dat], index: &Index, scan: &ScanReport) -> MatchRepor
     for ((dat, game), mut roms) in by_game {
         let g = dats[dat].game(game);
         if dats[dat].system.is_disc() {
+            for d in &g.discs {
+                take_whole_chd(g, d, &mut roms, scan);
+            }
             // A disc counts as found only if its data track was: the other
             // tracks may be shared with other discs.
             let found_discs: Vec<bool> = g
@@ -396,6 +401,75 @@ pub(crate) fn chd_of_disc<'a>(
     chd
 }
 
+/// A disc whose tracks were not all found outside a CHD is taken whole
+/// from one CHD that holds every track, if there is one. A CHD is never
+/// unpacked, so a disc that took some tracks from a CHD and others from
+/// elsewhere could not be copied.
+fn take_whole_chd(
+    game: &crate::dat::Game,
+    disc: &crate::dat::Disc,
+    roms: &mut [RomMatch],
+    scan: &ScanReport,
+) {
+    let chd_of = |f: &FileMatch| match &scan.files[f.file.0].source {
+        Source::Archived {
+            archive,
+            format: scan::ArchiveFormat::Chd,
+            ..
+        } => Some(archive.as_path()),
+        _ => None,
+    };
+    let tracks: Vec<usize> = disc
+        .roms
+        .clone()
+        .filter(|&r| !is_cue(&game.roms[r].name) && game.roms[r].status != DumpStatus::NoDump)
+        .collect();
+    let chosen_in_chd = roms
+        .iter()
+        .any(|m| tracks.contains(&m.rom) && chd_of(&m.chosen).is_some());
+    if !chosen_in_chd || chd_of_disc(game, disc, roms, scan).is_some() {
+        return;
+    }
+    // The CHDs that hold the first track, in preference order.
+    let Some(first) = tracks
+        .first()
+        .and_then(|&t| roms.iter().find(|m| m.rom == t))
+    else {
+        return;
+    };
+    let candidates: Vec<&Path> = std::iter::once(&first.chosen)
+        .chain(&first.duplicates)
+        .filter_map(chd_of)
+        .collect();
+    let holds_every_track = |chd: &Path| {
+        tracks.iter().all(|&t| {
+            roms.iter().any(|m| {
+                m.rom == t
+                    && std::iter::once(&m.chosen)
+                        .chain(&m.duplicates)
+                        .any(|f| chd_of(f) == Some(chd))
+            })
+        })
+    };
+    let Some(chd) = candidates.into_iter().find(|&c| holds_every_track(c)) else {
+        return;
+    };
+    let chd = chd.to_path_buf();
+    for m in roms.iter_mut().filter(|m| tracks.contains(&m.rom)) {
+        if chd_of(&m.chosen) == Some(chd.as_path()) {
+            continue;
+        }
+        let i = m
+            .duplicates
+            .iter()
+            .position(|f| chd_of(f) == Some(chd.as_path()))
+            .expect("the CHD holds every track");
+        let from_chd = m.duplicates.remove(i);
+        let old = std::mem::replace(&mut m.chosen, from_chd);
+        m.duplicates.insert(0, old);
+    }
+}
+
 /// Sort key for files that verify the same ROM. Smaller is better.
 fn preference(file: &ScannedFile, header: Option<HeaderKind>) -> impl Ord {
     let (path, entry): (&Path, &str) = match &file.source {
@@ -403,9 +477,20 @@ fn preference(file: &ScannedFile, header: Option<HeaderKind>) -> impl Ord {
         Source::Archived { archive, entry, .. } => (archive, entry),
     };
     let length = path.as_os_str().len() + entry.len();
+    let in_chd = matches!(
+        file.source,
+        Source::Archived {
+            format: scan::ArchiveFormat::Chd,
+            ..
+        }
+    );
     (
         header.is_some(),
         file.source.is_archived(),
+        // A CHD last: it is copied whole, never unpacked, so a disc is only
+        // taken from it when nothing else has every track (see
+        // `take_whole_chd`).
+        in_chd,
         length,
         file.source.clone(),
     )

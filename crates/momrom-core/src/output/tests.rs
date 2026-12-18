@@ -2062,6 +2062,119 @@ fn a_disc_in_a_chd_is_copied_whole_without_a_cue_sheet() {
 }
 
 #[test]
+fn a_disc_copied_as_a_chd_leaves_its_cue_sheet_out() {
+    let d = [redump_dat(&[disc("Quest (Europe)", 1)])];
+    let dir = temp_dir("chd-cue");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    crate::scan::write_test_chd(&input.join("q.chd"), &[(false, &rom(2352 * 2, 1))]);
+    fs::write(
+        input.join("Quest (Europe).cue"),
+        cue_for("Quest (Europe).bin"),
+    )
+    .unwrap();
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    assert_eq!(
+        files_in(&out),
+        ["roms/psx/Quest (Europe)/Quest (Europe).chd".to_string()]
+    );
+
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    assert!(
+        files.lines().any(|l| l.starts_with("Quest (Europe).cue,")
+            && l.ends_with(",skipped,disc copied as CHD,psx,Quest (Europe),")),
+        "{files}"
+    );
+    let games = fs::read_to_string(out.join(GAMES_REPORT)).unwrap();
+    assert!(!games.contains(".cue"), "{games}");
+    assert!(games.contains(",taken,"), "{games}");
+}
+
+#[test]
+fn a_disc_not_whole_outside_a_chd_is_taken_whole_from_the_chd() {
+    let audio = rom(2352, 200);
+    let d = [redump_dat(&[two_track_disc("Racer (Europe)", 1, &audio)])];
+    let dir = temp_dir("chd-mixed");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    // The data track as a loose file, its audio track only in the CHD.
+    fs::write(input.join("racer 1.bin"), rom(2352 * 2, 1)).unwrap();
+    crate::scan::write_test_chd(
+        &input.join("racer.chd"),
+        &[(false, &rom(2352 * 2, 1)), (true, &audio)],
+    );
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    assert_eq!(
+        files_in(&out),
+        ["roms/psx/Racer (Europe)/Racer (Europe).chd".to_string()]
+    );
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    assert!(
+        files.contains(&format!(
+            "racer 1.bin,4704,{:08x},skipped,duplicate,psx,Racer (Europe),\n",
+            crc32fast::hash(&rom(2352 * 2, 1))
+        )),
+        "{files}"
+    );
+}
+
+#[test]
+fn a_disc_found_both_as_tracks_and_as_a_chd_is_taken_from_the_tracks() {
+    let audio = rom(2352, 200);
+    let d = [redump_dat(&[two_track_disc("Racer (Europe)", 1, &audio)])];
+    let dir = temp_dir("chd-both");
+    let input = dir.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("racer 1.bin"), rom(2352 * 2, 1)).unwrap();
+    fs::write(input.join("racer 2.bin"), &audio).unwrap();
+    crate::scan::write_test_chd(
+        &input.join("racer.chd"),
+        &[(false, &rom(2352 * 2, 1)), (true, &audio)],
+    );
+
+    let (scan, p) = plan(&d, &input, &Filter::default());
+    let matched = matching::match_files(&d, &Index::new(&d), &scan);
+    let out = dir.join("out");
+    let written = write(&p, &input, &out, &Existing::default(), |_| {}).unwrap();
+    assert!(written.failed.is_empty(), "{:?}", written.failed);
+    let folder = "roms/psx/Racer (Europe)";
+    assert_eq!(
+        files_in(&out),
+        [
+            format!("{folder}/Racer (Europe) (Track 1).bin"),
+            format!("{folder}/Racer (Europe) (Track 2).bin"),
+            format!("{folder}/Racer (Europe).cue"),
+        ]
+    );
+    let all = outcomes(&d, &scan, &matched, &p, Some(&written));
+    write_reports(&out, &input, &d, &scan, &matched, &all, None, &p, &written).unwrap();
+    let files = fs::read_to_string(out.join(FILES_REPORT)).unwrap();
+    for track in ["Track 01.bin", "Track 02.bin"] {
+        let prefix = format!("racer.chd › {track},");
+        assert!(
+            files
+                .lines()
+                .any(|l| l.starts_with(&prefix) && l.contains(",skipped,duplicate,")),
+            "{files}"
+        );
+    }
+}
+
+#[test]
 fn space_counts_every_copy_once_and_works_before_the_output_exists() {
     let dir = temp_dir("space");
     let input = dir.join("in");
