@@ -173,6 +173,7 @@ Every cell holds one value, so the files sort and filter well in any spreadsheet
 
 ## What momrom does not do
 
+- momrom is meant for games you have dumped yourself or otherwise have the right to use.
 - momrom never connects to the internet.
 - momrom never downloads, links to or bundles ROMs, BIOS files or DAT files. You bring your own files and your own DATs. It can open the DAT download pages for you, but the download is yours, and it never looks in your download folder.
 
