@@ -9,6 +9,8 @@
 
 **Sort your ROMs and build a clean 1G1R collection from the files you actually have.**
 
+momrom does not download any games. It cleans up the ones you already have.
+
 ## The problem
 
 You have a messy folder of ROMs: loose files, zips, 7z and rar archives and duplicates collected over the years. momrom helps with two things.
